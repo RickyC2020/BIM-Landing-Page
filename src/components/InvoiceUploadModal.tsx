@@ -1,0 +1,1058 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Calculator,
+  Calendar,
+  CheckCircle2,
+  Copy,
+  FileEdit,
+  Loader2,
+  Plus,
+  RotateCw,
+  Save,
+  ScanLine,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { translations, type Language } from '../i18n/translations';
+import {
+  extractInvoiceFromImage,
+  prepareReceiptImageFile,
+  type PreparedReceiptImage,
+} from '../services/invoiceScannerService';
+import {
+  formatDisplayDate,
+  incrementScanUsage,
+  isImmediatePaymentTerms,
+  normalizePaymentRef,
+  saveScannedInvoiceWithImage,
+  type InvoiceLineItem,
+  type InvoiceRecord,
+  type SupplierProfileRecord,
+} from '../services/portalService';
+
+interface InvoiceUploadModalProps {
+  file: File | null;
+  ownerUid: string;
+  defaultCurrency: string;
+  existingSuppliers: SupplierProfileRecord[];
+  allInvoices: InvoiceRecord[];
+  lang: Language;
+  onClose: () => void;
+  onScanConsumed?: () => void;
+  onSaved: (
+    created: InvoiceRecord,
+    createdSupplier?: SupplierProfileRecord,
+  ) => void;
+}
+
+type UploadStage = 'quality_check' | 'scan_choice' | 'scanning' | 'review';
+
+const PLACEHOLDER_INVOICE_NO_SET = new Set([
+  '',
+  '-',
+  '—',
+  'none',
+  'n/a',
+  'na',
+  'null',
+  'undefined',
+]);
+
+function isPlaceholderInvoiceNo(val: string | undefined | null): boolean {
+  return PLACEHOLDER_INVOICE_NO_SET.has(String(val || '').trim().toLowerCase());
+}
+
+export function InvoiceUploadModal({
+  file,
+  ownerUid,
+  defaultCurrency,
+  existingSuppliers,
+  allInvoices,
+  lang,
+  onClose,
+  onScanConsumed,
+  onSaved,
+}: InvoiceUploadModalProps) {
+  const [activeFile, setActiveFile] = useState<File | null>(file);
+  const [stage, setStage] = useState<UploadStage>('quality_check');
+  const [scanStatus, setScanStatus] = useState('');
+  const [scanWarning, setScanWarning] = useState<string | null>(null);
+  const [prepared, setPrepared] = useState<PreparedReceiptImage | null>(null);
+  const [rotation, setRotation] = useState(0);
+
+  const [supplier, setSupplier] = useState('');
+  const [invoiceNumber, setInvoiceNumber] = useState('');
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dueDate, setDueDate] = useState('');
+  const [creditTerms, setCreditTerms] = useState('');
+  const [currency, setCurrency] = useState(defaultCurrency || 'JMD');
+  const [status, setStatus] = useState<'paid' | 'due' | 'overdue'>('due');
+  const [paymentConfirmationNumber, setPaymentConfirmationNumber] = useState('');
+  const [items, setItems] = useState<InvoiceLineItem[]>([]);
+  const [taxAmount, setTaxAmount] = useState('0');
+  const [total, setTotal] = useState('0');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [duplicateMatch, setDuplicateMatch] = useState<InvoiceRecord | null>(null);
+
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
+  const dueDateInputRef = useRef<HTMLInputElement | null>(null);
+  const swapFileInputRef = useRef<HTMLInputElement | null>(null);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const hasConsumedScanQuotaRef = useRef(false);
+
+  const l = translations[lang].portalLedger;
+  const cStatus =
+    lang === 'zh'
+      ? { paid: '已付', due: '待付', overdue: '已逾期' }
+      : { paid: 'Paid', due: 'Due', overdue: 'Overdue' };
+
+  useEffect(() => {
+    setActiveFile(file);
+  }, [file]);
+
+  const resetFormDefaults = () => {
+    setSupplier('');
+    setInvoiceNumber('');
+    setDate(new Date().toISOString().slice(0, 10));
+    setDueDate('');
+    setCreditTerms('');
+    setCurrency(defaultCurrency || 'JMD');
+    setStatus('due');
+    setPaymentConfirmationNumber('');
+    setItems([]);
+    setTaxAmount('0');
+    setTotal('0.00');
+  };
+
+  useEffect(() => {
+    if (!activeFile) return;
+    let cancelled = false;
+    let activePreviewUrl = '';
+
+    scanAbortRef.current?.abort();
+    hasConsumedScanQuotaRef.current = false;
+    setStage('quality_check');
+    setPrepared(null);
+    setScanWarning(null);
+    setError(null);
+    setSaving(false);
+    setDuplicateMatch(null);
+    setRotation(0);
+    resetFormDefaults();
+
+    prepareReceiptImageFile(activeFile)
+      .then((prep) => {
+        if (cancelled) {
+          URL.revokeObjectURL(prep.previewUrl);
+          return;
+        }
+        activePreviewUrl = prep.previewUrl;
+        setPrepared(prep);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setError(
+          lang === 'zh'
+            ? '无法读取所选图片文件，请选择 JPG 或 PNG 图片。'
+            : 'Could not read the selected image file. Please choose a valid JPG or PNG image.',
+        );
+      });
+
+    return () => {
+      cancelled = true;
+      scanAbortRef.current?.abort();
+      if (activePreviewUrl) {
+        URL.revokeObjectURL(activePreviewUrl);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFile]);
+
+  const runAutoScan = async () => {
+    if (!prepared) return;
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+
+    setStage('scanning');
+    setScanWarning(null);
+    setError(null);
+    setScanStatus(
+      lang === 'zh'
+        ? '正在自动扫描发票字段与明细…'
+        : 'Scanning invoice fields & line items…',
+    );
+
+    try {
+      const extracted = await extractInvoiceFromImage(
+        prepared,
+        defaultCurrency || 'JMD',
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setSupplier(extracted.companyName || '');
+      setInvoiceNumber(extracted.invoiceNumber || '');
+      setDate(extracted.invoiceDate || new Date().toISOString().slice(0, 10));
+      const rawTerms = String(extracted.creditTerms || '').trim();
+      const normTerms = /^cod$/i.test(rawTerms)
+        ? 'COD'
+        : /^cbd$/i.test(rawTerms)
+          ? 'CBD'
+          : rawTerms;
+      setCreditTerms(normTerms);
+      setDueDate(
+        isImmediatePaymentTerms(normTerms) ? '' : extracted.dueDate || '',
+      );
+      setCurrency(extracted.currency || defaultCurrency || 'JMD');
+      setStatus('due');
+      setPaymentConfirmationNumber('');
+      setItems(
+        extracted.items.map((it) => ({
+          itemCode: it.itemCode || undefined,
+          nameEn: it.nameEn,
+          nameZh: it.nameZh || it.nameEn,
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+          totalPrice: it.totalPrice,
+        })),
+      );
+      setTaxAmount(String((extracted.taxAmount || 0).toFixed(2)));
+      setTotal(String((extracted.total || 0).toFixed(2)));
+      if (!hasConsumedScanQuotaRef.current) {
+        hasConsumedScanQuotaRef.current = true;
+        void incrementScanUsage(ownerUid).catch(() => { });
+        onScanConsumed?.();
+      }
+      setStage('review');
+    } catch (aiErr) {
+      if (controller.signal.aborted) return;
+      const msg =
+        aiErr instanceof Error && aiErr.message.includes('VITE_GEMINI_API_KEY')
+          ? lang === 'zh'
+            ? '未配置自动扫描，请手动核对并填写发票信息。'
+            : 'Auto-scan is not configured. Please enter the invoice fields manually.'
+          : lang === 'zh'
+            ? '自动扫描未能完成，您可以手动填写并保存发票。'
+            : 'Could not extract fields automatically. You can enter them manually below.';
+      setScanWarning(msg);
+      resetFormDefaults();
+      setStage('review');
+    }
+  };
+
+  const enterManually = () => {
+    scanAbortRef.current?.abort();
+    setScanWarning(null);
+    setError(null);
+    resetFormDefaults();
+    setStage('review');
+  };
+
+  useEffect(() => {
+    if (!file) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || saving) return;
+      if (duplicateMatch) {
+        setDuplicateMatch(null);
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [file, saving, duplicateMatch, onClose]);
+
+  if (!file) return null;
+
+  const recalculateTotals = (nextItems: InvoiceLineItem[], nextTaxStr = taxAmount) => {
+    const itemsSubtotal = nextItems.reduce(
+      (sum, it) => sum + (Number(it.totalPrice) || 0),
+      0,
+    );
+    const parsedTax = Number(nextTaxStr) || 0;
+    setTotal((itemsSubtotal + parsedTax).toFixed(2));
+  };
+
+  const handleItemChange = (
+    idx: number,
+    field: 'itemCode' | 'nameEn' | 'quantity' | 'unitPrice' | 'totalPrice',
+    value: string,
+  ) => {
+    const next = items.map((it, i) => {
+      if (i !== idx) return it;
+      if (field === 'nameEn') {
+        return { ...it, nameEn: value, nameZh: it.nameZh || value };
+      }
+      if (field === 'itemCode') {
+        return { ...it, itemCode: value };
+      }
+      const num = Number(value) || 0;
+      const updated = { ...it, [field]: num };
+      if (field === 'quantity' || field === 'unitPrice') {
+        updated.totalPrice = +(updated.quantity * updated.unitPrice).toFixed(2);
+      }
+      return updated;
+    });
+    setItems(next);
+    recalculateTotals(next);
+  };
+
+  const handleAddItem = () => {
+    const next = [
+      ...items,
+      { nameEn: '', nameZh: '', quantity: 1, unitPrice: 0, totalPrice: 0 },
+    ];
+    setItems(next);
+  };
+
+  const handleRemoveItem = (idx: number) => {
+    const next = items.filter((_, i) => i !== idx);
+    setItems(next);
+    recalculateTotals(next);
+  };
+
+  const findDuplicate = (): InvoiceRecord | null => {
+    const normSup = supplier
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    const normInv = invoiceNumber.trim().toLowerCase();
+    if (!normSup || isPlaceholderInvoiceNo(normInv)) return null;
+    return (
+      allInvoices.find((inv) => {
+        const invSup = String(inv.supplier || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+        const invNo = String(inv.invoiceNumber || '').trim().toLowerCase();
+        return invSup === normSup && invNo === normInv;
+      }) || null
+    );
+  };
+
+  const executeSave = async (allowDuplicate = false) => {
+    if (saving) return;
+    const cleanSupplier = supplier.trim() || 'Unknown Supplier';
+    const cleanInvoiceNo = invoiceNumber.trim() || '—';
+    const cleanDate = date.trim() || new Date().toISOString().slice(0, 10);
+    const trimmedConfirmation = normalizePaymentRef(paymentConfirmationNumber);
+
+    if (status === 'paid' && !trimmedConfirmation) {
+      setError(
+        lang === 'zh'
+          ? '标记为已付时必须填写付款确认号。'
+          : 'Please enter a Confirmation # before marking this invoice as Paid.',
+      );
+      return;
+    }
+
+    if (!allowDuplicate) {
+      const dup = findDuplicate();
+      if (dup) {
+        setDuplicateMatch(dup);
+        return;
+      }
+    }
+
+    const cleanItems = items
+      .filter((it) => it.nameEn.trim() || it.nameZh.trim())
+      .map((it) => ({
+        ...(it.itemCode?.trim() ? { itemCode: it.itemCode.trim() } : {}),
+        nameEn: it.nameEn.trim() || it.nameZh.trim(),
+        nameZh: it.nameZh.trim() || it.nameEn.trim(),
+        quantity: Number(it.quantity) || 1,
+        unitPrice: Number(it.unitPrice) || 0,
+        totalPrice: Number(it.totalPrice) || 0,
+      }));
+
+    const parsedTax = Number(taxAmount) || 0;
+    const parsedTotal = Number(total) || 0;
+    const itemsSum = cleanItems.reduce((s, it) => s + it.totalPrice, 0);
+    const computedSubtotal =
+      cleanItems.length > 0 ? itemsSum : Math.max(0, parsedTotal - parsedTax);
+
+    const cleanTerms = creditTerms.trim();
+    const normalizedTerms = /^cod$/i.test(cleanTerms)
+      ? 'COD'
+      : /^cbd$/i.test(cleanTerms)
+        ? 'CBD'
+        : cleanTerms;
+
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await saveScannedInvoiceWithImage(
+        ownerUid,
+        {
+          supplier: cleanSupplier,
+          invoiceNumber: cleanInvoiceNo,
+          date: cleanDate,
+          dueDate: isImmediatePaymentTerms(normalizedTerms) ? '' : dueDate.trim(),
+          creditTerms: normalizedTerms,
+          currency: currency.trim().toUpperCase() || defaultCurrency || 'JMD',
+          status,
+          paymentConfirmationNumber:
+            status === 'paid' ? trimmedConfirmation : null,
+          items: cleanItems,
+          subtotal: computedSubtotal,
+          taxAmount: parsedTax,
+          originalTotal: parsedTotal,
+          total: parsedTotal,
+          scannedByActor: 'Admin',
+          isDuplicate: allowDuplicate,
+        },
+        prepared?.blob ?? null,
+        existingSuppliers,
+      );
+      setDuplicateMatch(null);
+      onSaved(res.invoice, res.createdSupplier);
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : lang === 'zh'
+            ? '保存发票失败，请重试。'
+            : 'Could not save invoice. Please try again.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-sm sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="upload-invoice-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
+    >
+      <div
+        className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl sm:max-h-[92vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="min-w-0 flex-1">
+            <h3
+              id="upload-invoice-modal-title"
+              className="flex items-center gap-2 text-base font-bold text-[#0F172A]"
+            >
+              <ScanLine className="h-4 w-4 text-[#3B6E9C]" />
+              <span>
+                {lang === 'zh'
+                  ? '上传并扫描发票'
+                  : 'Upload & Scan Invoice'}
+              </span>
+            </h3>
+            <p className="mt-0.5 truncate font-mono text-xs text-[#64748B]">
+              {activeFile?.name || file.name}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            aria-label={l.cancelBtn}
+            className="rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#E2E8F0] hover:text-[#0F172A] cursor-pointer disabled:opacity-40"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto lg:grid lg:grid-cols-12 lg:overflow-hidden">
+          {/* Left: Uploaded Receipt Preview */}
+          <div className="flex flex-col border-b border-[#E2E8F0] bg-[#F8FAFC] p-4 lg:col-span-5 lg:min-h-0 lg:border-b-0 lg:border-r">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+                {lang === 'zh' ? '发票原图预览' : 'Receipt Image Preview'}
+              </span>
+              {prepared && (
+                <button
+                  type="button"
+                  onClick={() => setRotation((prev) => (prev + 90) % 360)}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 text-[11px] font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  <span>{l.rotate}</span>
+                </button>
+              )}
+            </div>
+            <div className="flex min-h-[180px] max-h-[240px] items-center justify-center overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-3 lg:min-h-[240px] lg:max-h-none lg:flex-1">
+              {prepared ? (
+                <img
+                  src={prepared.previewUrl}
+                  alt={activeFile?.name || file.name}
+                  style={{ transform: `rotate(${rotation}deg)` }}
+                  className="max-h-[210px] w-auto rounded-lg object-contain transition-transform duration-150 lg:max-h-[58vh]"
+                />
+              ) : (
+                <Loader2 className="h-6 w-6 animate-spin text-[#3B6E9C]" />
+              )}
+            </div>
+          </div>
+
+          <input
+            ref={swapFileInputRef}
+            type="file"
+            accept="image/*,application/pdf,.pdf"
+            className="hidden"
+            onChange={(e) => {
+              const next = e.target.files?.[0];
+              e.target.value = '';
+              if (next) setActiveFile(next);
+            }}
+          />
+
+          {/* Right: Step 1 Quality Check, Step 2 Scan Choice, Scanning, OR Step 3 Review */}
+          {stage === 'quality_check' ? (
+            <div className="flex flex-col items-center justify-center gap-5 p-6 text-center sm:p-8 lg:col-span-7 lg:min-h-0">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F0F9FF] text-[#3B6E9C]">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <div className="max-w-md">
+                <span className="inline-flex rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-[#475569]">
+                  {lang === 'zh' ? '第 1 步 / 共 3 步' : 'Step 1 of 3'}
+                </span>
+                <h4 className="mt-2.5 text-base font-bold text-[#0F172A]">
+                  {lang === 'zh'
+                    ? '发票是否平整、光线充足且清晰？'
+                    : 'Is the invoice flat, well-lit, and clear?'}
+                </h4>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#64748B]">
+                  {lang === 'zh'
+                    ? '请先确认供应商名称、发票号、商品明细和总金额清晰可读，再继续扫描或录入。'
+                    : 'Confirm that supplier details, line items, and totals are legible before continuing.'}
+                </p>
+                {error && (
+                  <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+                    {error}
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => swapFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-bold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>
+                    {lang === 'zh' ? '重新选择图片' : 'Choose Another Image'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!prepared}
+                  onClick={() => setStage('scan_choice')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>
+                    {lang === 'zh' ? '清晰，继续' : 'Yes, Image is Clear'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : stage === 'scan_choice' ? (
+            <div className="flex flex-col items-center justify-center gap-5 p-6 text-center sm:p-8 lg:col-span-7 lg:min-h-0">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F0F9FF] text-[#3B6E9C]">
+                <ScanLine className="h-6 w-6" />
+              </div>
+              <div className="max-w-md">
+                <span className="inline-flex rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-[#475569]">
+                  {lang === 'zh' ? '第 2 步 / 共 3 步' : 'Step 2 of 3'}
+                </span>
+                <h4 className="mt-2.5 text-base font-bold text-[#0F172A]">
+                  {lang === 'zh'
+                    ? '选择发票录入方式'
+                    : 'How would you like to record this invoice?'}
+                </h4>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#64748B]">
+                  {lang === 'zh'
+                    ? '自动识别所有字段与明细，或直接进入表单手动输入。'
+                    : 'Automatically extract all fields and line items, or enter details manually.'}
+                </p>
+              </div>
+              <div className="grid w-full max-w-md gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => void runAutoScan()}
+                  className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#3B6E9C]/30 bg-[#F0F9FF] p-4 text-center transition hover:border-[#3B6E9C] hover:bg-[#E0F2FE] cursor-pointer"
+                >
+                  <ScanLine className="h-5 w-5 text-[#3B6E9C]" />
+                  <span className="text-xs font-bold text-[#0F172A]">
+                    {lang === 'zh' ? '自动扫描' : 'Auto Scan'}
+                  </span>
+                  <span className="text-[11px] text-[#475569]">
+                    {lang === 'zh'
+                      ? '自动提取供应商、税额与明细'
+                      : 'Automatically extract fields & items'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={enterManually}
+                  className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#E2E8F0] bg-white p-4 text-center transition hover:border-[#0F172A] hover:bg-[#F8FAFC] cursor-pointer"
+                >
+                  <FileEdit className="h-5 w-5 text-[#475569]" />
+                  <span className="text-xs font-bold text-[#0F172A]">
+                    {lang === 'zh' ? '手动输入' : 'Enter Manually'}
+                  </span>
+                  <span className="text-[11px] text-[#64748B]">
+                    {lang === 'zh'
+                      ? '直接填写表单'
+                      : 'Fill out the invoice form directly'}
+                  </span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStage('quality_check')}
+                className="text-xs font-semibold text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+              >
+                {lang === 'zh' ? '← 返回图片检查' : '← Back to Image Check'}
+              </button>
+            </div>
+          ) : stage === 'scanning' ? (
+            <div className="flex flex-col items-center justify-center gap-4 p-8 text-center lg:col-span-7 lg:min-h-0">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F0F9FF] text-[#3B6E9C]">
+                <Loader2 className="h-7 w-7 animate-spin" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-[#0F172A]">
+                  {scanStatus ||
+                    (lang === 'zh' ? '正在扫描发票…' : 'Scanning invoice…')}
+                </p>
+                <p className="mt-1 text-xs text-[#64748B]">
+                  {lang === 'zh'
+                    ? '正在识别供应商、发票号、日期、税额与商品明细'
+                    : 'Identifying supplier, invoice #, date, tax, and line items'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={enterManually}
+                className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+              >
+                {lang === 'zh' ? '跳过并手动填写' : 'Skip & Enter Manually'}
+              </button>
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void executeSave(false);
+              }}
+              className="flex flex-col lg:col-span-7 lg:min-h-0 lg:overflow-hidden"
+            >
+              <div className="space-y-4 p-4 sm:p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+                {scanWarning && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900">
+                    {scanWarning}
+                  </div>
+                )}
+                {error && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
+                    {error}
+                  </div>
+                )}
+
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {l.editSupplierLabel}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      list="upload-supplier-suggestions"
+                      value={supplier}
+                      onChange={(e) => setSupplier(e.target.value)}
+                      placeholder={
+                        lang === 'zh' ? '输入供应商名称' : 'e.g. Wisynco Group Ltd.'
+                      }
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                    />
+                    <datalist id="upload-supplier-suggestions">
+                      {existingSuppliers.map((sup) => (
+                        <option key={sup.id} value={sup.name} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {l.editInvoiceNoLabel}
+                    </label>
+                    <input
+                      type="text"
+                      value={invoiceNumber}
+                      onChange={(e) => setInvoiceNumber(e.target.value)}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {lang === 'zh' ? '币种' : 'Currency'}
+                    </label>
+                    <select
+                      value={currency}
+                      onChange={(e) => setCurrency(e.target.value)}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                    >
+                      {['JMD', 'USD', 'CAD', 'GBP', 'EUR'].map((curr) => (
+                        <option key={curr} value={curr}>
+                          {curr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {l.editDateLabel}
+                    </label>
+                    <div className="relative mt-1.5">
+                      <input
+                        ref={dateInputRef}
+                        type="date"
+                        value={date}
+                        onChange={(e) => setDate(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-3.5 pr-10 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none [&::-webkit-calendar-picker-indicator]:pointer-events-none [&::-webkit-calendar-picker-indicator]:opacity-0"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          dateInputRef.current?.focus();
+                          try {
+                            dateInputRef.current?.showPicker?.();
+                          } catch {
+                            // Ignore unsupported showPicker
+                          }
+                        }}
+                        aria-label={l.editDateLabel}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                      >
+                        <Calendar className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {lang === 'zh' ? '到期日（可选）' : 'Due Date (Optional)'}
+                    </label>
+                    <div className="relative mt-1.5">
+                      <input
+                        ref={dueDateInputRef}
+                        type="date"
+                        value={dueDate}
+                        onChange={(e) => setDueDate(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-3.5 pr-10 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none [&::-webkit-calendar-picker-indicator]:pointer-events-none [&::-webkit-calendar-picker-indicator]:opacity-0"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          dueDateInputRef.current?.focus();
+                          try {
+                            dueDateInputRef.current?.showPicker?.();
+                          } catch {
+                            // Ignore unsupported showPicker
+                          }
+                        }}
+                        aria-label="Due Date"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                      >
+                        <Calendar className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {lang === 'zh' ? '账期条件' : 'Credit Terms'}
+                    </label>
+                    <input
+                      type="text"
+                      value={creditTerms}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCreditTerms(val);
+                        if (isImmediatePaymentTerms(val)) {
+                          setDueDate('');
+                        }
+                      }}
+                      placeholder="COD, CBD, or 14"
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {l.editStatusLabel}
+                    </label>
+                    <select
+                      value={status}
+                      onChange={(e) =>
+                        setStatus(e.target.value as 'paid' | 'due' | 'overdue')
+                      }
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                    >
+                      <option value="due">{cStatus.due}</option>
+                      <option value="paid">{cStatus.paid}</option>
+                      <option value="overdue">{cStatus.overdue}</option>
+                    </select>
+                  </div>
+
+                  {status === 'paid' && (
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-[#475569]">
+                        {lang === 'zh' ? '付款确认号' : 'Confirmation #'}{' '}
+                        <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={paymentConfirmationNumber}
+                        onChange={(e) =>
+                          setPaymentConfirmationNumber(e.target.value)
+                        }
+                        placeholder={
+                          lang === 'zh'
+                            ? '例如 TXN-88412 或支票号 #1042'
+                            : 'e.g. TXN-88412 or Check #1042'
+                        }
+                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Line Items */}
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+                      {l.editLineItemsTitle} ({items.length})
+                    </h4>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => recalculateTotals(items)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+                      >
+                        <Calculator className="h-3 w-3" />
+                        <span>{l.recalculateBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddItem}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#3B6E9C] px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-[#2F5A82] cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>{l.addItemBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {items.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-[#E2E8F0] py-5 text-center text-xs text-[#64748B]">
+                      {l.noLineItems}
+                    </p>
+                  ) : (
+                    <div className="space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                      {items.map((it, idx) => (
+                        <div
+                          key={idx}
+                          className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.5rem_5.5rem_2rem]"
+                        >
+                          <input
+                            type="text"
+                            value={it.itemCode || ''}
+                            onChange={(e) =>
+                              handleItemChange(idx, 'itemCode', e.target.value)
+                            }
+                            placeholder="SKU"
+                            className="col-span-4 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 font-mono text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
+                          />
+                          <input
+                            type="text"
+                            value={lang === 'zh' ? it.nameZh || it.nameEn : it.nameEn}
+                            onChange={(e) =>
+                              handleItemChange(idx, 'nameEn', e.target.value)
+                            }
+                            placeholder={l.itemDescPlaceholder}
+                            className="col-span-8 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
+                          />
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={it.quantity}
+                            onChange={(e) =>
+                              handleItemChange(idx, 'quantity', e.target.value)
+                            }
+                            className="col-span-3 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-right font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
+                          />
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={it.unitPrice}
+                            onChange={(e) =>
+                              handleItemChange(idx, 'unitPrice', e.target.value)
+                            }
+                            className="col-span-4 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-right font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
+                          />
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={it.totalPrice}
+                            onChange={(e) =>
+                              handleItemChange(idx, 'totalPrice', e.target.value)
+                            }
+                            className="col-span-4 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-right font-mono text-xs font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(idx)}
+                            aria-label={l.removeItemBtn}
+                            className="col-span-1 flex justify-center rounded-lg p-1.5 text-[#94A3B8] transition hover:bg-rose-50 hover:text-rose-600 cursor-pointer sm:col-span-1"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Tax & Total */}
+                <div className="grid gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {l.editTaxLabel} ({currency})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={taxAmount}
+                      onChange={(e) => {
+                        setTaxAmount(e.target.value);
+                        recalculateTotals(items, e.target.value);
+                      }}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {l.editTotalLabel} ({currency})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={total}
+                      onChange={(e) => setTotal(e.target.value)}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="sticky bottom-0 z-10 flex shrink-0 items-center justify-end gap-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 sm:px-6 sm:py-4">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={onClose}
+                  className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#475569] transition hover:bg-[#F1F5F9] cursor-pointer disabled:opacity-50"
+                >
+                  {l.cancelBtn}
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer disabled:opacity-60"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {saving
+                      ? lang === 'zh'
+                        ? '正在保存与同步…'
+                        : 'Saving & Syncing…'
+                      : lang === 'zh'
+                        ? '保存并同步到账本'
+                        : 'Save & Sync Invoice'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+
+      {duplicateMatch && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="alertdialog"
+          aria-modal="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget && !saving) setDuplicateMatch(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                <Copy className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-[#0F172A]">
+                {lang === 'zh' ? '检测到重复发票' : 'Duplicate Invoice Detected'}
+              </h3>
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-[#475569]">
+              {lang === 'zh'
+                ? `来自 ${duplicateMatch.supplier} 的发票 #${duplicateMatch.invoiceNumber}（${formatDisplayDate(duplicateMatch.date)}）已记录在账本中。`
+                : `Invoice #${duplicateMatch.invoiceNumber} from ${duplicateMatch.supplier} (${formatDisplayDate(duplicateMatch.date)}) has already been logged.`}
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setDuplicateMatch(null)}
+                className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#475569] transition hover:bg-[#F1F5F9] cursor-pointer disabled:opacity-50"
+              >
+                {lang === 'zh' ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void executeSave(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#1E293B] cursor-pointer disabled:opacity-60"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>{lang === 'zh' ? '仍然保存' : 'Save Anyway'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

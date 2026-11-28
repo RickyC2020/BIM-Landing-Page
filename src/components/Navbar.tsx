@@ -1,0 +1,380 @@
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Menu, RefreshCw, User, X } from 'lucide-react';
+import type { Language, TranslationContent } from '../i18n/translations';
+import type { AuthMode } from './EarlyAccessModal';
+
+interface NavbarProps {
+  lang: Language;
+  onToggleLang: (lang: Language) => void;
+  t: TranslationContent;
+  onOpenAuth: (mode: AuthMode) => void;
+  isAuthenticated?: boolean;
+  storeName?: string;
+  showDashboard?: boolean;
+  onOpenDashboard?: () => void;
+  onSignOut?: () => void;
+  activePortalTab?: 'ledger' | 'suppliers';
+  onSelectPortalTab?: (tab: 'ledger' | 'suppliers') => void;
+  onOpenPortalSupport?: () => void;
+  onOpenLegal?: (type: 'privacy' | 'terms') => void;
+  onOpenProfileModal?: () => void;
+  onRefreshPortal?: () => void;
+  isPortalRefreshing?: boolean;
+}
+
+export function Navbar({
+  lang,
+  onToggleLang,
+  t,
+  onOpenAuth,
+  isAuthenticated = false,
+  storeName = '',
+  showDashboard = false,
+  onOpenDashboard,
+  onSignOut,
+  activePortalTab = 'ledger',
+  onSelectPortalTab,
+  onOpenPortalSupport,
+  onOpenLegal,
+  onOpenProfileModal,
+  onRefreshPortal,
+  isPortalRefreshing = false,
+}: NavbarProps) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const isPortalView = Boolean(isAuthenticated && showDashboard);
+
+  const navLinks = [
+    { href: '#features', label: t.nav.features },
+    { href: '#pricing', label: t.nav.pricing },
+    { href: '#support', label: t.nav.support },
+    { href: '#privacy', label: t.nav.privacy },
+    { href: '#terms', label: t.nav.terms },
+  ];
+
+  const headerEl = (
+    <header className="fixed inset-x-0 top-0 z-40 border-b border-slate-200 bg-white">
+      <div className="mx-auto grid min-h-[64px] max-w-7xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-3 py-3 sm:min-h-[68px] sm:gap-4 sm:px-6 lg:px-8">
+        {/* Left: Brand anchored left */}
+        <a
+          href="#"
+          className="group flex shrink-0 items-center justify-self-start focus:outline-none"
+        >
+          <img
+            src="/bim-ledger-logo.jpg"
+            alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
+            className="h-9 w-auto shrink-0 object-contain sm:h-10"
+          />
+        </a>
+
+        {/* Center: Portal Nav (when in portal) or Landing Nav Links */}
+        {isPortalView ? (
+          <nav
+            className="hidden items-center justify-center gap-6 justify-self-center md:flex"
+            aria-label="Portal sections"
+          >
+            <button
+              type="button"
+              onClick={() => onSelectPortalTab?.('ledger')}
+              className={`whitespace-nowrap text-sm transition-colors duration-200 cursor-pointer ${
+                activePortalTab === 'ledger'
+                  ? 'font-semibold text-[#3B6E9C]'
+                  : 'font-medium text-[#475569] hover:text-[#3B6E9C]'
+              }`}
+            >
+              {t.portalTabs.ledger}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectPortalTab?.('suppliers')}
+              className={`whitespace-nowrap text-sm transition-colors duration-200 cursor-pointer ${
+                activePortalTab === 'suppliers'
+                  ? 'font-semibold text-[#3B6E9C]'
+                  : 'font-medium text-[#475569] hover:text-[#3B6E9C]'
+              }`}
+            >
+              {t.portalTabs.suppliers}
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPortalSupport?.()}
+              className="whitespace-nowrap text-sm font-medium text-[#475569] transition-colors duration-200 hover:text-[#3B6E9C] cursor-pointer"
+            >
+              {t.portalTabs.support}
+            </button>
+          </nav>
+        ) : (
+          <nav
+            className="hidden items-center justify-center gap-5 justify-self-center lg:flex xl:gap-7"
+            aria-label="Primary"
+          >
+            {navLinks.map((link) =>
+              link.href === '#privacy' || link.href === '#terms' ? (
+                <button
+                  key={link.href}
+                  type="button"
+                  onClick={() =>
+                    onOpenLegal?.(link.href === '#privacy' ? 'privacy' : 'terms')
+                  }
+                  className="whitespace-nowrap text-sm font-medium text-[#475569] transition-colors duration-200 hover:text-[#3B6E9C] cursor-pointer"
+                >
+                  {link.label}
+                </button>
+              ) : (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  className="whitespace-nowrap text-sm font-medium text-[#475569] transition-colors duration-200 hover:text-[#3B6E9C]"
+                >
+                  {link.label}
+                </a>
+              ),
+            )}
+          </nav>
+        )}
+
+        {/* Right Controls: Pinned right */}
+        <div className="flex shrink-0 items-center gap-2 justify-self-end sm:gap-3">
+          {isPortalView && onRefreshPortal && (
+            <button
+              type="button"
+              onClick={onRefreshPortal}
+              disabled={isPortalRefreshing}
+              aria-label={lang === 'zh' ? '刷新数据' : 'Refresh'}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs font-semibold text-[#0F172A] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isPortalRefreshing ? 'animate-spin text-[#3B6E9C]' : ''}`}
+              />
+              <span className="hidden sm:inline">
+                {lang === 'zh' ? '刷新数据' : 'Refresh'}
+              </span>
+            </button>
+          )}
+          {/* Bilingual Switcher with Sliding Thumb */}
+          <div
+            role="group"
+            aria-label="Language switcher"
+            className="relative inline-grid shrink-0 grid-cols-2 items-center rounded-full border border-slate-200/80 bg-slate-100 p-0.5"
+          >
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                lang === 'zh' ? 'translate-x-full' : 'translate-x-0'
+              }`}
+            />
+            <button
+              type="button"
+              onClick={() => onToggleLang('en')}
+              className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${
+                lang === 'en'
+                  ? 'font-semibold text-slate-900'
+                  : 'font-medium text-slate-500 hover:text-slate-700'
+              }`}
+              aria-pressed={lang === 'en'}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleLang('zh')}
+              className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${
+                lang === 'zh'
+                  ? 'font-semibold text-slate-900'
+                  : 'font-medium text-slate-500 hover:text-slate-700'
+              }`}
+              aria-pressed={lang === 'zh'}
+            >
+              中文
+            </button>
+          </div>
+
+          {/* Desktop Auth / Portal Controls */}
+          <div className="hidden shrink-0 items-center gap-2 sm:flex">
+            {isPortalView ? (
+              <button
+                type="button"
+                onClick={onOpenProfileModal}
+                aria-label={storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')}
+                title={storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#1E293B] transition hover:border-[#3B6E9C] hover:bg-[#F0F9FF] hover:text-[#3B6E9C] cursor-pointer"
+              >
+                <User className="h-4 w-4" />
+              </button>
+            ) : isAuthenticated ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onOpenDashboard}
+                  title={lang === 'zh' ? '打开管理员网页端' : 'Open Admin Web Portal'}
+                  className="min-w-[96px] max-w-[180px] truncate whitespace-nowrap rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-1.5 text-center text-xs font-semibold text-[#3B6E9C] shadow-2xs transition-all duration-200 hover:border-[#3B6E9C]/50 hover:bg-[#E0F2FE] cursor-pointer"
+                >
+                  {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
+                </button>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="min-w-[74px] whitespace-nowrap rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-center text-xs font-semibold text-[#475569] transition-all duration-200 hover:border-[#CBD5E1] hover:text-[#0F172A] cursor-pointer"
+                >
+                  {lang === 'zh' ? '退出' : 'Sign Out'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenAuth('signin')}
+                className="min-w-[80px] whitespace-nowrap rounded-lg bg-[#3B6E9C] px-4 py-2 text-center text-xs font-semibold text-white shadow-sm transition-all duration-200 hover:bg-[#2F5A82] cursor-pointer"
+              >
+                {t.nav.login}
+              </button>
+            )}
+          </div>
+
+          {/* Mobile menu button */}
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white p-2 text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A] lg:hidden cursor-pointer"
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileOpen}
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Dropdown */}
+      {mobileOpen && (
+        <div className="border-t border-[#E2E8F0] bg-white px-4 py-4 lg:hidden">
+          <nav className="flex flex-col gap-2">
+            {isPortalView ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onSelectPortalTab?.('ledger');
+                  }}
+                  className={`rounded-lg px-3 py-2 text-left text-sm font-semibold cursor-pointer ${
+                    activePortalTab === 'ledger'
+                      ? 'text-[#3B6E9C] bg-[#F0F9FF]'
+                      : 'text-[#1E293B] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  {t.portalTabs.ledger}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onSelectPortalTab?.('suppliers');
+                  }}
+                  className={`rounded-lg px-3 py-2 text-left text-sm font-semibold cursor-pointer ${
+                    activePortalTab === 'suppliers'
+                      ? 'text-[#3B6E9C] bg-[#F0F9FF]'
+                      : 'text-[#1E293B] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  {t.portalTabs.suppliers}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onOpenPortalSupport?.();
+                  }}
+                  className="rounded-lg px-3 py-2 text-left text-sm font-semibold text-[#1E293B] hover:bg-[#F8FAFC] hover:text-[#3B6E9C] cursor-pointer"
+                >
+                  {t.portalTabs.support}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onOpenProfileModal?.();
+                  }}
+                  className="mt-1 flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm font-semibold text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+                >
+                  <User className="h-4 w-4 text-[#3B6E9C]" />
+                  <span>{storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {navLinks.map((link) =>
+                  link.href === '#privacy' || link.href === '#terms' ? (
+                    <button
+                      key={link.href}
+                      type="button"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        onOpenLegal?.(
+                          link.href === '#privacy' ? 'privacy' : 'terms',
+                        );
+                      }}
+                      className="rounded-lg px-3 py-2 text-left text-sm font-medium text-[#1E293B] hover:bg-[#F8FAFC] hover:text-[#3B6E9C] cursor-pointer"
+                    >
+                      {link.label}
+                    </button>
+                  ) : (
+                    <a
+                      key={link.href}
+                      href={link.href}
+                      onClick={() => setMobileOpen(false)}
+                      className="rounded-lg px-3 py-2 text-sm font-medium text-[#1E293B] hover:bg-[#F8FAFC] hover:text-[#3B6E9C]"
+                    >
+                      {link.label}
+                    </a>
+                  ),
+                )}
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {isAuthenticated ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileOpen(false);
+                          onOpenDashboard?.();
+                        }}
+                        className="truncate rounded-lg bg-[#3B6E9C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#2F5A82] cursor-pointer"
+                      >
+                        {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileOpen(false);
+                          onSignOut?.();
+                        }}
+                        className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5 text-sm font-semibold text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+                      >
+                        {lang === 'zh' ? '退出' : 'Sign Out'}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        onOpenAuth('signin');
+                      }}
+                      className="col-span-2 rounded-lg bg-[#3B6E9C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#2F5A82] cursor-pointer"
+                    >
+                      {t.nav.login}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </nav>
+        </div>
+      )}
+    </header>
+  );
+
+  if (typeof document === 'undefined') {
+    return headerEl;
+  }
+
+  return createPortal(headerEl, document.body);
+}

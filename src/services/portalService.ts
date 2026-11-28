@@ -1,0 +1,2876 @@
+import {
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+} from 'firebase/auth';
+import {
+  addDoc,
+  arrayRemove,
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  deleteObject,
+  getDownloadURL,
+  ref,
+  uploadBytes,
+} from 'firebase/storage';
+import { auth, db, storage } from '../firebase';
+
+export type PlanTier = 'starter' | 'pro' | 'wholesale';
+
+export interface StoreSettings {
+  businessName: string;
+  businessEmail: string;
+  currency: string;
+  defaultTaxRate: string;
+  language: 'en' | 'zh';
+}
+
+export interface StaffCodeRecord {
+  id: string;
+  code: string;
+  status: 'active' | 'claimed' | 'revoked';
+  label?: string;
+  deviceName?: string;
+  claimedByDeviceId?: string | null;
+  claimedByUid?: string | null;
+}
+
+export interface InvoiceLineItem {
+  nameEn: string;
+  nameZh: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  itemCode?: string;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  supplier: string;
+  invoiceNumber: string;
+  date: string;
+  dueDate: string;
+  status: 'paid' | 'due' | 'overdue';
+  subtotal: number;
+  originalTotal?: number;
+  total: number;
+  taxAmount: number;
+  currency: string;
+  imageUrl: string | null;
+  storagePath: string | null;
+  creditTerms?: string;
+  scannedByActor?: string;
+  scannedByCode?: string;
+  scannedByLabel?: string;
+  scannedByRole?: 'staff' | 'admin';
+  scannedDate?: string;
+  createdAtMs?: number;
+  postedToQuickBooks?: boolean;
+  paymentConfirmationNumber?: string | null;
+  isDuplicate?: boolean;
+  creditNoteAmount?: number;
+  creditAmount?: number;
+  isCreditNote?: boolean;
+  hasCreditNote?: boolean;
+  priceHikeDismissed?: boolean;
+  priceCheckDismissed?: boolean;
+  items: InvoiceLineItem[];
+}
+
+export interface SupplierProfileRecord {
+  id: string;
+  name: string;
+  category: string;
+  phone: string;
+  whatsapp: string;
+  accountCode: string;
+  creditTerms: string;
+  notes: string;
+  logoUrl?: string;
+  colorCode?: string;
+}
+
+export interface StoreDashboardData {
+  tier: PlanTier;
+  scanCount: number;
+  scanLimit: number;
+  maxTotalDevices: number;
+  maxStaffCodes: number;
+  settings: StoreSettings;
+  staffCodes: StaffCodeRecord[];
+  invoices: InvoiceRecord[];
+  suppliers: SupplierProfileRecord[];
+  pausedRestockItems: Record<string, number>;
+  dismissedPriceHikes: Record<string, number>;
+}
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const MAX_STAFF_CODES_CAP = 9;
+
+export const TIER_LIMITS: Record<
+  PlanTier,
+  { scanLimit: number; maxTotalDevices: number; maxStaffCodes: number }
+> = {
+  starter: { scanLimit: 15, maxTotalDevices: 1, maxStaffCodes: 0 },
+  pro: { scanLimit: 250, maxTotalDevices: 3, maxStaffCodes: 2 },
+  wholesale: { scanLimit: 1000, maxTotalDevices: 10, maxStaffCodes: 9 },
+};
+
+export function normalizeStaffCodesForTier(
+  codes: StaffCodeRecord[],
+  maxStaffCodes: number,
+): StaffCodeRecord[] {
+  const cap = Math.min(Math.max(0, maxStaffCodes), MAX_STAFF_CODES_CAP);
+  if (cap === 0) return [];
+  const seen = new Set<string>();
+  const activeOnly: StaffCodeRecord[] = [];
+  for (const sc of codes) {
+    const key = String(sc.code || sc.id || '').trim().toUpperCase();
+    if (!key || seen.has(key) || sc.status === 'revoked') continue;
+    seen.add(key);
+    activeOnly.push({ ...sc, code: key });
+  }
+  activeOnly.sort((a, b) => {
+    const aScore =
+      (a.status === 'claimed' || a.claimedByDeviceId ? 2 : 0) +
+      (a.label ? 1 : 0);
+    const bScore =
+      (b.status === 'claimed' || b.claimedByDeviceId ? 2 : 0) +
+      (b.label ? 1 : 0);
+    return bScore - aScore;
+  });
+  return activeOnly.slice(0, cap);
+}
+
+export function normalizePlanTier(raw: unknown): PlanTier {
+  const val = String(raw || '').trim().toLowerCase();
+  if (
+    val === 'pro' ||
+    val === 'shop_pro' ||
+    val === 'shop-pro' ||
+    val === 'shoppro' ||
+    val === 'shop pro'
+  ) {
+    return 'pro';
+  }
+  if (
+    val === 'wholesale' ||
+    val === 'wholesale & multi-store' ||
+    val === 'wholesale_multi_store' ||
+    val === 'multi_store' ||
+    val === 'multi-store' ||
+    val === 'enterprise'
+  ) {
+    return 'wholesale';
+  }
+  return 'starter';
+}
+
+export const normalizeTier = normalizePlanTier;
+
+export function getMaxStaffCodesForTier(raw: unknown): number {
+  return TIER_LIMITS[normalizePlanTier(raw)].maxStaffCodes;
+}
+
+function getCurrentPeriodKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export async function signInAdmin(email: string, password: string) {
+  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+  await setDoc(
+    doc(db, 'users', cred.user.uid),
+    {
+      role: 'administrator',
+      adminUid: cred.user.uid,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  ).catch(() => { });
+  return cred.user;
+}
+
+export async function registerAdmin(
+  email: string,
+  password: string,
+  storeName: string,
+  language: 'en' | 'zh',
+) {
+  const cleanEmail = email.trim();
+  const cleanStore = storeName.trim() || 'My BIM Store';
+  const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  const uid = cred.user.uid;
+
+  await setDoc(
+    doc(db, 'users', uid),
+    {
+      role: 'administrator',
+      adminUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  await setDoc(
+    doc(db, 'userSettings', uid),
+    {
+      businessName: cleanStore,
+      businessEmail: cleanEmail,
+      currency: 'JMD',
+      defaultTaxRate: '15',
+      language,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  return cred.user;
+}
+
+export async function sendAdminPasswordReset(email: string) {
+  await sendPasswordResetEmail(auth, email.trim());
+}
+
+let isSigningOut = false;
+const activeListeners = new Set<() => void>();
+
+function registerListener(unsub: () => void): () => void {
+  const wrapped = () => {
+    activeListeners.delete(wrapped);
+    try {
+      unsub();
+    } catch {
+      // Ignore listener teardown errors
+    }
+  };
+  activeListeners.add(wrapped);
+  return wrapped;
+}
+
+export function teardownActiveListeners(): void {
+  isSigningOut = true;
+  const listeners = Array.from(activeListeners);
+  activeListeners.clear();
+  for (const unsub of listeners) {
+    try {
+      unsub();
+    } catch {
+      // Ignore listener teardown errors
+    }
+  }
+}
+
+export function resetPortalSignOutState(): void {
+  isSigningOut = false;
+}
+
+export function isPortalSigningOut(): boolean {
+  return isSigningOut;
+}
+
+export async function signOutAdmin() {
+  teardownActiveListeners();
+  await signOut(auth);
+}
+
+export function parseLocalCalendarDateMs(raw: unknown): number | null {
+  const s = String(raw || '').trim();
+  if (!s || s === '—') return null;
+
+  // Handle ISO YYYY-MM-DD (or YYYY-MM-DDTHH:...) in local calendar time
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]) - 1;
+    const d = Number(isoMatch[3]);
+    const dt = new Date(y, m, d);
+    return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+  }
+
+  const parsed = Date.parse(s);
+  if (Number.isNaN(parsed)) return null;
+  const dt = new Date(parsed);
+  return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+}
+
+export function normalizeSupplierLookupKey(name: string): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+export function resolveCreditDays(terms?: string): number | null {
+  const raw = String(terms || '').trim().toUpperCase();
+  if (!raw || isImmediatePaymentTerms(raw)) return null;
+  if (raw === 'DUE ON RECEIPT') return 0;
+  const match = raw.match(/(\d+)/);
+  if (match) {
+    const n = Number(match[1]);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+export function buildSupplierTermsMap(
+  suppliers: SupplierProfileRecord[] = [],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  suppliers.forEach((sup) => {
+    if (!sup.creditTerms) return;
+    if (sup.id) map.set(sup.id, sup.creditTerms);
+    const key = normalizeSupplierLookupKey(sup.name);
+    if (key) map.set(key, sup.creditTerms);
+  });
+  return map;
+}
+
+export function isImmediatePaymentTerms(terms?: string): boolean {
+  const raw = String(terms || '').trim().toUpperCase();
+  if (!raw) return false;
+  return (
+    raw === 'COD' ||
+    raw === 'CBD' ||
+    raw.includes('CASH ON DELIVERY') ||
+    raw.includes('CASH BEFORE DELIVERY')
+  );
+}
+
+export function resolveEffectiveDueDateMs(
+  inv: Pick<InvoiceRecord, 'date' | 'dueDate' | 'creditTerms' | 'supplier'> & {
+    supplierId?: string;
+  },
+  supplierTermsByKey?: Map<string, string>,
+): number | null {
+  const explicitDueMs = parseLocalCalendarDateMs(inv.dueDate);
+  if (explicitDueMs !== null) return explicitDueMs;
+
+  const termsStr =
+    inv.creditTerms ||
+    (inv.supplierId ? supplierTermsByKey?.get(inv.supplierId) : undefined) ||
+    supplierTermsByKey?.get(normalizeSupplierLookupKey(inv.supplier || '')) ||
+    '';
+  if (isImmediatePaymentTerms(termsStr)) return null;
+
+  const invDateMs = parseLocalCalendarDateMs(inv.date);
+  if (invDateMs === null) return null;
+
+  const creditDays = resolveCreditDays(termsStr) ?? 0;
+  const d = new Date(invDateMs);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + creditDays).getTime();
+}
+
+export function resolveEffectiveInvoiceStatus(
+  inv: Pick<InvoiceRecord, 'status' | 'date' | 'dueDate' | 'creditTerms' | 'supplier'> & {
+    supplierId?: string;
+  },
+  supplierTermsByKey?: Map<string, string>,
+  todayStartMs?: number,
+): 'paid' | 'due' | 'overdue' {
+  const statusLower = String(inv.status || '').trim().toLowerCase();
+  if (statusLower === 'paid') return 'paid';
+
+  const dueMs = resolveEffectiveDueDateMs(inv, supplierTermsByKey);
+  if (dueMs !== null) {
+    const todayMs =
+      todayStartMs ??
+      (() => {
+        const now = new Date();
+        return new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate(),
+        ).getTime();
+      })();
+    return dueMs < todayMs ? 'overdue' : 'due';
+  }
+  return 'due';
+}
+
+function parseInvoiceStatus(data: Record<string, unknown>): 'paid' | 'due' | 'overdue' {
+  const statusLower = String(data.status || '').trim().toLowerCase();
+  if (
+    data.isPaid === true ||
+    data.paid === true ||
+    statusLower === 'paid'
+  ) {
+    return 'paid';
+  }
+  const dueMs = parseLocalCalendarDateMs(data.dueDate);
+  if (dueMs !== null) {
+    const now = new Date();
+    const todayStartMs = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+    ).getTime();
+    if (dueMs < todayStartMs) {
+      return 'overdue';
+    }
+    return 'due';
+  }
+  if (statusLower === 'overdue') {
+    return 'overdue';
+  }
+  return 'due';
+}
+
+const DISPLAY_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+export function formatDisplayDate(raw: unknown): string {
+  const s = String(raw || '').trim();
+  if (!s || s === '—') return '—';
+
+  // Parse ISO YYYY-MM-DD (or YYYY-MM-DDTHH:...) in local calendar terms without UTC shift
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const mIdx = Number(isoMatch[2]) - 1;
+    const d = Number(isoMatch[3]);
+    if (mIdx >= 0 && mIdx < 12 && d >= 1 && d <= 31) {
+      return `${DISPLAY_MONTHS[mIdx]} ${d}, ${y}`;
+    }
+  }
+
+  const ms = parseLocalCalendarDateMs(s);
+  if (ms === null) return s;
+  const dt = new Date(ms);
+  return `${DISPLAY_MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
+}
+
+export function getDuplicateInvoiceIds(invoices: InvoiceRecord[]): Set<string> {
+  const duplicateIds = new Set<string>();
+  if (!Array.isArray(invoices) || invoices.length === 0) return duplicateIds;
+
+  const normSup = (v: string) =>
+    String(v || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+  const PLACEHOLDER_INVOICE_VALUES = new Set([
+    '',
+    '-',
+    '—',
+    'none',
+    'n/a',
+    'na',
+    'null',
+    'undefined',
+  ]);
+  const normInvNo = (v: string) => {
+    const raw = String(v || '').trim().toLowerCase();
+    if (PLACEHOLDER_INVOICE_VALUES.has(raw)) return '';
+    return raw.replace(/[^a-z0-9]/g, '');
+  };
+
+  const ordered = [...invoices].sort((a, b) => {
+    const aMs = a.createdAtMs || parseLocalCalendarDateMs(a.date) || 0;
+    const bMs = b.createdAtMs || parseLocalCalendarDateMs(b.date) || 0;
+    if (aMs !== bMs) return aMs - bMs;
+    return a.id.localeCompare(b.id);
+  });
+
+  const seen = new Set<string>();
+  for (const inv of ordered) {
+    if (inv.isDuplicate) {
+      duplicateIds.add(inv.id);
+    }
+    const supKey = normSup(inv.supplier);
+    const invKey = normInvNo(inv.invoiceNumber);
+    if (!supKey || !invKey) continue;
+    const composite = `${supKey}::${invKey}`;
+    if (seen.has(composite)) {
+      duplicateIds.add(inv.id);
+    } else {
+      seen.add(composite);
+    }
+  }
+  return duplicateIds;
+}
+
+export async function deleteInvoiceRecord(
+  invoiceId: string,
+  ownerUid?: string,
+): Promise<void> {
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanId) return;
+  await deleteDoc(doc(db, 'receipts', cleanId));
+  const cleanUid = String(ownerUid || '').trim();
+  if (cleanUid) {
+    void deleteDoc(doc(db, 'users', cleanUid, 'invoices', cleanId)).catch(
+      () => {},
+    );
+  }
+}
+
+function formatDocDate(raw: unknown): string {
+  if (!raw) return '—';
+  if (typeof raw === 'string') return formatDisplayDate(raw);
+  if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'toDate' in raw &&
+    typeof (raw as { toDate: () => Date }).toDate === 'function'
+  ) {
+    const dt = (raw as { toDate: () => Date }).toDate();
+    return `${DISPLAY_MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
+  }
+  return '—';
+}
+
+const PLACEHOLDER_VALUE_REGEX = /^(n\/?a|null|undefined|none|-+|—)$/i;
+
+export function normalizePaymentRef(value: unknown): string | null {
+  const clean = String(value ?? '').trim();
+  if (!clean || PLACEHOLDER_VALUE_REGEX.test(clean)) return null;
+  return clean;
+}
+
+function normalizeOptionalActorText(value: unknown): string {
+  const clean = String(value ?? '').trim();
+  if (!clean || PLACEHOLDER_VALUE_REGEX.test(clean)) return '';
+  return clean;
+}
+
+export function resolveInvoiceScannedByDisplay(
+  inv: {
+    scannedByRole?: 'staff' | 'admin' | string;
+    scannedByCode?: string;
+    scannedByLabel?: string;
+    scannedByActor?: string;
+    scannedBy?: string;
+  },
+  staffCodeLabels?: Record<string, string> | Map<string, string>,
+): string {
+  const isStaff = inv.scannedByRole === 'staff';
+  const rawCode = normalizeOptionalActorText(inv.scannedByCode).toUpperCase();
+  const code = rawCode;
+  const rawLabel = normalizeOptionalActorText(inv.scannedByLabel ?? inv.scannedBy);
+  const rawActor = normalizeOptionalActorText(inv.scannedByActor);
+  const isGenericStaffLabel =
+    !rawLabel ||
+    rawLabel.toLowerCase() === 'staff' ||
+    /^staff\s*\(/i.test(rawLabel);
+
+  const liveLabel = code
+    ? normalizeOptionalActorText(
+        staffCodeLabels instanceof Map
+          ? staffCodeLabels.get(code)
+          : staffCodeLabels?.[code],
+      )
+    : '';
+
+  if (isStaff || code) {
+    return (
+      liveLabel ||
+      (!isGenericStaffLabel ? rawLabel : '') ||
+      code ||
+      rawActor ||
+      'Staff'
+    );
+  }
+  return rawLabel || rawActor || 'Admin';
+}
+
+export async function fetchStoreDashboardData(
+  uid: string,
+  fallbackEmail = '',
+): Promise<StoreDashboardData> {
+  const tStart = performance.now();
+  const periodKey = getCurrentPeriodKey();
+
+  const [
+    userSnap,
+    settingsSnap,
+    usageSnap,
+    staffSnap,
+    suppliersSnap,
+    uidReceiptsSnap,
+    userIdReceiptsSnap,
+    adminUidReceiptsSnap,
+    ownerUidReceiptsSnap,
+  ] = await Promise.all([
+    getDoc(doc(db, 'users', uid)).catch(() => null),
+    getDoc(doc(db, 'userSettings', uid)).catch(() => null),
+    getDoc(doc(db, 'users', uid, 'usage', periodKey)).catch(() => null),
+    getDocs(collection(db, 'users', uid, 'staffCodes')).catch(() => null),
+    getDocs(collection(db, 'users', uid, 'suppliers')).catch(() => null),
+    getDocs(
+      query(collection(db, 'receipts'), where('uid', '==', uid), limit(500)),
+    ).catch(() => null),
+    getDocs(
+      query(collection(db, 'receipts'), where('userId', '==', uid), limit(500)),
+    ).catch(() => null),
+    getDocs(
+      query(collection(db, 'receipts'), where('adminUid', '==', uid), limit(500)),
+    ).catch(() => null),
+    getDocs(
+      query(collection(db, 'receipts'), where('ownerUid', '==', uid), limit(500)),
+    ).catch(() => null),
+  ]);
+  const tInitialMs = Math.round(performance.now() - tStart);
+
+  const userData = userSnap?.exists() ? userSnap.data() || {} : {};
+  const tier = normalizeTier(
+    userData.tier ||
+    userData.plan ||
+    userData.subscriptionTier ||
+    userData.planTier,
+  );
+  const limits = TIER_LIMITS[tier];
+
+  const settingsData = settingsSnap?.exists() ? settingsSnap.data() || {} : {};
+  const settings: StoreSettings = {
+    businessName: String(settingsData.businessName || ''),
+    businessEmail: String(settingsData.businessEmail || fallbackEmail || ''),
+    currency: String(settingsData.currency || 'JMD'),
+    defaultTaxRate: String(settingsData.defaultTaxRate ?? '15'),
+    language: settingsData.language === 'zh' ? 'zh' : 'en',
+  };
+
+  const usageData = usageSnap?.exists() ? usageSnap.data() || {} : {};
+  const scanCount = Number(usageData.scanCount || 0);
+
+  const staffCodes: StaffCodeRecord[] = [];
+  const activeStaffUidSet = new Set<string>(
+    Array.isArray(userData.activeStaffUids)
+      ? userData.activeStaffUids
+        .map((u: unknown) => String(u || '').trim())
+        .filter(Boolean)
+      : [],
+  );
+  const staffCodeSet = new Set<string>();
+
+  staffSnap?.forEach((d) => {
+    const data = d.data() || {};
+    const code = String(data.code || d.id).trim().toUpperCase();
+    if (!code || staffCodeSet.has(code)) return;
+    staffCodeSet.add(code);
+    const claimedByUid = data.claimedByUid ? String(data.claimedByUid).trim() : null;
+    if (claimedByUid) activeStaffUidSet.add(claimedByUid);
+    const boundStaffUid = data.boundStaffUid ? String(data.boundStaffUid).trim() : null;
+    if (boundStaffUid) activeStaffUidSet.add(boundStaffUid);
+    staffCodes.push({
+      id: d.id,
+      code,
+      status:
+        data.status === 'revoked'
+          ? 'revoked'
+          : data.status === 'claimed'
+            ? 'claimed'
+            : 'active',
+      label: data.label ? String(data.label).trim() : undefined,
+      deviceName: data.deviceName ? String(data.deviceName).trim() : undefined,
+      claimedByDeviceId: data.claimedByDeviceId
+        ? String(data.claimedByDeviceId)
+        : null,
+      claimedByUid,
+    });
+  });
+
+  const staffLabelByCode = new Map<string, string>();
+  staffCodes.forEach((sc) => {
+    if (sc.code && sc.label) {
+      staffLabelByCode.set(sc.code.toUpperCase(), sc.label.trim());
+    }
+  });
+
+  // Reconcile active staff codes against the current plan tier quota (totalDevicesAllowed - 1)
+  const cappedLimit = Math.min(Math.max(0, limits.maxStaffCodes), MAX_STAFF_CODES_CAP);
+  const activeStaffCodes = staffCodes.filter((sc) => sc.status !== 'revoked');
+  if (activeStaffCodes.length > cappedLimit) {
+    const prioritized = [...activeStaffCodes].sort((a, b) => {
+      const aScore =
+        (a.status === 'claimed' || a.claimedByDeviceId ? 2 : 0) +
+        (a.label ? 1 : 0);
+      const bScore =
+        (b.status === 'claimed' || b.claimedByDeviceId ? 2 : 0) +
+        (b.label ? 1 : 0);
+      return bScore - aScore;
+    });
+    // Only deactivate excess blank/unassigned slots; preserve assigned or labeled codes across tier switches
+    const excess = prioritized
+      .slice(cappedLimit)
+      .filter((sc) => sc.status !== 'claimed' && !sc.claimedByDeviceId && !sc.label);
+    const excessSet = new Set(excess.map((sc) => sc.code));
+    const batch = writeBatch(db);
+    let batchWrites = 0;
+    for (const sc of excess) {
+      batch.set(
+        doc(db, 'users', uid, 'staffCodes', sc.code),
+        {
+          code: sc.code,
+          status: 'revoked',
+          active: false,
+          revoked: true,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+      batch.set(
+        doc(db, 'staffCodes', sc.code),
+        {
+          adminUid: uid,
+          codeId: sc.code,
+          active: false,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+      batch.set(
+        doc(db, 'staffCodeIndex', sc.code),
+        {
+          code: sc.code,
+          adminUid: uid,
+          status: 'revoked',
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+      batchWrites += 3;
+    }
+    if (batchWrites > 0) {
+      // Fire-and-forget excess code deactivation so initial dashboard render isn't blocked
+      void batch.commit().catch(() => { });
+    }
+    staffCodes.forEach((sc, idx) => {
+      if (excessSet.has(sc.code)) {
+        staffCodes[idx] = { ...sc, status: 'revoked' };
+      }
+    });
+  } else if (activeStaffCodes.length < cappedLimit) {
+    const missingCount = cappedLimit - activeStaffCodes.length;
+    const batch = writeBatch(db);
+    const createdCodes: StaffCodeRecord[] = [];
+    for (let i = 0; i < missingCount; i += 1) {
+      let newCode = generateStaffCode();
+      while (staffCodeSet.has(newCode)) {
+        newCode = generateStaffCode();
+      }
+      staffCodeSet.add(newCode);
+      batch.set(doc(db, 'users', uid, 'staffCodes', newCode), {
+        code: newCode,
+        status: 'active',
+        label: null,
+        claimedByDeviceId: null,
+        claimedByUid: null,
+        createdAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'staffCodes', newCode), {
+        adminUid: uid,
+        codeId: newCode,
+        active: true,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'staffCodeIndex', newCode), {
+        code: newCode,
+        adminUid: uid,
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      });
+      createdCodes.push({
+        id: newCode,
+        code: newCode,
+        status: 'active',
+        claimedByDeviceId: null,
+        claimedByUid: null,
+      });
+    }
+    if (createdCodes.length > 0) {
+      await batch.commit().catch(() => { });
+      staffCodes.push(...createdCodes);
+    }
+  }
+
+  // Also fetch any receipts written under bound staff UIDs or staff codes
+  const extraQueries: Promise<Awaited<ReturnType<typeof getDocs>> | null>[] = [];
+  const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== uid);
+  for (let i = 0; i < staffUidList.length; i += 10) {
+    const batch = staffUidList.slice(i, i + 10);
+    extraQueries.push(
+      getDocs(
+        query(collection(db, 'receipts'), where('uid', 'in', batch), limit(500)),
+      ).catch(() => null),
+    );
+  }
+  const staffCodeList = Array.from(staffCodeSet);
+  for (let i = 0; i < staffCodeList.length; i += 10) {
+    const batch = staffCodeList.slice(i, i + 10);
+    extraQueries.push(
+      getDocs(
+        query(
+          collection(db, 'receipts'),
+          where('scannedByCode', 'in', batch),
+          limit(500),
+        ),
+      ).catch(() => null),
+    );
+  }
+  const tExtraStart = performance.now();
+  const extraSnaps = extraQueries.length > 0 ? await Promise.all(extraQueries) : [];
+  const tExtraMs = Math.round(performance.now() - tExtraStart);
+  if (import.meta.env.DEV) {
+    console.info('[BIM Portal Perf] fetchStoreDashboardData:', {
+      initialQueriesMs: tInitialMs,
+      staffExtraQueriesMs: tExtraMs,
+      staffExtraQueryCount: extraQueries.length,
+      totalBeforeMapMs: Math.round(performance.now() - tStart),
+    });
+  }
+
+  const mergedDocsById = new Map<string, Record<string, unknown>>();
+  const collectSnap = (snap: Awaited<ReturnType<typeof getDocs>> | null) => {
+    snap?.forEach((d) => {
+      if (!mergedDocsById.has(d.id)) {
+        mergedDocsById.set(d.id, (d.data() || {}) as Record<string, unknown>);
+      }
+    });
+  };
+  collectSnap(uidReceiptsSnap);
+  collectSnap(userIdReceiptsSnap);
+  collectSnap(adminUidReceiptsSnap);
+  collectSnap(ownerUidReceiptsSnap);
+  extraSnaps.forEach(collectSnap);
+
+  const toMillis = (val: unknown): number => {
+    if (!val) return 0;
+    if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
+    if (typeof (val as { toMillis?: () => number }).toMillis === 'function') {
+      return (val as { toMillis: () => number }).toMillis();
+    }
+    if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+      return (val as { toDate: () => Date }).toDate().getTime();
+    }
+    if (typeof (val as { seconds?: number }).seconds === 'number') {
+      return (val as { seconds: number }).seconds * 1000;
+    }
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    const parsed = Date.parse(String(val));
+    return Number.isNaN(parsed) ? 0 : parsed;
+  };
+
+  const invoicesWithOrder: Array<{ sortMs: number; record: InvoiceRecord }> = [];
+  const droppedByOwnership: Array<{
+    docId: string;
+    docUid: string;
+    docAdminUid: string;
+    docOwnerUid: string;
+    docStaffCode: string;
+  }> = [];
+
+  mergedDocsById.forEach((data, docId) => {
+    const docUid = String(data.uid || '').trim();
+    const docUserId = String(data.userId || '').trim();
+    const docAdminUid = String(data.adminUid || '').trim();
+    const docOwnerUid = String(data.ownerUid || '').trim();
+    const docStaffCode = String(
+      data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
+    ).trim();
+    const docScannedByUid = String(data.scannedByUid || '').trim();
+    if (import.meta.env.DEV && docScannedByUid) {
+      console.log('[BIM Portal] Receipt with scannedByUid:', {
+        docId,
+        uid: docUid || null,
+        userId: docUserId || null,
+        ownerUid: docOwnerUid || null,
+        adminUid: docAdminUid || null,
+        scannedByUid: docScannedByUid,
+        scannedByCode: docStaffCode || null,
+      });
+    }
+    const isWorkspaceDoc =
+      docUid === uid ||
+      docUserId === uid ||
+      docAdminUid === uid ||
+      docOwnerUid === uid ||
+      (docUid && activeStaffUidSet.has(docUid)) ||
+      (docStaffCode && staffCodeSet.has(docStaffCode));
+    if (!isWorkspaceDoc) {
+      droppedByOwnership.push({
+        docId,
+        docUid,
+        docAdminUid,
+        docOwnerUid,
+        docStaffCode,
+      });
+      return;
+    }
+
+    const totalNum = Number(
+      data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0,
+    );
+    const taxNum = Number(data.taxAmount ?? data.gctAmount ?? 0);
+    const subtotalNum = Number(
+      data.subtotal ?? Math.max(0, totalNum - taxNum),
+    );
+
+    const rawImageUrls = Array.isArray(data.imageUrls)
+      ? data.imageUrls.filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
+      : [];
+    const directUrl =
+      typeof data.imageUrl === 'string' && data.imageUrl.startsWith('http')
+        ? data.imageUrl
+        : rawImageUrls[0] || null;
+    const storagePath =
+      typeof data.storagePath === 'string' && data.storagePath.trim()
+        ? data.storagePath.trim()
+        : null;
+
+    const rawItems = Array.isArray(data.items)
+      ? data.items
+      : Array.isArray(data.lineItems)
+        ? data.lineItems
+        : [];
+    const items: InvoiceLineItem[] = rawItems.map((raw) => {
+      const it = (raw || {}) as Record<string, unknown>;
+      const qty = Number(it.quantity ?? it.qty ?? 1) || 1;
+      const totalPrice = Number(it.totalPrice ?? it.total ?? it.price ?? 0) || 0;
+      let unitPrice =
+        Number(it.unitPrice ?? (qty > 0 ? totalPrice / qty : totalPrice)) || 0;
+      if (qty > 0 && totalPrice > 0) {
+        const derivedUnit = Math.round((totalPrice / qty) * 100) / 100;
+        if (
+          !unitPrice ||
+          unitPrice <= 0 ||
+          Math.abs(unitPrice - derivedUnit) > Math.max(1.0, derivedUnit * 0.05)
+        ) {
+          unitPrice = derivedUnit;
+        }
+      }
+      const nameEn = String(
+        it.nameEn || it.name || it.description || it.itemName || 'Item',
+      );
+      const nameZh = String(it.nameZh || nameEn);
+      const itemCode = String(it.itemCode ?? it.sku ?? it.code ?? '').trim();
+      return {
+        nameEn,
+        nameZh,
+        quantity: qty,
+        unitPrice,
+        totalPrice: totalPrice || unitPrice * qty,
+        ...(itemCode ? { itemCode } : {}),
+      };
+    });
+
+    const isStaff =
+      data.scannedByRole === 'staff' || data.createdByRole === 'staff';
+    const staffCode = String(
+      data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
+    )
+      .trim()
+      .toUpperCase();
+    const rawScannedByLabel = normalizeOptionalActorText(
+      data.scannedByLabel ?? data.scannedBy,
+    );
+    const scannedByRole: 'staff' | 'admin' = isStaff ? 'staff' : 'admin';
+    const scannedByActor = resolveInvoiceScannedByDisplay(
+      {
+        scannedByRole,
+        scannedByCode: staffCode,
+        scannedByLabel: rawScannedByLabel,
+        scannedByActor: normalizeOptionalActorText(data.scannedByActor),
+      },
+      staffLabelByCode,
+    );
+    const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
+
+    const sortMs =
+      toMillis(data.createdAt) ||
+      toMillis(data.addedAt) ||
+      toMillis(data.uploadedAt) ||
+      toMillis(data.scannedAt) ||
+      toMillis(data.updatedAt);
+
+    const creditNoteAmount = Math.max(
+      0,
+      Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0) || 0,
+    );
+    const isCreditNote = Boolean(
+      data.isCreditNote || data.hasCreditNote || creditNoteAmount > 0,
+    );
+
+    invoicesWithOrder.push({
+      sortMs,
+      record: {
+        id: docId,
+        supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
+        invoiceNumber: String(data.invoiceNumber || '—'),
+        date: formatDocDate(data.invoiceDate || data.createdAt),
+        dueDate: formatDocDate(data.dueDate),
+        status: parseInvoiceStatus(data),
+        subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+        originalTotal: Number.isFinite(Number(data.originalTotal))
+          ? Number(data.originalTotal)
+          : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
+        total: Number.isFinite(totalNum) ? totalNum : 0,
+        taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+        currency: String(data.currency || settings.currency || 'JMD'),
+        imageUrl: directUrl,
+        storagePath,
+        creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
+        scannedByActor,
+        ...(staffCode ? { scannedByCode: staffCode } : {}),
+        ...(rawScannedByLabel ? { scannedByLabel: rawScannedByLabel } : {}),
+        scannedByRole,
+        scannedDate: scannedDate !== '—' ? scannedDate : '',
+        createdAtMs: sortMs,
+        postedToQuickBooks: Boolean(data.postedToQuickBooks),
+        paymentConfirmationNumber: normalizePaymentRef(
+          data.paymentConfirmationNumber ?? data.paymentRef,
+        ),
+        isDuplicate: Boolean(data.isDuplicate),
+        creditNoteAmount,
+        creditAmount: creditNoteAmount,
+        isCreditNote,
+        hasCreditNote: isCreditNote,
+        priceHikeDismissed: Boolean(data.priceHikeDismissed),
+        priceCheckDismissed: Boolean(data.priceCheckDismissed),
+        items,
+      },
+    });
+  });
+
+  const suppliers: SupplierProfileRecord[] = [];
+  let pausedRestockItems: Record<string, number> = {};
+  let dismissedPriceHikes: Record<string, number> = {};
+  try {
+    const localRaw = localStorage.getItem('bim_paused_restock_items_v1');
+    if (localRaw) {
+      const parsed = JSON.parse(localRaw);
+      if (parsed && typeof parsed === 'object') {
+        pausedRestockItems = parsed as Record<string, number>;
+      }
+    }
+    const localHikesRaw = localStorage.getItem('bim_dismissed_price_hikes_v1');
+    if (localHikesRaw) {
+      const parsedHikes = JSON.parse(localHikesRaw);
+      if (parsedHikes && typeof parsedHikes === 'object') {
+        dismissedPriceHikes = parsedHikes as Record<string, number>;
+      }
+    }
+  } catch {
+    // Ignore localStorage read errors
+  }
+
+  suppliersSnap?.forEach((d) => {
+    const data = (d.data() || {}) as Record<string, unknown>;
+    if (d.id === 'paused_restock') {
+      const cloudMap = data.items;
+      if (cloudMap && typeof cloudMap === 'object') {
+        pausedRestockItems = cloudMap as Record<string, number>;
+        try {
+          localStorage.setItem(
+            'bim_paused_restock_items_v1',
+            JSON.stringify(pausedRestockItems),
+          );
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      return;
+    }
+    if (d.id === '__dismissed_price_hikes__') {
+      const cloudHikes = data.items;
+      if (cloudHikes && typeof cloudHikes === 'object') {
+        dismissedPriceHikes = cloudHikes as Record<string, number>;
+        try {
+          localStorage.setItem(
+            'bim_dismissed_price_hikes_v1',
+            JSON.stringify(dismissedPriceHikes),
+          );
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      return;
+    }
+    const name = String(data.name || '').trim();
+    if (!name) return;
+    suppliers.push({
+      id: d.id,
+      name,
+      category: String(data.category || ''),
+      phone: String(data.phone || ''),
+      whatsapp: String(data.whatsapp || ''),
+      accountCode: String(data.accountCode || data.accountNumber || ''),
+      creditTerms: String(data.creditTerms || ''),
+      notes: String(data.notes || ''),
+      logoUrl: String(data.logoUrl || data.avatarUrl || ''),
+      colorCode: String(data.colorCode || data.logoColor || ''),
+    });
+  });
+
+  invoicesWithOrder.sort((a, b) => b.sortMs - a.sortMs);
+  const invoices: InvoiceRecord[] = invoicesWithOrder.map((entry) => entry.record);
+  const totalLineItems = invoices.reduce((sum, inv) => sum + inv.items.length, 0);
+
+  console.info('[Perf] fetchStoreDashboardData:firestore', {
+    totalMs: Number((performance.now() - tStart).toFixed(2)),
+    initialQueriesMs: tInitialMs,
+    staffExtraQueriesMs: tExtraMs,
+    invoiceCount: invoices.length,
+    lineItemCount: totalLineItems,
+    supplierCount: suppliers.length,
+  });
+
+  console.log('[BIM Portal] fetchStoreDashboardData:', {
+    uid,
+    queryCounts: {
+      uid: uidReceiptsSnap?.size ?? null,
+      adminUid: adminUidReceiptsSnap?.size ?? null,
+      ownerUid: ownerUidReceiptsSnap?.size ?? null,
+      extraQueries: extraSnaps.map((s) => s?.size ?? null),
+    },
+    totalFetchedBeforeFilter: mergedDocsById.size,
+    droppedByOwnershipCount: droppedByOwnership.length,
+    droppedByOwnership,
+    totalAfterFilter: invoices.length,
+  });
+
+  return {
+    tier,
+    scanCount,
+    scanLimit: limits.scanLimit,
+    maxTotalDevices: limits.maxTotalDevices,
+    maxStaffCodes: limits.maxStaffCodes,
+    settings,
+    staffCodes: normalizeStaffCodesForTier(staffCodes, limits.maxStaffCodes),
+    invoices,
+    suppliers,
+    pausedRestockItems,
+    dismissedPriceHikes,
+  };
+}
+
+function sanitizeTimestampMap(raw: unknown): Record<string, number> {
+  const clean: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return clean;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const cleanKey = String(k || '').trim();
+    if (!cleanKey || (cleanKey.startsWith('__') && cleanKey.endsWith('__'))) {
+      continue;
+    }
+    const num = Number(v);
+    if (Number.isFinite(num) && num > 0) {
+      clean[cleanKey] = num;
+    }
+  }
+  return clean;
+}
+
+export async function saveDismissedPriceHikes(
+  uid: string,
+  dismissedMap: Record<string, number>,
+): Promise<void> {
+  const safeUid = String(uid || auth.currentUser?.uid || '')
+    .trim()
+    .replace(/\//g, '_');
+  if (!safeUid) return;
+  const cleanMap = sanitizeTimestampMap(dismissedMap);
+  try {
+    localStorage.setItem('bim_dismissed_price_hikes_v1', JSON.stringify(cleanMap));
+  } catch {
+    // Ignore localStorage write errors
+  }
+  await setDoc(doc(db, 'users', safeUid, 'suppliers', '__dismissed_price_hikes__'), {
+    uid: safeUid,
+    ownerUid: safeUid,
+    storeId: safeUid,
+    items: cleanMap,
+    updatedAt: serverTimestamp(),
+    updatedBy: auth.currentUser?.uid || safeUid,
+  }).catch(() => { });
+}
+
+export interface RestockSyncErrorDetails {
+  code: string;
+  message: string;
+  docPath: string;
+  itemKey: string;
+  projectId: string | null;
+  authUid: string | null;
+  itemKeys: string[];
+}
+
+export class RestockSyncError extends Error {
+  code: string;
+  docPath: string;
+  itemKey: string;
+  projectId: string | null;
+  authUid: string | null;
+  itemKeys: string[];
+
+  constructor(details: RestockSyncErrorDetails) {
+    super(details.message);
+    this.name = 'RestockSyncError';
+    this.code = details.code;
+    this.docPath = details.docPath;
+    this.itemKey = details.itemKey;
+    this.projectId = details.projectId;
+    this.authUid = details.authUid;
+    this.itemKeys = details.itemKeys;
+  }
+}
+
+export async function savePausedRestockItems(
+  uid: string,
+  pausedItems: Record<string, number>,
+  itemKey?: string,
+): Promise<void> {
+  const safeUid = String(uid || auth.currentUser?.uid || '')
+    .trim()
+    .replace(/\//g, '_');
+  const cleanItems = sanitizeTimestampMap(pausedItems);
+  const resolvedItemKey = itemKey || Object.keys(cleanItems)[0] || '(none)';
+  const docPath = `users/${safeUid || '<missing-uid>'}/suppliers/paused_restock`;
+  const projectId = db.app?.options?.projectId || null;
+  const authUid = auth.currentUser?.uid || null;
+
+  if (!safeUid) {
+    const details: RestockSyncErrorDetails = {
+      code: 'auth/missing-uid',
+      message: 'Missing authenticated user UID for restocking sync.',
+      docPath,
+      itemKey: resolvedItemKey,
+      projectId,
+      authUid,
+      itemKeys: Object.keys(cleanItems),
+    };
+    console.error('[BIM Portal] Failed to sync restocking status:', details);
+    throw new RestockSyncError(details);
+  }
+  try {
+    localStorage.setItem('bim_paused_restock_items_v1', JSON.stringify(cleanItems));
+  } catch {
+    // Ignore localStorage write errors
+  }
+  const payload = {
+    uid: safeUid,
+    ownerUid: safeUid,
+    storeId: safeUid,
+    items: cleanItems,
+    updatedAt: serverTimestamp(),
+    updatedBy: auth.currentUser?.uid || safeUid,
+  };
+  try {
+    await setDoc(
+      doc(db, 'users', safeUid, 'suppliers', 'paused_restock'),
+      payload,
+    );
+    console.log('[BIM Portal] Restocking status synced to Firestore:', {
+      docPath,
+      projectId,
+      authUid,
+      itemKey: resolvedItemKey,
+      itemKeys: Object.keys(cleanItems),
+      status: 'success',
+    });
+  } catch (err: unknown) {
+    const firebaseErr = err as { code?: string; message?: string };
+    const details: RestockSyncErrorDetails = {
+      code: firebaseErr?.code || 'unknown',
+      message: firebaseErr?.message || String(err),
+      docPath,
+      itemKey: resolvedItemKey,
+      projectId,
+      authUid,
+      itemKeys: Object.keys(cleanItems),
+    };
+    console.error('[BIM Portal] Failed to sync restocking status:', {
+      ...details,
+      payloadKeys: Object.keys(payload),
+    });
+    throw new RestockSyncError(details);
+  }
+}
+
+export function subscribeToUserPlanTier(
+  uid: string,
+  onTierChange: (
+    tier: PlanTier,
+    limits: { scanLimit: number; maxTotalDevices: number; maxStaffCodes: number },
+  ) => void,
+): () => void {
+  const safeUid = String(uid || auth.currentUser?.uid || '').trim();
+  if (!safeUid || isSigningOut) return () => { };
+  let disposed = false;
+  const unsub = onSnapshot(
+    doc(db, 'users', safeUid),
+    (snap) => {
+      if (disposed || isSigningOut || !snap.exists()) return;
+      const userData = snap.data() || {};
+      const tier = normalizeTier(
+        userData.tier ||
+        userData.plan ||
+        userData.subscriptionTier ||
+        userData.planTier,
+      );
+      onTierChange(tier, TIER_LIMITS[tier]);
+    },
+    (err) => {
+      if (disposed || isSigningOut || err?.code === 'permission-denied') return;
+    },
+  );
+  const trackedUnsub = registerListener(() => {
+    disposed = true;
+    unsub();
+  });
+  return trackedUnsub;
+}
+
+export function subscribeToPausedRestockItems(
+  uid: string,
+  onUpdate: (items: Record<string, number>) => void,
+): () => void {
+  const safeUid = String(uid || auth.currentUser?.uid || '').trim();
+  if (!safeUid || isSigningOut) return () => { };
+  let disposed = false;
+  const unsub = onSnapshot(
+    doc(db, 'users', safeUid, 'suppliers', 'paused_restock'),
+    (snap) => {
+      if (disposed || isSigningOut || !snap.exists()) return;
+      const cloudItems = snap.data()?.items;
+      if (cloudItems && typeof cloudItems === 'object') {
+        const cleanMap = cloudItems as Record<string, number>;
+        try {
+          localStorage.setItem('bim_paused_restock_items_v1', JSON.stringify(cleanMap));
+        } catch {
+          // Ignore storage errors
+        }
+        onUpdate(cleanMap);
+      }
+    },
+    (err) => {
+      if (disposed || isSigningOut || err?.code === 'permission-denied') return;
+    },
+  );
+  const trackedUnsub = registerListener(() => {
+    disposed = true;
+    unsub();
+  });
+  return trackedUnsub;
+}
+
+export async function updateStaffCodeLabel(
+  uid: string,
+  codeId: string,
+  label: string,
+): Promise<void> {
+  const safeUid = String(uid || '').trim();
+  const safeCodeId = String(codeId || '').trim();
+  if (!safeUid || !safeCodeId) return;
+  await setDoc(
+    doc(db, 'users', safeUid, 'staffCodes', safeCodeId),
+    {
+      label: String(label || '').trim(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+}
+
+export function subscribeToStaffCodes(
+  uid: string,
+  onUpdate: (codes: StaffCodeRecord[]) => void,
+): () => void {
+  const safeUid = String(uid || auth.currentUser?.uid || '').trim();
+  if (!safeUid || isSigningOut) return () => { };
+  let disposed = false;
+  const unsub = onSnapshot(
+    collection(db, 'users', safeUid, 'staffCodes'),
+    (snap) => {
+      if (disposed || isSigningOut) return;
+      const seen = new Set<string>();
+      const codes: StaffCodeRecord[] = [];
+      snap.forEach((d) => {
+        const data = d.data() || {};
+        const code = String(data.code || d.id || '')
+          .trim()
+          .toUpperCase();
+        if (!code || seen.has(code)) return;
+        seen.add(code);
+        codes.push({
+          id: d.id,
+          code,
+          status:
+            data.status === 'revoked'
+              ? 'revoked'
+              : data.status === 'claimed'
+                ? 'claimed'
+                : 'active',
+          label: data.label ? String(data.label).trim() : undefined,
+          deviceName: data.deviceName ? String(data.deviceName).trim() : undefined,
+          claimedByDeviceId: data.claimedByDeviceId
+            ? String(data.claimedByDeviceId)
+            : null,
+          claimedByUid: data.claimedByUid ? String(data.claimedByUid) : null,
+        });
+      });
+      onUpdate(codes);
+    },
+    (err) => {
+      if (disposed || isSigningOut || err?.code === 'permission-denied') return;
+    },
+  );
+  const trackedUnsub = registerListener(() => {
+    disposed = true;
+    unsub();
+  });
+  return trackedUnsub;
+}
+
+export async function uploadSupplierLogo(
+  uid: string,
+  supplierId: string,
+  fileBlob: Blob,
+): Promise<string> {
+  const safeUid = String(uid || auth.currentUser?.uid || '')
+    .trim()
+    .replace(/\//g, '_');
+  const safeSupplierId = String(supplierId || `sup-${Date.now()}`)
+    .trim()
+    .replace(/\//g, '_');
+  if (!safeUid) {
+    throw new Error('Missing authenticated user UID for supplier logo upload.');
+  }
+  const ext = fileBlob.type === 'image/png' ? 'png' : fileBlob.type === 'image/jpeg' ? 'jpg' : 'webp';
+  const storageRef = ref(
+    storage,
+    `users/${safeUid}/suppliers/${safeSupplierId}/logo_${Date.now()}.${ext}`,
+  );
+  await uploadBytes(storageRef, fileBlob, {
+    contentType: fileBlob.type || 'image/webp',
+  });
+  return await getDownloadURL(storageRef);
+}
+
+export async function deleteSupplierLogoFile(logoUrl?: string): Promise<void> {
+  const trimmed = String(logoUrl || '').trim();
+  if (!trimmed) return;
+  try {
+    await deleteObject(ref(storage, trimmed));
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'storage/object-not-found') return;
+  }
+}
+
+export async function saveSupplierProfile(
+  uid: string,
+  supplier: SupplierProfileRecord,
+): Promise<SupplierProfileRecord> {
+  const id = supplier.id || `sup-${Date.now()}`;
+  const clean: SupplierProfileRecord = {
+    id,
+    name: supplier.name.trim(),
+    category: supplier.category.trim(),
+    phone: supplier.phone.trim(),
+    whatsapp: supplier.whatsapp.trim(),
+    accountCode: supplier.accountCode.trim(),
+    creditTerms: supplier.creditTerms.trim(),
+    notes: supplier.notes.trim(),
+    logoUrl: String(supplier.logoUrl || '').trim(),
+    colorCode: String(supplier.colorCode || '').trim(),
+  };
+
+  await setDoc(
+    doc(db, 'users', uid, 'suppliers', id),
+    {
+      ...clean,
+      ...(clean.logoUrl ? {} : { avatarUrl: '' }),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  return clean;
+}
+
+export async function deleteSupplierProfile(
+  uid: string,
+  supplierId: string,
+): Promise<void> {
+  if (!supplierId) return;
+  await deleteDoc(doc(db, 'users', uid, 'suppliers', supplierId));
+}
+
+function appendCacheBust(url: string, cacheBust?: number): string {
+  if (!cacheBust) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}_r=${cacheBust}`;
+}
+
+export async function resolveInvoiceImageUrl(
+  invoice: InvoiceRecord,
+  options?: { preferStoragePath?: boolean; cacheBust?: number },
+): Promise<string | null> {
+  const preferStoragePath = Boolean(options?.preferStoragePath);
+  const cacheBust = options?.cacheBust;
+
+  if (preferStoragePath && invoice.storagePath) {
+    try {
+      const freshUrl = await getDownloadURL(ref(storage, invoice.storagePath));
+      return appendCacheBust(freshUrl, cacheBust);
+    } catch {
+      // Fall through to imageUrl if storagePath lookup fails
+    }
+  }
+
+  if (invoice.imageUrl) {
+    const rawUrl = invoice.imageUrl.trim();
+    if (rawUrl.startsWith('http')) {
+      return appendCacheBust(rawUrl, cacheBust);
+    }
+    if (rawUrl.startsWith('gs://')) {
+      try {
+        const resolved = await getDownloadURL(ref(storage, rawUrl));
+        return appendCacheBust(resolved, cacheBust);
+      } catch {
+        // Fall through to storagePath
+      }
+    }
+  }
+
+  if (invoice.storagePath) {
+    try {
+      const resolved = await getDownloadURL(ref(storage, invoice.storagePath));
+      return appendCacheBust(resolved, cacheBust);
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+export interface UpdateInvoicePayload {
+  supplier: string;
+  invoiceNumber: string;
+  date: string;
+  status: 'paid' | 'due' | 'overdue';
+  paymentConfirmationNumber?: string | null;
+  items: InvoiceLineItem[];
+  subtotal: number;
+  taxAmount: number;
+  originalTotal?: number;
+  creditNoteAmount?: number;
+  total: number;
+}
+
+export interface CreateInvoicePayload extends UpdateInvoicePayload {
+  dueDate?: string;
+  currency?: string;
+  imageUrl?: string | null;
+  storagePath?: string | null;
+  creditTerms?: string;
+  scannedByActor?: string;
+  isDuplicate?: boolean;
+}
+
+export async function createInvoiceRecord(
+  uid: string,
+  payload: CreateInvoicePayload,
+): Promise<InvoiceRecord> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) {
+    throw new Error('User ID is required to create an invoice.');
+  }
+  const isPaid = payload.status === 'paid';
+  const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
+  if (isPaid && !cleanConfirmation) {
+    throw new Error('Payment confirmation number is required.');
+  }
+  const serializedItems = payload.items.map((item) => ({
+    nameEn: item.nameEn.trim(),
+    nameZh: (item.nameZh || item.nameEn).trim(),
+    quantity: Number(item.quantity) || 1,
+    unitPrice: Number(item.unitPrice) || 0,
+    totalPrice: Number(item.totalPrice) || 0,
+    ...(item.itemCode ? { itemCode: item.itemCode } : {}),
+  }));
+  const cleanSupplier = payload.supplier.trim() || 'Unknown Supplier';
+  const cleanInvoiceNumber = payload.invoiceNumber.trim() || '—';
+  const cleanDate = payload.date.trim() || new Date().toISOString().slice(0, 10);
+  const cleanCurrency = String(payload.currency || 'JMD').trim() || 'JMD';
+  const subtotal = Number(payload.subtotal) || 0;
+  const taxAmount = Number(payload.taxAmount) || 0;
+  const total = Number(payload.total) || 0;
+  const nowIso = new Date().toISOString();
+  const explicitDue = String(payload.dueDate || '').trim();
+  const effectiveDueDate =
+    explicitDue && explicitDue !== '—'
+      ? explicitDue
+      : isImmediatePaymentTerms(payload.creditTerms)
+        ? ''
+        : cleanDate;
+
+  const docRef = await addDoc(collection(db, 'receipts'), {
+    uid: cleanUid,
+    userId: cleanUid,
+    ownerUid: cleanUid,
+    adminUid: cleanUid,
+    companyName: cleanSupplier,
+    supplierName: cleanSupplier,
+    invoiceNumber: cleanInvoiceNumber,
+    invoiceDate: cleanDate,
+    dueDate: effectiveDueDate,
+    creditTerms: payload.creditTerms || '',
+    currency: cleanCurrency,
+    isPaid,
+    paid: isPaid,
+    status: isPaid ? 'paid' : 'VERIFIED',
+    paidAt: isPaid ? serverTimestamp() : null,
+    paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
+    paymentRef: isPaid ? cleanConfirmation : null,
+    items: serializedItems,
+    subtotal,
+    taxAmount,
+    originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
+    creditNoteAmount: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0),
+    creditAmount: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0),
+    creditNote: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0),
+    isCreditNote: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0) > 0,
+    hasCreditNote: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0) > 0,
+    total,
+    adjustedTotal: total,
+    imageUrl: payload.imageUrl || '',
+    storagePath: payload.storagePath || '',
+    imageSynced: Boolean(payload.imageUrl && payload.imageUrl.startsWith('http')),
+    isDuplicate: Boolean(payload.isDuplicate),
+    scannedByRole: 'admin',
+    scannedByLabel: payload.scannedByActor || 'Admin',
+    scannedAt: nowIso,
+    entrySource: 'manual',
+    source: 'BIMWebPortal',
+    pendingSync: false,
+    cloudSynced: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    id: docRef.id,
+    supplier: cleanSupplier,
+    invoiceNumber: cleanInvoiceNumber,
+    date: cleanDate,
+    dueDate: effectiveDueDate || '—',
+    status: payload.status,
+    subtotal,
+    total,
+    taxAmount,
+    currency: cleanCurrency,
+    imageUrl: payload.imageUrl || null,
+    storagePath: payload.storagePath || null,
+    creditTerms: payload.creditTerms,
+    scannedByActor: payload.scannedByActor || 'Admin',
+    scannedDate: cleanDate,
+    createdAtMs: Date.now(),
+    postedToQuickBooks: false,
+    paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
+    isDuplicate: Boolean(payload.isDuplicate),
+    items: serializedItems,
+  };
+}
+
+export async function uploadInvoiceImageToStorage(
+  uid: string,
+  invoiceId: string,
+  blob: Blob,
+): Promise<{ imageUrl: string; storagePath: string }> {
+  const cleanUid = String(uid || '').trim();
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanUid || !cleanId) {
+    throw new Error('Missing UID or invoice ID for image upload.');
+  }
+  const storagePath = `users/${cleanUid}/invoices/${cleanId}.jpg`;
+  const storageRef = ref(storage, storagePath);
+  await uploadBytes(storageRef, blob, { contentType: 'image/jpeg' });
+  const imageUrl = await getDownloadURL(storageRef);
+  return { imageUrl, storagePath };
+}
+
+export async function incrementScanUsage(ownerUid: string): Promise<void> {
+  const cleanUid = String(ownerUid || '').trim();
+  if (!cleanUid) return;
+  await setDoc(
+    doc(db, 'users', cleanUid, 'usage', getCurrentPeriodKey()),
+    {
+      scanCount: increment(1),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+}
+
+export async function saveScannedInvoiceWithImage(
+  uid: string,
+  payload: CreateInvoicePayload,
+  imageBlob?: Blob | null,
+  existingSuppliers: SupplierProfileRecord[] = [],
+): Promise<{
+  invoice: InvoiceRecord;
+  createdSupplier?: SupplierProfileRecord;
+}> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) {
+    throw new Error('User ID is required to save a scanned invoice.');
+  }
+  const isPaid = payload.status === 'paid';
+  const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
+  if (isPaid && !cleanConfirmation) {
+    throw new Error('Payment confirmation number is required.');
+  }
+
+  const invoiceId = doc(collection(db, 'receipts')).id;
+  let uploadedImageUrl = payload.imageUrl || '';
+  let uploadedStoragePath = payload.storagePath || '';
+  if (imageBlob) {
+    const uploaded = await uploadInvoiceImageToStorage(cleanUid, invoiceId, imageBlob);
+    uploadedImageUrl = uploaded.imageUrl;
+    uploadedStoragePath = uploaded.storagePath;
+  }
+
+  const serializedItems = payload.items.map((item) => ({
+    name: item.nameEn.trim(),
+    nameEn: item.nameEn.trim(),
+    nameZh: (item.nameZh || item.nameEn).trim(),
+    quantity: Number(item.quantity) || 1,
+    unitPrice: Number(item.unitPrice) || 0,
+    totalPrice: Number(item.totalPrice) || 0,
+    price: Number(item.totalPrice) || 0,
+    ...(item.itemCode ? { itemCode: item.itemCode.trim() } : {}),
+  }));
+
+  const cleanSupplier = payload.supplier.trim() || 'Unknown Supplier';
+  const cleanInvoiceNumber = payload.invoiceNumber.trim() || '—';
+  const cleanDate = payload.date.trim() || new Date().toISOString().slice(0, 10);
+  const cleanCurrency = String(payload.currency || 'JMD').trim().toUpperCase() || 'JMD';
+  const subtotal = Number(payload.subtotal) || 0;
+  const taxAmount = Number(payload.taxAmount) || 0;
+  const total = Number(payload.total) || 0;
+  const creditNoteAmount = Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0);
+  const nowIso = new Date().toISOString();
+  const explicitDue = String(payload.dueDate || '').trim();
+  const effectiveDueDate =
+    explicitDue && explicitDue !== '—'
+      ? explicitDue
+      : isImmediatePaymentTerms(payload.creditTerms)
+        ? ''
+        : '';
+
+  const firestoreDoc = {
+    uid: cleanUid,
+    userId: cleanUid,
+    ownerUid: cleanUid,
+    adminUid: cleanUid,
+    firestoreId: invoiceId,
+    companyName: cleanSupplier,
+    supplier: cleanSupplier,
+    supplierName: cleanSupplier,
+    invoiceNumber: cleanInvoiceNumber,
+    invoiceDate: cleanDate,
+    dueDate: effectiveDueDate,
+    creditTerms: payload.creditTerms || '',
+    currency: cleanCurrency,
+    isPaid,
+    paid: isPaid,
+    status: isPaid ? 'paid' : 'VERIFIED',
+    paidAt: isPaid ? serverTimestamp() : null,
+    paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
+    paymentRef: isPaid ? cleanConfirmation : null,
+    items: serializedItems,
+    subtotal,
+    taxAmount,
+    originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
+    creditNoteAmount,
+    creditAmount: creditNoteAmount,
+    creditNote: creditNoteAmount,
+    isCreditNote: creditNoteAmount > 0,
+    hasCreditNote: creditNoteAmount > 0,
+    total,
+    adjustedTotal: total,
+    imageUrl: uploadedImageUrl,
+    storagePath: uploadedStoragePath,
+    imageSynced: Boolean(uploadedImageUrl && uploadedImageUrl.startsWith('http')),
+    isDuplicate: Boolean(payload.isDuplicate),
+    scannedByRole: 'admin',
+    scannedByActor: 'Admin',
+    scannedByLabel: 'Admin',
+    scannedAt: nowIso,
+    entrySource: 'web_upload',
+    source: 'BIMWebPortal',
+    pendingSync: false,
+    cloudSynced: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  await setDoc(doc(db, 'receipts', invoiceId), firestoreDoc, { merge: true });
+
+  // Mirror to user-scoped invoices in background
+  void setDoc(doc(db, 'users', cleanUid, 'invoices', invoiceId), firestoreDoc, {
+    merge: true,
+  }).catch(() => { });
+
+  // Ensure supplier profile exists for new suppliers
+  let createdSupplier: SupplierProfileRecord | undefined;
+  const supNorm = normalizeSupplierLookupKey(cleanSupplier);
+  if (
+    supNorm &&
+    cleanSupplier !== 'Unknown Supplier' &&
+    !existingSuppliers.some(
+      (s) => normalizeSupplierLookupKey(s.name) === supNorm,
+    )
+  ) {
+    createdSupplier = await saveSupplierProfile(cleanUid, {
+      id: `sup-${Date.now()}`,
+      name: cleanSupplier,
+      category: '',
+      phone: '',
+      whatsapp: '',
+      accountCode: '',
+      creditTerms: String(payload.creditTerms || '').trim(),
+      notes: '',
+      logoUrl: '',
+      colorCode: '',
+    }).catch(() => undefined);
+  }
+
+  const record: InvoiceRecord = {
+    id: invoiceId,
+    supplier: cleanSupplier,
+    invoiceNumber: cleanInvoiceNumber,
+    date: cleanDate,
+    dueDate: effectiveDueDate || '—',
+    status: resolveEffectiveInvoiceStatus({
+      status: isPaid ? 'paid' : 'due',
+      date: cleanDate,
+      dueDate: effectiveDueDate || '—',
+      creditTerms: payload.creditTerms || '',
+      supplier: cleanSupplier,
+    }),
+    subtotal,
+    originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
+    total,
+    taxAmount,
+    currency: cleanCurrency,
+    imageUrl: uploadedImageUrl || null,
+    storagePath: uploadedStoragePath || null,
+    creditTerms: payload.creditTerms || undefined,
+    scannedByActor: 'Admin',
+    scannedByLabel: 'Admin',
+    scannedByRole: 'admin',
+    scannedDate: nowIso.slice(0, 10),
+    createdAtMs: Date.now(),
+    postedToQuickBooks: false,
+    paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
+    isDuplicate: Boolean(payload.isDuplicate),
+    creditNoteAmount,
+    creditAmount: creditNoteAmount,
+    isCreditNote: creditNoteAmount > 0,
+    hasCreditNote: creditNoteAmount > 0,
+    items: serializedItems,
+  };
+
+  return { invoice: record, createdSupplier };
+}
+
+export function subscribeToStoreReceipts(
+  uid: string,
+  options: {
+    currency?: string;
+    staffCodes?: StaffCodeRecord[];
+    activeStaffUids?: string[];
+  },
+  onInvoices: (invoices: InvoiceRecord[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) {
+    return () => { };
+  }
+
+  const staffCodes = Array.isArray(options.staffCodes) ? options.staffCodes : [];
+  const defaultCurrency = String(options.currency || 'JMD');
+  const staffLabelByCode = new Map<string, string>();
+  const staffCodeSet = new Set<string>();
+  const activeStaffUidSet = new Set<string>(
+    Array.isArray(options.activeStaffUids)
+      ? options.activeStaffUids.map((u) => String(u || '').trim()).filter(Boolean)
+      : [],
+  );
+
+  for (const sc of staffCodes) {
+    const code = String(sc.code || '').trim().toUpperCase();
+    if (!code) continue;
+    staffCodeSet.add(code);
+    if (sc.label) staffLabelByCode.set(code, String(sc.label).trim());
+    if (sc.claimedByUid) activeStaffUidSet.add(String(sc.claimedByUid).trim());
+  }
+
+  const docsBySource = new Map<string, Map<string, Record<string, unknown>>>();
+  let disposed = false;
+
+  const toMillis = (val: unknown): number => {
+    if (!val) return 0;
+    if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
+    if (typeof (val as { toMillis?: () => number }).toMillis === 'function') {
+      return (val as { toMillis: () => number }).toMillis();
+    }
+    if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+      return (val as { toDate: () => Date }).toDate().getTime();
+    }
+    if (typeof (val as { seconds?: number }).seconds === 'number') {
+      return (val as { seconds: number }).seconds * 1000;
+    }
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    const parsed = Date.parse(String(val));
+    return Number.isNaN(parsed) ? 0 : parsed;
+  };
+
+  let snapshotEmitCount = 0;
+  const emitMerged = () => {
+    if (disposed) return;
+    const tEmitStart = performance.now();
+    snapshotEmitCount += 1;
+    const mergedDocsById = new Map<string, Record<string, unknown>>();
+    docsBySource.forEach((sourceMap) => {
+      sourceMap.forEach((docData, docId) => {
+        if (!mergedDocsById.has(docId)) {
+          mergedDocsById.set(docId, docData);
+        }
+      });
+    });
+
+    const invoicesWithOrder: Array<{ sortMs: number; record: InvoiceRecord }> = [];
+    mergedDocsById.forEach((data, docId) => {
+      const docUid = String(data.uid || '').trim();
+      const docUserId = String(data.userId || '').trim();
+      const docAdminUid = String(data.adminUid || '').trim();
+      const docOwnerUid = String(data.ownerUid || '').trim();
+      const docStaffCode = String(
+        data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
+      )
+        .trim()
+        .toUpperCase();
+      const isWorkspaceDoc =
+        docUid === cleanUid ||
+        docUserId === cleanUid ||
+        docAdminUid === cleanUid ||
+        docOwnerUid === cleanUid ||
+        (docUid && activeStaffUidSet.has(docUid)) ||
+        (docStaffCode && staffCodeSet.has(docStaffCode));
+      if (!isWorkspaceDoc) return;
+
+      const totalNum = Number(
+        data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0,
+      );
+      const taxNum = Number(data.taxAmount ?? data.gctAmount ?? 0);
+      const subtotalNum = Number(
+        data.subtotal ?? Math.max(0, totalNum - taxNum),
+      );
+      const creditNoteAmount = Math.max(
+        0,
+        Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0) || 0,
+      );
+      const isCreditNote = Boolean(
+        data.isCreditNote || data.hasCreditNote || creditNoteAmount > 0,
+      );
+
+      const rawImageUrls = Array.isArray(data.imageUrls)
+        ? data.imageUrls.filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
+        : [];
+      const directUrl =
+        typeof data.imageUrl === 'string' && data.imageUrl.startsWith('http')
+          ? data.imageUrl
+          : rawImageUrls[0] || null;
+      const storagePath =
+        typeof data.storagePath === 'string' && data.storagePath.trim()
+          ? data.storagePath.trim()
+          : null;
+
+      const rawItems = Array.isArray(data.items)
+        ? data.items
+        : Array.isArray(data.lineItems)
+          ? data.lineItems
+          : [];
+      const items: InvoiceLineItem[] = rawItems.map((raw) => {
+        const it = (raw || {}) as Record<string, unknown>;
+        const qty = Number(it.quantity ?? it.qty ?? 1) || 1;
+        const totalPrice = Number(it.totalPrice ?? it.total ?? it.price ?? 0) || 0;
+        let unitPrice =
+          Number(it.unitPrice ?? (qty > 0 ? totalPrice / qty : totalPrice)) || 0;
+        if (qty > 0 && totalPrice > 0) {
+          const derivedUnit = Math.round((totalPrice / qty) * 100) / 100;
+          if (
+            !unitPrice ||
+            unitPrice <= 0 ||
+            Math.abs(unitPrice - derivedUnit) > Math.max(1.0, derivedUnit * 0.05)
+          ) {
+            unitPrice = derivedUnit;
+          }
+        }
+        const nameEn = String(
+          it.nameEn || it.name || it.description || it.itemName || 'Item',
+        );
+        const nameZh = String(it.nameZh || nameEn);
+        const itemCode = String(it.itemCode ?? it.sku ?? it.code ?? '').trim();
+        return {
+          nameEn,
+          nameZh,
+          quantity: qty,
+          unitPrice,
+          totalPrice: totalPrice || unitPrice * qty,
+          ...(itemCode ? { itemCode } : {}),
+        };
+      });
+
+      const isStaff =
+        data.scannedByRole === 'staff' || data.createdByRole === 'staff';
+      const rawLabel = String(data.scannedByLabel || '').trim();
+      const isGenericStaffLabel =
+        !rawLabel ||
+        rawLabel.toLowerCase() === 'staff' ||
+        /^staff\s*\(/i.test(rawLabel);
+      const staffCodeLabel = docStaffCode ? staffLabelByCode.get(docStaffCode) || '' : '';
+      const scannedByActor = isStaff
+        ? staffCodeLabel || (!isGenericStaffLabel ? rawLabel : '') || docStaffCode || 'Staff'
+        : 'Admin';
+      const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
+      const sortMs =
+        toMillis(data.createdAt) ||
+        toMillis(data.addedAt) ||
+        toMillis(data.uploadedAt) ||
+        toMillis(data.scannedAt) ||
+        toMillis(data.updatedAt);
+
+      invoicesWithOrder.push({
+        sortMs,
+        record: {
+          id: docId,
+          supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
+          invoiceNumber: String(data.invoiceNumber || '—'),
+          date: formatDocDate(data.invoiceDate || data.createdAt),
+          dueDate: formatDocDate(data.dueDate),
+          status: parseInvoiceStatus(data),
+          subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+          originalTotal: Number.isFinite(Number(data.originalTotal))
+            ? Number(data.originalTotal)
+            : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
+          total: Number.isFinite(totalNum) ? totalNum : 0,
+          taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+          currency: String(data.currency || defaultCurrency),
+          imageUrl: directUrl,
+          storagePath,
+          creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
+          scannedByActor,
+          scannedDate: scannedDate !== '—' ? scannedDate : '',
+          createdAtMs: sortMs,
+          postedToQuickBooks: Boolean(data.postedToQuickBooks),
+          paymentConfirmationNumber: data.paymentConfirmationNumber
+            ? String(data.paymentConfirmationNumber).trim()
+            : null,
+          isDuplicate: Boolean(data.isDuplicate),
+          creditNoteAmount,
+          creditAmount: creditNoteAmount,
+          isCreditNote,
+          hasCreditNote: isCreditNote,
+          priceHikeDismissed: Boolean(data.priceHikeDismissed),
+          priceCheckDismissed: Boolean(data.priceCheckDismissed),
+          items,
+        },
+      });
+    });
+
+    invoicesWithOrder.sort((a, b) => b.sortMs - a.sortMs);
+    const hydratedInvoices = invoicesWithOrder.map((entry) => entry.record);
+    const hydratedLineItems = hydratedInvoices.reduce(
+      (sum, inv) => sum + inv.items.length,
+      0,
+    );
+    console.info('[Perf] subscribeToStoreReceipts:emitMerged', {
+      emitCount: snapshotEmitCount,
+      hydrationMs: Number((performance.now() - tEmitStart).toFixed(2)),
+      invoiceCount: hydratedInvoices.length,
+      lineItemCount: hydratedLineItems,
+      sourceCount: docsBySource.size,
+    });
+    onInvoices(hydratedInvoices);
+  };
+
+  const queries: Array<{ key: string; q: ReturnType<typeof query> }> = [
+    { key: 'uid', q: query(collection(db, 'receipts'), where('uid', '==', cleanUid), limit(500)) },
+    { key: 'userId', q: query(collection(db, 'receipts'), where('userId', '==', cleanUid), limit(500)) },
+    { key: 'adminUid', q: query(collection(db, 'receipts'), where('adminUid', '==', cleanUid), limit(500)) },
+    { key: 'ownerUid', q: query(collection(db, 'receipts'), where('ownerUid', '==', cleanUid), limit(500)) },
+  ];
+
+  const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== cleanUid);
+  for (let i = 0; i < staffUidList.length; i += 10) {
+    const batch = staffUidList.slice(i, i + 10);
+    queries.push({
+      key: `staffUid_${i}`,
+      q: query(collection(db, 'receipts'), where('uid', 'in', batch), limit(500)),
+    });
+  }
+
+  const staffCodeList = Array.from(staffCodeSet);
+  for (let i = 0; i < staffCodeList.length; i += 10) {
+    const batch = staffCodeList.slice(i, i + 10);
+    queries.push({
+      key: `staffCode_${i}`,
+      q: query(collection(db, 'receipts'), where('scannedByCode', 'in', batch), limit(500)),
+    });
+  }
+
+  const unsubs = queries.map(({ key, q }) =>
+    onSnapshot(
+      q,
+      (snap) => {
+        if (disposed) return;
+        const map = new Map<string, Record<string, unknown>>();
+        snap.forEach((d) => {
+          map.set(d.id, (d.data() || {}) as Record<string, unknown>);
+        });
+        docsBySource.set(key, map);
+        emitMerged();
+      },
+      (err) => {
+        if (!disposed && onError) {
+          onError(err);
+        }
+      },
+    ),
+  );
+
+  return () => {
+    disposed = true;
+    unsubs.forEach((unsub) => unsub());
+  };
+}
+
+export async function updateInvoicePaidStatus(
+  invoiceId: string,
+  paid: boolean,
+  paymentConfirmationNumber?: string | null,
+): Promise<void> {
+  const cleanConfirmation = normalizePaymentRef(paymentConfirmationNumber) || '';
+  if (paid && !cleanConfirmation) {
+    throw new Error('Payment confirmation number is required.');
+  }
+  await updateDoc(doc(db, 'receipts', invoiceId), {
+    isPaid: paid,
+    paid,
+    status: paid ? 'paid' : 'VERIFIED',
+    paidAt: paid ? serverTimestamp() : null,
+    updatedAt: serverTimestamp(),
+    paymentConfirmationNumber: paid ? cleanConfirmation : null,
+    paymentRef: paid ? cleanConfirmation : null,
+  });
+}
+
+export async function updateInvoiceQuickBooksPosted(
+  invoiceId: string,
+  posted: boolean,
+): Promise<void> {
+  await updateDoc(doc(db, 'receipts', invoiceId), {
+    postedToQuickBooks: posted,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function dismissInvoicePriceAlert(
+  invoiceId: string,
+  alertType: 'priceHike' | 'priceCheck',
+): Promise<void> {
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanId) return;
+  await updateDoc(doc(db, 'receipts', cleanId), {
+    ...(alertType === 'priceHike'
+      ? { priceHikeDismissed: true, priceHikeDismissedAt: serverTimestamp() }
+      : { priceCheckDismissed: true, priceCheckDismissedAt: serverTimestamp() }),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function updateInvoiceRecord(
+  invoiceId: string,
+  payload: UpdateInvoicePayload,
+): Promise<void> {
+  const isPaid = payload.status === 'paid';
+  const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
+  if (isPaid && !cleanConfirmation) {
+    throw new Error('Payment confirmation number is required.');
+  }
+  const serializedItems = payload.items.map((item) => ({
+    name: item.nameEn.trim(),
+    nameEn: item.nameEn.trim(),
+    nameZh: (item.nameZh || item.nameEn).trim(),
+    quantity: Number(item.quantity) || 1,
+    unitPrice: Number(item.unitPrice) || 0,
+    totalPrice: Number(item.totalPrice) || 0,
+    price: Number(item.totalPrice) || 0,
+    ...(item.itemCode ? { itemCode: item.itemCode.trim() } : {}),
+  }));
+
+  const creditNoteAmount = Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0);
+  const adjustedOriginalTotal = Number(
+    (Number(payload.originalTotal ?? payload.total) || 0).toFixed(2),
+  );
+  const netTotal = Number(
+    Math.max(0, adjustedOriginalTotal - creditNoteAmount).toFixed(2),
+  );
+
+  await updateDoc(doc(db, 'receipts', invoiceId), {
+    companyName: payload.supplier.trim(),
+    supplier: payload.supplier.trim(),
+    supplierName: payload.supplier.trim(),
+    invoiceNumber: payload.invoiceNumber.trim(),
+    invoiceDate: payload.date.trim(),
+    isPaid,
+    paid: isPaid,
+    status: isPaid ? 'paid' : 'VERIFIED',
+    paidAt: isPaid ? serverTimestamp() : null,
+    paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
+    paymentRef: isPaid ? cleanConfirmation : null,
+    items: serializedItems,
+    lineItems: deleteField(),
+    subtotal: Number(payload.subtotal) || 0,
+    taxAmount: Number(payload.taxAmount) || 0,
+    originalTotal: adjustedOriginalTotal,
+    creditNoteAmount,
+    creditAmount: creditNoteAmount,
+    creditNote: creditNoteAmount,
+    isCreditNote: creditNoteAmount > 0,
+    hasCreditNote: creditNoteAmount > 0,
+    total: netTotal,
+    adjustedTotal: netTotal,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function saveStoreSettings(uid: string, settings: StoreSettings) {
+  await setDoc(
+    doc(db, 'userSettings', uid),
+    {
+      businessName: settings.businessName.trim(),
+      businessEmail: settings.businessEmail.trim(),
+      currency: settings.currency,
+      defaultTaxRate: settings.defaultTaxRate,
+      language: settings.language,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+}
+
+function generateStaffCode(): string {
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    suffix += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+  }
+  return `BIM-${suffix}`;
+}
+
+export async function createStaffCode(
+  uid: string,
+  label: string,
+): Promise<StaffCodeRecord> {
+  const code = generateStaffCode();
+  const cleanLabel = label.trim();
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'users', uid, 'staffCodes', code), {
+    code,
+    status: 'active',
+    label: cleanLabel || null,
+    claimedByDeviceId: null,
+    claimedByUid: null,
+    createdAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'staffCodes', code), {
+    adminUid: uid,
+    codeId: code,
+    active: true,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'staffCodeIndex', code), {
+    code,
+    adminUid: uid,
+    status: 'active',
+    updatedAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+
+  return {
+    id: code,
+    code,
+    status: 'active',
+    label: cleanLabel || undefined,
+    claimedByDeviceId: null,
+    claimedByUid: null,
+  };
+}
+
+export async function revokeStaffCode(uid: string, code: string) {
+  const cleanUid = String(uid || '').trim();
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!cleanUid || !cleanCode) {
+    throw new Error('Missing owner UID or staff code.');
+  }
+
+  await runTransaction(db, async (tx) => {
+    const adminRef = doc(db, 'users', cleanUid);
+    const codeRef = doc(db, 'users', cleanUid, 'staffCodes', cleanCode);
+    const topCodeRef = doc(db, 'staffCodes', cleanCode);
+    const indexCodeRef = doc(db, 'staffCodeIndex', cleanCode);
+
+    const codeSnap = await tx.get(codeRef);
+    const codeData = codeSnap.exists() ? codeSnap.data() || {} : {};
+    const claimedDeviceId = String(codeData.claimedByDeviceId || '').trim();
+    const boundStaffUid = String(
+      codeData.boundStaffUid || codeData.claimedByUid || '',
+    ).trim();
+
+    let deviceStaffUid = boundStaffUid;
+    if (claimedDeviceId) {
+      const deviceRef = doc(db, 'users', cleanUid, 'devices', claimedDeviceId);
+      if (!deviceStaffUid) {
+        const deviceSnap = await tx.get(deviceRef);
+        if (deviceSnap.exists()) {
+          const d = deviceSnap.data() || {};
+          deviceStaffUid = String(d.staffAuthUid || d.staffUid || '').trim();
+        }
+      }
+      tx.delete(deviceRef);
+    }
+
+    const uidsToRemove = Array.from(
+      new Set([boundStaffUid, deviceStaffUid].filter(Boolean)),
+    );
+    if (uidsToRemove.length > 0) {
+      tx.set(
+        adminRef,
+        {
+          activeStaffUids: arrayRemove(...uidsToRemove),
+        },
+        { merge: true },
+      );
+    }
+
+    tx.set(
+      codeRef,
+      {
+        code: cleanCode,
+        status: 'revoked',
+        revoked: true,
+        active: false,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    tx.set(
+      topCodeRef,
+      {
+        adminUid: cleanUid,
+        codeId: cleanCode,
+        active: false,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    tx.set(
+      indexCodeRef,
+      {
+        code: cleanCode,
+        adminUid: cleanUid,
+        status: 'revoked',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+  });
+}
+
+export interface StoredStaffSession {
+  code: string;
+  adminUid: string;
+  label?: string;
+  validatedAt: number;
+}
+
+const STAFF_SESSION_KEY = 'bim_staff_session_v1';
+const LEGACY_STAFF_CODE_KEYS = ['bim_staff_session_v1', 'bim_staff_code', 'staffSession'];
+
+export function isStaffCodeRecordActive(
+  data: Record<string, unknown> | null | undefined,
+  expectedCode?: string,
+): boolean {
+  if (!data) return false;
+  const statusLower = String(data.status || '').trim().toLowerCase();
+  if (statusLower === 'revoked' || statusLower === 'inactive' || statusLower === 'disabled') {
+    return false;
+  }
+  if (data.revoked === true || Boolean(data.revokedAt)) {
+    return false;
+  }
+  if (data.isActive === false || data.active === false) {
+    return false;
+  }
+  if (expectedCode) {
+    const recordCode = String(data.code || data.codeId || '').trim().toUpperCase();
+    if (recordCode && recordCode !== expectedCode.trim().toUpperCase()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function getStoredStaffSession(): StoredStaffSession | null {
+  for (const storage of [
+    typeof window !== 'undefined' ? window.localStorage : null,
+    typeof window !== 'undefined' ? window.sessionStorage : null,
+  ]) {
+    if (!storage) continue;
+    try {
+      const raw = storage.getItem(STAFF_SESSION_KEY);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as Partial<StoredStaffSession>;
+      const code = String(parsed?.code || '').trim().toUpperCase();
+      const adminUid = String(parsed?.adminUid || '').trim();
+      if (code && adminUid) {
+        return {
+          code,
+          adminUid,
+          label: parsed?.label ? String(parsed.label) : undefined,
+          validatedAt: Number(parsed?.validatedAt) || 0,
+        };
+      }
+    } catch {
+      // Ignore malformed storage entry
+    }
+  }
+  return null;
+}
+
+export function saveStoredStaffSession(session: StoredStaffSession): void {
+  const serialized = JSON.stringify(session);
+  try {
+    window.localStorage.setItem(STAFF_SESSION_KEY, serialized);
+  } catch {
+    // Ignore localStorage errors
+  }
+  try {
+    window.sessionStorage.setItem(STAFF_SESSION_KEY, serialized);
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
+
+export function clearStoredStaffSession(): void {
+  for (const key of LEGACY_STAFF_CODE_KEYS) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export async function validateStaffCodeInFirestore(
+  rawCode: string,
+  lang: 'en' | 'zh' = 'en',
+): Promise<
+  | { valid: true; code: string; adminUid: string; label?: string }
+  | { valid: false; reason: 'not_found' | 'revoked' | 'error'; message: string }
+> {
+  const cleanCode = String(rawCode || '').trim().toUpperCase();
+  if (!cleanCode) {
+    return {
+      valid: false,
+      reason: 'not_found',
+      message:
+        lang === 'zh'
+          ? '请输入有效的员工访问码。'
+          : 'Please enter a valid Staff Access Code.',
+    };
+  }
+
+  try {
+    const [publicSnap, indexSnap] = await Promise.all([
+      getDoc(doc(db, 'staffCodes', cleanCode)).catch(() => null),
+      getDoc(doc(db, 'staffCodeIndex', cleanCode)).catch(() => null),
+    ]);
+
+    const publicData = publicSnap?.exists()
+      ? (publicSnap.data() as Record<string, unknown>)
+      : null;
+    const indexData = indexSnap?.exists()
+      ? (indexSnap.data() as Record<string, unknown>)
+      : null;
+
+    if (!publicData && !indexData) {
+      return {
+        valid: false,
+        reason: 'not_found',
+        message:
+          lang === 'zh'
+            ? '未找到该员工访问码，请联系管理员确认。'
+            : 'Staff Access Code not found. Please check with your store admin.',
+      };
+    }
+
+    if (
+      (publicData && !isStaffCodeRecordActive(publicData, cleanCode)) ||
+      (indexData && !isStaffCodeRecordActive(indexData, cleanCode))
+    ) {
+      return {
+        valid: false,
+        reason: 'revoked',
+        message:
+          lang === 'zh'
+            ? '此员工访问码已被撤销或已更换，请向管理员获取最新访问码。'
+            : 'This Staff Access Code has been revoked or replaced. Ask your store admin for a new code.',
+      };
+    }
+
+    const adminUid = String(
+      publicData?.adminUid || indexData?.adminUid || '',
+    ).trim();
+    if (!adminUid) {
+      return {
+        valid: false,
+        reason: 'not_found',
+        message:
+          lang === 'zh'
+            ? '此员工访问码未绑定有效门店。'
+            : 'This Staff Access Code is no longer linked to an active store.',
+      };
+    }
+
+    const adminCodeSnap = await getDoc(
+      doc(db, 'users', adminUid, 'staffCodes', cleanCode),
+    ).catch(() => null);
+    if (adminCodeSnap) {
+      if (!adminCodeSnap.exists()) {
+        return {
+          valid: false,
+          reason: 'revoked',
+          message:
+            lang === 'zh'
+              ? '此员工访问码已被撤销或已更换，请向管理员获取最新访问码。'
+              : 'This Staff Access Code has been revoked or replaced. Ask your store admin for a new code.',
+        };
+      }
+      const adminCodeData = adminCodeSnap.data() as Record<string, unknown>;
+      if (!isStaffCodeRecordActive(adminCodeData, cleanCode)) {
+        return {
+          valid: false,
+          reason: 'revoked',
+          message:
+            lang === 'zh'
+              ? '此员工访问码已被撤销或已更换，请向管理员获取最新访问码。'
+              : 'This Staff Access Code has been revoked or replaced. Ask your store admin for a new code.',
+        };
+      }
+    }
+
+    const label = publicData?.label ? String(publicData.label) : undefined;
+    return { valid: true, code: cleanCode, adminUid, label };
+  } catch {
+    return {
+      valid: false,
+      reason: 'error',
+      message:
+        lang === 'zh'
+          ? '无法验证员工访问码，请稍后重试。'
+          : 'Unable to verify Staff Access Code right now. Please try again.',
+    };
+  }
+}
+
+export async function signInWithStaffCode(
+  rawCode: string,
+  lang: 'en' | 'zh' = 'en',
+): Promise<StoredStaffSession> {
+  const result = await validateStaffCodeInFirestore(rawCode, lang);
+  if (!result.valid) {
+    throw new Error(result.message);
+  }
+  const session: StoredStaffSession = {
+    code: result.code,
+    adminUid: result.adminUid,
+    label: result.label,
+    validatedAt: Date.now(),
+  };
+  saveStoredStaffSession(session);
+  return session;
+}
+
+export function subscribeToActiveStaffCode(
+  adminUid: string,
+  code: string,
+  onRevoked: () => void,
+): () => void {
+  const cleanUid = String(adminUid || '').trim();
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!cleanUid || !cleanCode || isSigningOut) return () => { };
+
+  let disposed = false;
+  const handleCheck = (exists: boolean, data?: Record<string, unknown> | null) => {
+    if (disposed || isSigningOut) return;
+    if (!exists || !isStaffCodeRecordActive(data, cleanCode)) {
+      clearStoredStaffSession();
+      onRevoked();
+    }
+  };
+
+  const unsubUserCode = onSnapshot(
+    doc(db, 'users', cleanUid, 'staffCodes', cleanCode),
+    (snap) => {
+      handleCheck(snap.exists(), snap.exists() ? (snap.data() as Record<string, unknown>) : null);
+    },
+    (err) => {
+      if (disposed || isSigningOut) return;
+      if (err?.code === 'permission-denied') {
+        clearStoredStaffSession();
+        onRevoked();
+      }
+    },
+  );
+
+  const unsubPublicCode = onSnapshot(
+    doc(db, 'staffCodes', cleanCode),
+    (snap) => {
+      handleCheck(snap.exists(), snap.exists() ? (snap.data() as Record<string, unknown>) : null);
+    },
+    () => { },
+  );
+
+  return registerListener(() => {
+    disposed = true;
+    unsubUserCode();
+    unsubPublicCode();
+  });
+}
+
+function escapeCsvCell(val: unknown): string {
+  return `"${String(val ?? '').replace(/"/g, '""')}"`;
+}
+
+export function exportInvoicesCsv(invoices: InvoiceRecord[], storeName: string) {
+  const headers = ['Date', 'Supplier', 'Invoice #', 'Due Date', 'Status', 'Tax', 'Total', 'Currency'];
+  const rows = invoices.map((inv) => [
+    escapeCsvCell(inv.date),
+    escapeCsvCell(inv.supplier),
+    escapeCsvCell(inv.invoiceNumber),
+    escapeCsvCell(inv.dueDate),
+    escapeCsvCell(inv.status.toUpperCase()),
+    escapeCsvCell(inv.taxAmount.toFixed(2)),
+    escapeCsvCell(inv.total.toFixed(2)),
+    escapeCsvCell(inv.currency),
+  ]);
+  const csv = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((r) => r.join(',')),
+  ].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${(storeName || 'bim-ledger').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-invoices.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function toIsoYmd(raw: string, fallbackYmd = ''): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed === '—') return fallbackYmd;
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+  }
+  const ms = Date.parse(trimmed);
+  if (Number.isNaN(ms)) return fallbackYmd;
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function addDaysYmd(ymd: string, days: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  if (!m) return ymd;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function exportQuickBooksCsv(
+  invoices: InvoiceRecord[],
+  storeName: string,
+  suppliers: SupplierProfileRecord[] = [],
+) {
+  const supplierTermsByKey = new Map<string, string>();
+  suppliers.forEach((sup) => {
+    const key = sup.name.trim().toLowerCase();
+    if (key && sup.creditTerms) {
+      supplierTermsByKey.set(key, sup.creditTerms);
+    }
+  });
+
+  const headers = [
+    'Vendor',
+    'Bill Date',
+    'Due Date',
+    'Ref No.',
+    'Subtotal',
+    'Tax Amount',
+    'Total Amount',
+    'Status',
+    'Memo',
+  ];
+
+  const csvCell = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
+
+  const rows = invoices.map((inv) => {
+    const billDate = toIsoYmd(inv.date, new Date().toISOString().slice(0, 10));
+    let dueDate = toIsoYmd(inv.dueDate, '');
+    if (!dueDate && billDate) {
+      const termsStr =
+        inv.creditTerms ||
+        supplierTermsByKey.get(inv.supplier.trim().toLowerCase()) ||
+        '';
+      const days = resolveCreditDays(termsStr);
+      dueDate = days !== null ? addDaysYmd(billDate, days) : billDate;
+    }
+    const memoParts = [
+      `${inv.items.length} line item${inv.items.length === 1 ? '' : 's'}`,
+      inv.currency,
+    ];
+    if (inv.postedToQuickBooks) {
+      memoParts.push('QB Posted');
+    }
+    return [
+      csvCell(inv.supplier),
+      billDate,
+      dueDate || billDate,
+      csvCell(inv.invoiceNumber),
+      inv.subtotal.toFixed(2),
+      inv.taxAmount.toFixed(2),
+      inv.total.toFixed(2),
+      inv.status.toUpperCase(),
+      csvCell(memoParts.join(' · ')),
+    ];
+  });
+
+  const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${(storeName || 'bim-ledger').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-quickbooks-bills.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function downloadPdfStatement(
+  invoices: InvoiceRecord[],
+  storeName: string,
+  currency: string,
+) {
+  const win = window.open('', '_blank', 'width=900,height=700');
+  if (!win) return;
+  const grandTotal = invoices.reduce((sum, i) => sum + i.total, 0);
+  const rowsHtml = invoices
+    .map(
+      (inv) => `
+      <tr>
+        <td>${inv.date}</td>
+        <td>${inv.supplier}</td>
+        <td>${inv.invoiceNumber}</td>
+        <td>${inv.status.toUpperCase()}</td>
+        <td style="text-align:right">${inv.currency} ${inv.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      </tr>`,
+    )
+    .join('');
+
+  win.document.write(`
+    <!doctype html>
+    <html>
+      <head>
+        <title>BIM Ledger Statement - ${storeName || 'Store'}</title>
+        <style>
+          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 32px; color: #0F172A; }
+          h1 { font-size: 20px; margin: 0 0 4px; }
+          p { margin: 0 0 20px; color: #64748B; font-size: 13px; }
+          table { width: 100%; border-collapse: collapse; font-size: 13px; }
+          th, td { border-bottom: 1px solid #E2E8F0; padding: 10px 8px; text-align: left; }
+          th { background: #F8FAFC; color: #475569; font-size: 11px; text-transform: uppercase; }
+          .total { margin-top: 20px; text-align: right; font-size: 16px; font-weight: 700; }
+        </style>
+      </head>
+      <body>
+        <h1>${storeName || 'BIM Store'} — Invoice Ledger Statement</h1>
+        <p>Generated ${new Date().toLocaleDateString()} · ${invoices.length} invoices</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Supplier</th>
+              <th>Invoice #</th>
+              <th>Status</th>
+              <th style="text-align:right">Total</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml || '<tr><td colspan="5">No invoices found.</td></tr>'}</tbody>
+        </table>
+        <div class="total">Total: ${currency} ${grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+      </body>
+    </html>
+  `);
+  win.document.close();
+  win.focus();
+  win.print();
+}
