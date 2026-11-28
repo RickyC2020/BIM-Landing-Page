@@ -433,7 +433,9 @@ export function App() {
               </a>
 
               <a
-                href={`mailto:${t.support.emailValue}?subject=${encodeURIComponent('BIM Onboarding & Support')}`}
+                href="https://wa.me/18763705242"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="flex items-start gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 transition hover:border-[#3B6E9C]/40"
               >
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700">

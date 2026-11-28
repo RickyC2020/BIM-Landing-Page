@@ -587,13 +587,13 @@ export const translations: Record<Language, TranslationContent> = {
       contactDesc:
         'Friendly help in both English and Simplified Chinese for onboarding, cross-device syncing, and billing questions.',
       emailLabel: 'Email Support',
-      emailValue: 'support@bimapp.jm',
+      emailValue: 'support@biminvoice.com',
       emailNote: 'We usually reply within 1 business day',
       whatsappLabel: 'Merchant Onboarding & Help',
-      whatsappValue: 'BIM Support Desk',
+      whatsappValue: '1 (876) 370-5242',
       whatsappNote: 'Mon – Sat · Priority assistance for store admins & teams',
       hoursLabel: 'Support Hours',
-      hoursValue: 'Mon – Sat · 8:30 AM – 6:00 PM EST (Jamaica)',
+      hoursValue: 'Mon – Sat · 9:00 AM – 5:00 PM EST',
       faqTitle: 'Common Questions',
       faqs: [
         {
@@ -653,7 +653,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '3. Data Storage, Security & Retention',
-            body: 'All data is encrypted in transit using TLS and encrypted at rest. We retain your invoices and images for as long as your account remains active or as needed to provide the service. You may export or request deletion of your workspace data at any time by contacting support@bimapp.jm.',
+            body: 'All data is encrypted in transit using TLS and encrypted at rest. We retain your invoices and images for as long as your account remains active or as needed to provide the service. You may export or request deletion of your workspace data at any time by contacting support@biminvoice.com.',
           },
           {
             heading: '4. No Sale of Merchant Data',
@@ -661,7 +661,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '5. Your Rights & Contact',
-            body: 'You may access, correct, export, or delete your account information at any time. For privacy inquiries or deletion requests, email support@bimapp.jm.',
+            body: 'You may access, correct, export, or delete your account information at any time. For privacy inquiries or deletion requests, email support@biminvoice.com.',
           },
         ],
       },
@@ -688,7 +688,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '5. Updates & Governing Contact',
-            body: 'We may update these Terms from time to time and will reflect the revised effective date on this page. Questions regarding these Terms may be directed to support@bimapp.jm.',
+            body: 'We may update these Terms from time to time and will reflect the revised effective date on this page. Questions regarding these Terms may be directed to support@biminvoice.com.',
           },
         ],
       },
@@ -1124,13 +1124,13 @@ export const translations: Record<Language, TranslationContent> = {
       contactDesc:
         '提供亲切的英文与简体中文服务，协助您完成门店配置、跨设备同步与订阅咨询。',
       emailLabel: '电子邮件支持',
-      emailValue: 'support@bimapp.jm',
+      emailValue: 'support@biminvoice.com',
       emailNote: '通常在 1 个工作日内回复',
       whatsappLabel: '门店配置与客服支持',
-      whatsappValue: 'BIM 客服支持中心',
+      whatsappValue: '1 (876) 370-5242',
       whatsappNote: '周一至周六 · 为店主与团队提供优先协助',
       hoursLabel: '服务时间',
-      hoursValue: '周一至周六 · 8:30 AM – 6:00 PM (牙买加时间 EST)',
+      hoursValue: '周一至周六 · 9:00 AM – 5:00 PM EST',
       faqTitle: '常见问题',
       faqs: [
         {
@@ -1190,7 +1190,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '3. 数据存储、安全与保留',
-            body: '所有数据均通过 TLS 加密传输并在云端加密存储。在您的账户有效期间，我们将为您保留发票记录与图像。您可随时通过 support@bimapp.jm 联系我们导出或申请删除您的工作区数据。',
+            body: '所有数据均通过 TLS 加密传输并在云端加密存储。在您的账户有效期间，我们将为您保留发票记录与图像。您可随时通过 support@biminvoice.com 联系我们导出或申请删除您的工作区数据。',
           },
           {
             heading: '4. 绝不出售商户数据',
@@ -1198,7 +1198,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '5. 您的权利与联系方式',
-            body: '您有权随时访问、更正、导出或删除您的账户信息。如有隐私相关疑问或数据删除请求，请发送邮件至 support@bimapp.jm。',
+            body: '您有权随时访问、更正、导出或删除您的账户信息。如有隐私相关疑问或数据删除请求，请发送邮件至 support@biminvoice.com。',
           },
         ],
       },
@@ -1225,7 +1225,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '5. 条款更新与联系方式',
-            body: '我们可能会不时更新本条款，并在本页面更新生效日期。如对本条款有任何疑问，请联系 support@bimapp.jm。',
+            body: '我们可能会不时更新本条款，并在本页面更新生效日期。如对本条款有任何疑问，请联系 support@biminvoice.com。',
           },
         ],
       },

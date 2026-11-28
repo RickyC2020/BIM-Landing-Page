@@ -61,7 +61,9 @@ export function SupportFaqSection({ t }: SupportFaqSectionProps) {
 
                 {/* Onboarding & Support Card */}
                 <a
-                  href={`mailto:${t.support.emailValue}?subject=${encodeURIComponent('BIM Onboarding & Support')}`}
+                  href="https://wa.me/18763705242"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="flex items-start gap-3.5 rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#3B6E9C]/40 hover:shadow-xs"
                 >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
