@@ -102,6 +102,7 @@ interface AdminDashboardProps {
   onSignOut: () => void;
   appStoreUrl?: string;
   googlePlayUrl?: string;
+  onOpenMobileBeta?: (platform: 'ios' | 'android') => void;
   refreshTrigger?: number;
   onLoadingChange?: (loading: boolean) => void;
 }
@@ -265,6 +266,7 @@ export function AdminDashboard({
   onSignOut,
   appStoreUrl = '#',
   googlePlayUrl = '#',
+  onOpenMobileBeta,
   refreshTrigger = 0,
   onLoadingChange,
 }: AdminDashboardProps) {
@@ -1447,12 +1449,12 @@ export function AdminDashboard({
               </div>
             </div>
 
-            <div className="shrink-0 opacity-85">
+            <div className="shrink-0 opacity-90">
               <StoreBadges
                 lang={lang}
                 appStoreUrl={appStoreUrl}
                 googlePlayUrl={googlePlayUrl}
-                onFallbackClick={() => { }}
+                onFallbackClick={(platform) => onOpenMobileBeta?.(platform)}
               />
             </div>
           </div>
