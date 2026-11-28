@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
-import { Clock3, FileText, Mail, MessageCircle, ShieldCheck, Smartphone, X } from 'lucide-react';
+import { Clock3, FileText, Mail, MessageCircle, ShieldCheck, X } from 'lucide-react';
 import { auth, db } from './firebase';
 import {
   clearStoredStaffSession,
@@ -78,7 +78,6 @@ export function App() {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [legalModalType, setLegalModalType] = useState<'privacy' | 'terms' | null>(null);
-  const [mobileBetaPlatform, setMobileBetaPlatform] = useState<StorePlatform | null>(null);
   const [portalRefreshKey, setPortalRefreshKey] = useState(0);
   const [portalRefreshing, setPortalRefreshing] = useState(false);
 
@@ -162,10 +161,6 @@ export function App() {
     setModalOpen(true);
   };
 
-  const handleOpenMobileBeta = (platform: StorePlatform) => {
-    setMobileBetaPlatform(platform);
-  };
-
   const handleSignOut = async () => {
     setProfileModalOpen(false);
     clearStoredStaffSession();
@@ -231,7 +226,6 @@ export function App() {
               onSignOut={handleSignOut}
               appStoreUrl={APP_STORE_URL}
               googlePlayUrl={GOOGLE_PLAY_URL}
-              onOpenMobileBeta={handleOpenMobileBeta}
               refreshTrigger={portalRefreshKey}
               onLoadingChange={setPortalRefreshing}
             />
@@ -272,37 +266,13 @@ export function App() {
                       {t.hero.subtitle}
                     </p>
 
-                    {/* Primary Web Portal CTA + Secondary Coming-Soon Store Badges */}
-                    <div className="mt-8 space-y-4">
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (authUser) {
-                              setShowDashboard(true);
-                            } else {
-                              handleOpenEarlyAccess('ios', 'register');
-                            }
-                          }}
-                          className="inline-flex h-[48px] items-center gap-2 rounded-xl bg-[#3B6E9C] px-6 text-sm font-bold text-white shadow-sm transition hover:bg-[#2F5A82] cursor-pointer"
-                        >
-                          <span>
-                            {authUser
-                              ? lang === 'zh'
-                                ? '打开网页端工作台'
-                                : 'Open Web Portal'
-                              : lang === 'zh'
-                                ? '立即开始'
-                                : 'Get Started'}
-                          </span>
-                          <span aria-hidden="true">→</span>
-                        </button>
-                      </div>
+                    {/* Official Store Badges */}
+                    <div className="mt-8">
                       <StoreBadges
                         lang={lang}
                         appStoreUrl={APP_STORE_URL}
                         googlePlayUrl={GOOGLE_PLAY_URL}
-                        onFallbackClick={handleOpenMobileBeta}
+                        onFallbackClick={handleOpenEarlyAccess}
                       />
                     </div>
                   </div>
@@ -327,33 +297,33 @@ export function App() {
       {/* Footer (Landing Page only; Portal uses compact footer above) */}
       {!(authUser && showDashboard) && (
         <footer className="border-t border-[#E2E8F0] bg-white py-12">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="min-w-0 max-w-xl">
-            <div className="flex items-center">
-              <img
-                src="/bim-ledger-logo.jpg"
-                alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
-                className="h-9 w-auto shrink-0 object-contain"
-              />
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="min-w-0 max-w-xl">
+              <div className="flex items-center">
+                <img
+                  src="/bim-ledger-logo.jpg"
+                  alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
+                  className="h-9 w-auto shrink-0 object-contain"
+                />
+              </div>
+              <p className="mt-3 max-w-md text-sm leading-relaxed text-[#64748B]">
+                {t.footer.description}
+              </p>
+              <div className="mt-4">
+                <StoreBadges
+                  lang={lang}
+                  appStoreUrl={APP_STORE_URL}
+                  googlePlayUrl={GOOGLE_PLAY_URL}
+                  onFallbackClick={handleOpenEarlyAccess}
+                />
+              </div>
             </div>
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-[#64748B]">
-              {t.footer.description}
-            </p>
-            <div className="mt-4">
-              <StoreBadges
-                lang={lang}
-                appStoreUrl={APP_STORE_URL}
-                googlePlayUrl={GOOGLE_PLAY_URL}
-                onFallbackClick={handleOpenMobileBeta}
-              />
-            </div>
-          </div>
 
-          <div className="mt-10 border-t border-[#E2E8F0] pt-6 text-xs text-[#64748B]">
-            <p>{t.footer.copyright}</p>
+            <div className="mt-10 border-t border-[#E2E8F0] pt-6 text-xs text-[#64748B]">
+              <p>{t.footer.copyright}</p>
+            </div>
           </div>
-        </div>
-      </footer>
+        </footer>
       )}
 
       <Suspense fallback={null}>
@@ -459,92 +429,6 @@ export function App() {
               >
                 {t.modal.closeBtn}
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {mobileBetaPlatform && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setMobileBetaPlatform(null)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F9FF] text-[#3B6E9C]">
-                  <Smartphone className="h-5 w-5" />
-                </div>
-                <div>
-                  <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
-                    {mobileBetaPlatform === 'ios' ? 'App Store' : 'Google Play'} ·{' '}
-                    {lang === 'zh' ? '即将推出' : 'Coming Soon'}
-                  </span>
-                  <h3 className="mt-1 text-lg font-bold text-[#0F172A]">
-                    {lang === 'zh' ? '移动端抢先体验' : 'Mobile App Early Access'}
-                  </h3>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMobileBetaPlatform(null)}
-                aria-label={t.modal.closeBtn}
-                className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <p className="mt-3 text-sm leading-relaxed text-[#475569]">
-              {lang === 'zh'
-                ? 'BIM iOS 与 Android 应用即将上线。您可以立即使用网页端上传并管理发票，或通过 WhatsApp 联系支持团队加入测试版。'
-                : 'Our iOS and Android apps are launching soon. You can start using the live Web Portal right away, or message our WhatsApp support desk to join the mobile beta.'}
-            </p>
-
-            <div className="mt-5 flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const platform = mobileBetaPlatform;
-                  setMobileBetaPlatform(null);
-                  if (authUser) {
-                    setShowDashboard(true);
-                  } else {
-                    handleOpenEarlyAccess(platform, 'register');
-                  }
-                }}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#3B6E9C] px-4 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer"
-              >
-                <span>
-                  {authUser
-                    ? lang === 'zh'
-                      ? '立即打开网页端'
-                      : 'Open Web Portal'
-                    : lang === 'zh'
-                      ? '立即使用网页端'
-                      : 'Get Started on Web Portal'}
-                </span>
-                <span aria-hidden="true">→</span>
-              </button>
-
-              <a
-                href="https://wa.me/18763705242"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5 text-sm font-semibold text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/70"
-              >
-                <MessageCircle className="h-4 w-4 text-emerald-600" />
-                <span>
-                  {lang === 'zh'
-                    ? '通过 WhatsApp 加入测试版 (1-876-370-5242)'
-                    : 'Join Beta on WhatsApp (1-876-370-5242)'}
-                </span>
-              </a>
             </div>
           </div>
         </div>
