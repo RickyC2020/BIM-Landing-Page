@@ -240,20 +240,6 @@ export function App() {
                   >
                     {t.portalTabs.support}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setLegalModalType('privacy')}
-                    className="transition hover:text-[#3B6E9C] cursor-pointer"
-                  >
-                    {t.nav.privacy}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLegalModalType('terms')}
-                    className="transition hover:text-[#3B6E9C] cursor-pointer"
-                  >
-                    {t.nav.terms}
-                  </button>
                 </div>
               </div>
             </footer>
@@ -312,52 +298,24 @@ export function App() {
       {!(authUser && showDashboard) && (
         <footer className="border-t border-[#E2E8F0] bg-white py-12">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col justify-between gap-8 md:flex-row md:items-start">
-            <div className="min-w-0 max-w-xl">
-              <div className="flex items-center">
-                <img
-                  src="/bim-ledger-logo.jpg"
-                  alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
-                  className="h-9 w-auto shrink-0 object-contain"
-                />
-              </div>
-              <p className="mt-3 max-w-md text-sm leading-relaxed text-[#64748B]">
-                {t.footer.description}
-              </p>
-              <div className="mt-4">
-                <StoreBadges
-                  lang={lang}
-                  appStoreUrl={APP_STORE_URL}
-                  googlePlayUrl={GOOGLE_PLAY_URL}
-                  onFallbackClick={handleOpenEarlyAccess}
-                />
-              </div>
+          <div className="min-w-0 max-w-xl">
+            <div className="flex items-center">
+              <img
+                src="/bim-ledger-logo.jpg"
+                alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
+                className="h-9 w-auto shrink-0 object-contain"
+              />
             </div>
-
-            <div className="min-w-0 shrink-0">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-                {t.footer.legalTitle}
-              </p>
-              <ul className="mt-3 space-y-2 text-sm text-[#1E293B]">
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => setLegalModalType('privacy')}
-                    className="whitespace-nowrap transition hover:text-[#3B6E9C] cursor-pointer"
-                  >
-                    {t.nav.privacy}
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => setLegalModalType('terms')}
-                    className="whitespace-nowrap transition hover:text-[#3B6E9C] cursor-pointer"
-                  >
-                    {t.nav.terms}
-                  </button>
-                </li>
-              </ul>
+            <p className="mt-3 max-w-md text-sm leading-relaxed text-[#64748B]">
+              {t.footer.description}
+            </p>
+            <div className="mt-4">
+              <StoreBadges
+                lang={lang}
+                appStoreUrl={APP_STORE_URL}
+                googlePlayUrl={GOOGLE_PLAY_URL}
+                onFallbackClick={handleOpenEarlyAccess}
+              />
             </div>
           </div>
 

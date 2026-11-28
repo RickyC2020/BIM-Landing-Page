@@ -199,7 +199,6 @@ export interface TranslationContent {
   footer: {
     description: string;
     linksTitle: string;
-    legalTitle: string;
     copyright: string;
   };
   portalLedger: {
@@ -736,7 +735,6 @@ export const translations: Record<Language, TranslationContent> = {
       description:
         'Business Invoice Manager (BIM) helps Jamaican wholesale and retail merchants digitize supplier invoices, control credit terms, and protect margins.',
       linksTitle: 'Navigation',
-      legalTitle: 'Legal',
       copyright: '© 2026 BIM (Business Invoice Manager). All rights reserved.',
     },
     portalLedger: {
@@ -1272,7 +1270,6 @@ export const translations: Record<Language, TranslationContent> = {
       description:
         '商业发票管家 (BIM) 助力牙买加批发与零售商户实现供应商发票数字化、精准把控账期并守护利润空间。',
       linksTitle: '页面导航',
-      legalTitle: '法律条款',
       copyright: '© 2026 BIM (Business Invoice Manager). 保留所有权利。',
     },
     portalLedger: {
