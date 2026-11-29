@@ -523,6 +523,53 @@ export function getDuplicateInvoiceIds(invoices: InvoiceRecord[]): Set<string> {
   return duplicateIds;
 }
 
+export async function cleanupLegacyImageDataUrls(
+  ownerUid: string,
+): Promise<{ scanned: number; cleaned: number }> {
+  const cleanUid = String(ownerUid || '').trim();
+  if (!cleanUid) return { scanned: 0, cleaned: 0 };
+
+  const snap = await getDocs(
+    query(collection(db, 'receipts'), where('uid', '==', cleanUid), limit(500)),
+  );
+  let cleaned = 0;
+  let batch = writeBatch(db);
+  let opsInBatch = 0;
+
+  for (const d of snap.docs) {
+    const raw = (d.data() || {}) as Record<string, unknown>;
+    const rawUrls = Array.isArray(raw.imageUrls)
+      ? raw.imageUrls.filter(
+          (u): u is string => typeof u === 'string' && u.startsWith('http'),
+        )
+      : [];
+    const hasStorageUrl =
+      (typeof raw.imageUrl === 'string' && raw.imageUrl.startsWith('http')) ||
+      rawUrls.length > 0;
+    const hasLegacyDataUrl =
+      typeof raw.imageDataUrl === 'string' && raw.imageDataUrl.trim().length > 0;
+
+    if (hasStorageUrl && hasLegacyDataUrl) {
+      batch.update(doc(db, 'receipts', d.id), {
+        imageDataUrl: deleteField(),
+        imageSynced: true,
+      });
+      cleaned += 1;
+      opsInBatch += 1;
+      if (opsInBatch >= 400) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opsInBatch = 0;
+      }
+    }
+  }
+
+  if (opsInBatch > 0) {
+    await batch.commit();
+  }
+  return { scanned: snap.size, cleaned };
+}
+
 export async function deleteInvoiceRecord(
   invoiceId: string,
   ownerUid?: string,
@@ -609,31 +656,71 @@ export function resolveInvoiceScannedByDisplay(
 
 const INITIAL_INVOICE_QUERY_LIMIT = 25;
 const migratedBase64ReceiptIds = new Set<string>();
+let hasLoggedSampleFieldSizes = false;
+
+function logSampleReceiptFieldSizes(
+  docId: string,
+  raw: Record<string, unknown>,
+): void {
+  if (hasLoggedSampleFieldSizes) return;
+  const fieldSizes = Object.entries(raw)
+    .map(([k, v]) => [k, JSON.stringify(v)?.length || 0] as const)
+    .sort((a, b) => b[1] - a[1]);
+  const totalBytes = fieldSizes.reduce((sum, [, bytes]) => sum + bytes, 0);
+  if (totalBytes < 10240) return;
+  hasLoggedSampleFieldSizes = true;
+  console.info('[BIM Receipt Field Sizes]', {
+    docId,
+    totalBytes,
+    fields: fieldSizes,
+  });
+}
 
 function isEmbeddedBase64Value(val: unknown): val is string {
   if (typeof val !== 'string') return false;
   const trimmed = val.trim();
-  if (trimmed.startsWith('data:image/')) return true;
+  if (trimmed.startsWith('data:image/') || trimmed.startsWith('data:application/pdf')) {
+    return true;
+  }
   return trimmed.length > 8192 && !trimmed.startsWith('http');
 }
 
 function stripHeavyFieldsFromReceipt(
   raw: Record<string, unknown>,
 ): Record<string, unknown> {
-  const {
-    imageBase64: _b64,
-    fileData: _fd,
-    base64: _rawB64,
-    receiptImage: _ri2,
-    rawImage: _ri,
-    rawText: _rt,
-    imageUri: _iu,
-    ...rest
-  } = raw;
-  if (isEmbeddedBase64Value(rest.imageUrl)) {
-    delete rest.imageUrl;
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (
+      key === 'imageDataUrl' ||
+      key === 'imageBase64' ||
+      key === 'fileData' ||
+      key === 'base64' ||
+      key === 'receiptImage' ||
+      key === 'rawImage' ||
+      key === 'rawText' ||
+      key === 'ocrText' ||
+      key === 'pdfData' ||
+      key === 'imageUri' ||
+      key === 'image' ||
+      key === 'photo'
+    ) {
+      continue;
+    }
+    if (key === 'imageUrl' && isEmbeddedBase64Value(value)) {
+      continue;
+    }
+    if (key === 'imageUrls' && Array.isArray(value)) {
+      cleaned[key] = value.filter(
+        (u) => typeof u === 'string' && u.startsWith('http'),
+      );
+      continue;
+    }
+    if (typeof value === 'string' && value.length > 32768 && !value.startsWith('http')) {
+      continue;
+    }
+    cleaned[key] = value;
   }
-  return rest;
+  return cleaned;
 }
 
 async function offloadEmbeddedBase64IfNeeded(
@@ -644,31 +731,65 @@ async function offloadEmbeddedBase64IfNeeded(
   if (!docId || migratedBase64ReceiptIds.has(docId)) return;
 
   const heavyFields: Record<string, unknown> = {};
-  const embeddedImgCandidate =
-    (isEmbeddedBase64Value(raw.imageUrl) && raw.imageUrl) ||
-    (isEmbeddedBase64Value(raw.imageUri) && raw.imageUri) ||
-    (isEmbeddedBase64Value(raw.imageBase64) && raw.imageBase64) ||
-    (isEmbeddedBase64Value(raw.fileData) && raw.fileData) ||
-    (isEmbeddedBase64Value(raw.base64) && raw.base64) ||
-    (isEmbeddedBase64Value(raw.receiptImage) && raw.receiptImage) ||
-    (isEmbeddedBase64Value(raw.rawImage) && raw.rawImage) ||
-    '';
-
-  for (const key of [
+  const imageCandidateKeys = [
+    'imageDataUrl',
+    'imageUrl',
+    'imageUri',
+    'image',
+    'photo',
     'imageBase64',
     'fileData',
     'base64',
     'receiptImage',
     'rawImage',
-    'rawText',
-    'imageUri',
-  ]) {
-    if (key in raw && raw[key] !== undefined) {
-      heavyFields[key] = raw[key];
+  ];
+  let embeddedImgCandidate = '';
+  for (const key of imageCandidateKeys) {
+    const val = raw[key];
+    if (isEmbeddedBase64Value(val)) {
+      embeddedImgCandidate = val;
+      break;
     }
   }
-  if (isEmbeddedBase64Value(raw.imageUrl)) {
-    heavyFields.imageUrl = raw.imageUrl;
+  if (!embeddedImgCandidate && Array.isArray(raw.imageUrls)) {
+    const arrHit = raw.imageUrls.find((u) => isEmbeddedBase64Value(u));
+    if (typeof arrHit === 'string') {
+      embeddedImgCandidate = arrHit;
+    }
+  }
+
+  for (const [key, val] of Object.entries(raw)) {
+    if (key === 'items' || key === 'lineItems') continue;
+    if (
+      key === 'imageDataUrl' ||
+      key === 'imageBase64' ||
+      key === 'fileData' ||
+      key === 'base64' ||
+      key === 'receiptImage' ||
+      key === 'rawImage' ||
+      key === 'rawText' ||
+      key === 'ocrText' ||
+      key === 'pdfData' ||
+      key === 'imageUri' ||
+      key === 'image' ||
+      key === 'photo'
+    ) {
+      if (val !== undefined) heavyFields[key] = val;
+    } else if (key === 'imageUrl' && isEmbeddedBase64Value(val)) {
+      heavyFields[key] = val;
+    } else if (
+      key === 'imageUrls' &&
+      Array.isArray(val) &&
+      val.some((u) => isEmbeddedBase64Value(u))
+    ) {
+      heavyFields[key] = val;
+    } else if (
+      typeof val === 'string' &&
+      val.length > 16384 &&
+      !val.startsWith('http')
+    ) {
+      heavyFields[key] = val;
+    }
   }
 
   if (!embeddedImgCandidate && Object.keys(heavyFields).length === 0) {
@@ -680,17 +801,23 @@ async function offloadEmbeddedBase64IfNeeded(
     const owner =
       String(raw.ownerUid || raw.adminUid || raw.uid || fallbackOwnerUid).trim() ||
       fallbackOwnerUid;
+    const rawHttpUrls = Array.isArray(raw.imageUrls)
+      ? raw.imageUrls.filter(
+          (u): u is string => typeof u === 'string' && u.startsWith('http'),
+        )
+      : [];
     let nextImageUrl =
       typeof raw.imageUrl === 'string' && raw.imageUrl.startsWith('http')
         ? raw.imageUrl
-        : '';
+        : rawHttpUrls[0] || '';
     let nextStoragePath =
       typeof raw.storagePath === 'string' && raw.storagePath.trim()
         ? raw.storagePath.trim()
         : '';
 
-    if (!nextImageUrl && embeddedImgCandidate) {
-      const dataUrl = embeddedImgCandidate.startsWith('data:image/')
+    const alreadyHasStorageUrl = Boolean(nextImageUrl);
+    if (!alreadyHasStorageUrl && embeddedImgCandidate) {
+      const dataUrl = embeddedImgCandidate.startsWith('data:')
         ? embeddedImgCandidate
         : `data:image/jpeg;base64,${embeddedImgCandidate}`;
       const res = await fetch(dataUrl);
@@ -703,7 +830,7 @@ async function offloadEmbeddedBase64IfNeeded(
       nextImageUrl = await getDownloadURL(storageRef);
     }
 
-    if (Object.keys(heavyFields).length > 0) {
+    if (!alreadyHasStorageUrl && Object.keys(heavyFields).length > 0) {
       await setDoc(
         doc(db, 'receiptDetails', docId),
         {
@@ -715,27 +842,28 @@ async function offloadEmbeddedBase64IfNeeded(
       ).catch(() => { });
     }
 
-    const patch: Record<string, unknown> = {
-      imageBase64: deleteField(),
-      fileData: deleteField(),
-      base64: deleteField(),
-      receiptImage: deleteField(),
-      rawImage: deleteField(),
-      rawText: deleteField(),
-      imageUri: deleteField(),
-    };
+    const patch: Record<string, unknown> = {};
+    for (const key of Object.keys(heavyFields)) {
+      patch[key] = deleteField();
+    }
     if (nextImageUrl) {
       patch.imageUrl = nextImageUrl;
     } else if (isEmbeddedBase64Value(raw.imageUrl)) {
       patch.imageUrl = deleteField();
+    }
+    if (Array.isArray(raw.imageUrls)) {
+      const httpUrls = raw.imageUrls.filter(
+        (u): u is string => typeof u === 'string' && u.startsWith('http'),
+      );
+      patch.imageUrls = httpUrls.length > 0 ? httpUrls : deleteField();
     }
     if (nextStoragePath) {
       patch.storagePath = nextStoragePath;
     }
 
     await updateDoc(doc(db, 'receipts', docId), patch);
-  } catch {
-    // Retry on a future load if offline or permission-restricted
+  } catch (err) {
+    console.warn('[BIM Receipt Offload] failed for', docId, err);
   }
 }
 
@@ -2363,48 +2491,6 @@ export function subscribeToStoreReceipts(
         limit(INITIAL_INVOICE_QUERY_LIMIT),
       ),
     },
-    {
-      key: 'userId',
-      q: query(
-        collection(db, 'receipts'),
-        where('userId', '==', cleanUid),
-        orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-      fallbackQ: query(
-        collection(db, 'receipts'),
-        where('userId', '==', cleanUid),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-    },
-    {
-      key: 'adminUid',
-      q: query(
-        collection(db, 'receipts'),
-        where('adminUid', '==', cleanUid),
-        orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-      fallbackQ: query(
-        collection(db, 'receipts'),
-        where('adminUid', '==', cleanUid),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-    },
-    {
-      key: 'ownerUid',
-      q: query(
-        collection(db, 'receipts'),
-        where('ownerUid', '==', cleanUid),
-        orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-      fallbackQ: query(
-        collection(db, 'receipts'),
-        where('ownerUid', '==', cleanUid),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-    },
   ];
 
   const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== cleanUid);
@@ -2456,6 +2542,7 @@ export function subscribeToStoreReceipts(
     }, 25);
   };
 
+  let legacyFallbackAttached = false;
   const subscribeSource = (
     key: string,
     targetQ: ReturnType<typeof query>,
@@ -2468,10 +2555,32 @@ export function subscribeToStoreReceipts(
         const map = new Map<string, Record<string, unknown>>();
         snap.forEach((d) => {
           const raw = (d.data() || {}) as Record<string, unknown>;
+          logSampleReceiptFieldSizes(d.id, raw);
           void offloadEmbeddedBase64IfNeeded(d.id, cleanUid, raw);
           map.set(d.id, stripHeavyFieldsFromReceipt(raw));
         });
         docsBySource.set(key, map);
+        if (key === 'uid' && map.size === 0 && !legacyFallbackAttached) {
+          legacyFallbackAttached = true;
+          fallbackUnsubs.push(
+            subscribeSource(
+              'ownerUid',
+              query(
+                collection(db, 'receipts'),
+                where('ownerUid', '==', cleanUid),
+                limit(INITIAL_INVOICE_QUERY_LIMIT),
+              ),
+            ),
+            subscribeSource(
+              'adminUid',
+              query(
+                collection(db, 'receipts'),
+                where('adminUid', '==', cleanUid),
+                limit(INITIAL_INVOICE_QUERY_LIMIT),
+              ),
+            ),
+          );
+        }
         scheduleEmit();
       },
       (err) => {

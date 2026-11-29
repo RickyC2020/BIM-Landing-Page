@@ -36,6 +36,7 @@ import {
 import {
   TIER_LIMITS,
   buildSupplierTermsMap,
+  cleanupLegacyImageDataUrls,
   deleteInvoiceRecord,
   dismissInvoicePriceAlert,
   downloadPdfStatement,
@@ -337,6 +338,8 @@ export function AdminDashboard({
   const [savingStatusModal, setSavingStatusModal] = useState(false);
   const [deletingInvoice, setDeletingInvoice] = useState<InvoiceRecord | null>(null);
   const [deletingInvoiceSaving, setDeletingInvoiceSaving] = useState(false);
+  const [cleaningLegacyImages, setCleaningLegacyImages] = useState(false);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -605,13 +608,15 @@ export function AdminDashboard({
 
   const staffCodesRef = useRef<StaffCodeRecord[]>(cachedStaffCodes);
   staffCodesRef.current = data?.staffCodes ?? cachedStaffCodes;
+  const currencyRef = useRef(settingsForm.currency);
+  currencyRef.current = settingsForm.currency;
 
   useEffect(() => {
     if (!user?.uid || isPortalSigningOut()) return undefined;
     const unsubReceipts = subscribeToStoreReceipts(
       user.uid,
       {
-        currency: settingsForm.currency,
+        currency: currencyRef.current,
         staffCodes: staffCodesRef.current,
       },
       (liveInvoices) => {
@@ -634,7 +639,7 @@ export function AdminDashboard({
     return () => {
       unsubReceipts();
     };
-  }, [user?.uid, settingsForm.currency]);
+  }, [user?.uid]);
 
   useEffect(() => {
     if (refreshTrigger > 0) {
@@ -2626,6 +2631,48 @@ export function AdminDashboard({
                           className="h-full rounded-full bg-[#3B6E9C] transition-all duration-300"
                           style={{ width: `${scanPct}%` }}
                         />
+                      </div>
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          disabled={cleaningLegacyImages}
+                          onClick={async () => {
+                            if (cleaningLegacyImages) return;
+                            setCleaningLegacyImages(true);
+                            setCleanupNotice(null);
+                            try {
+                              const res = await cleanupLegacyImageDataUrls(user.uid);
+                              setCleanupNotice(
+                                lang === 'zh'
+                                  ? `已检查 ${res.scanned} 条记录，清理 ${res.cleaned} 条冗余图片数据。`
+                                  : `Scanned ${res.scanned} receipts, cleared ${res.cleaned} legacy base64 payloads.`,
+                              );
+                            } catch {
+                              setCleanupNotice(
+                                lang === 'zh'
+                                  ? '清理失败，请稍后重试。'
+                                  : 'Cleanup failed. Please try again.',
+                              );
+                            } finally {
+                              setCleaningLegacyImages(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer disabled:opacity-50"
+                        >
+                          {cleaningLegacyImages && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          <span>
+                            {lang === 'zh'
+                              ? '优化已同步发票存储'
+                              : 'Optimize Synced Receipts'}
+                          </span>
+                        </button>
+                        {cleanupNotice && (
+                          <span className="text-[11px] font-medium text-emerald-700">
+                            {cleanupNotice}
+                          </span>
+                        )}
                       </div>
                     </div>
 
