@@ -558,14 +558,21 @@ export function AdminDashboard({
   const c = portalCopy[lang];
   const l = translations[lang].portalLedger;
 
+  const liveInvoicesRef = useRef<InvoiceRecord[] | null>(null);
+
   const loadData = async () => {
     const syncId = ++staffSyncVersionRef.current;
     setLoading(true);
     try {
-      const res = await fetchStoreDashboardData(user.uid, user.email || '');
+      const res = await fetchStoreDashboardData(user.uid, user.email || '', {
+        includeInvoices: false,
+      });
       if (staffSyncVersionRef.current !== syncId) return;
       const normalizedTier = normalizePlanTier(res.tier);
-      setData(res);
+      setData({
+        ...res,
+        invoices: liveInvoicesRef.current ?? res.invoices,
+      });
       setCachedTier(normalizedTier);
       setCachedStaffCodes(res.staffCodes);
       try {
@@ -609,6 +616,7 @@ export function AdminDashboard({
       },
       (liveInvoices) => {
         if (isPortalSigningOut()) return;
+        liveInvoicesRef.current = liveInvoices;
         setData((prev) =>
           prev
             ? {

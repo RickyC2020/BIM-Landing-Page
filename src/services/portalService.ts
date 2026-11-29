@@ -608,6 +608,136 @@ export function resolveInvoiceScannedByDisplay(
 }
 
 const INITIAL_INVOICE_QUERY_LIMIT = 25;
+const migratedBase64ReceiptIds = new Set<string>();
+
+function isEmbeddedBase64Value(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (trimmed.startsWith('data:image/')) return true;
+  return trimmed.length > 8192 && !trimmed.startsWith('http');
+}
+
+function stripHeavyFieldsFromReceipt(
+  raw: Record<string, unknown>,
+): Record<string, unknown> {
+  const {
+    imageBase64: _b64,
+    fileData: _fd,
+    base64: _rawB64,
+    receiptImage: _ri2,
+    rawImage: _ri,
+    rawText: _rt,
+    imageUri: _iu,
+    ...rest
+  } = raw;
+  if (isEmbeddedBase64Value(rest.imageUrl)) {
+    delete rest.imageUrl;
+  }
+  return rest;
+}
+
+async function offloadEmbeddedBase64IfNeeded(
+  docId: string,
+  fallbackOwnerUid: string,
+  raw: Record<string, unknown>,
+): Promise<void> {
+  if (!docId || migratedBase64ReceiptIds.has(docId)) return;
+
+  const heavyFields: Record<string, unknown> = {};
+  const embeddedImgCandidate =
+    (isEmbeddedBase64Value(raw.imageUrl) && raw.imageUrl) ||
+    (isEmbeddedBase64Value(raw.imageUri) && raw.imageUri) ||
+    (isEmbeddedBase64Value(raw.imageBase64) && raw.imageBase64) ||
+    (isEmbeddedBase64Value(raw.fileData) && raw.fileData) ||
+    (isEmbeddedBase64Value(raw.base64) && raw.base64) ||
+    (isEmbeddedBase64Value(raw.receiptImage) && raw.receiptImage) ||
+    (isEmbeddedBase64Value(raw.rawImage) && raw.rawImage) ||
+    '';
+
+  for (const key of [
+    'imageBase64',
+    'fileData',
+    'base64',
+    'receiptImage',
+    'rawImage',
+    'rawText',
+    'imageUri',
+  ]) {
+    if (key in raw && raw[key] !== undefined) {
+      heavyFields[key] = raw[key];
+    }
+  }
+  if (isEmbeddedBase64Value(raw.imageUrl)) {
+    heavyFields.imageUrl = raw.imageUrl;
+  }
+
+  if (!embeddedImgCandidate && Object.keys(heavyFields).length === 0) {
+    return;
+  }
+  migratedBase64ReceiptIds.add(docId);
+
+  try {
+    const owner =
+      String(raw.ownerUid || raw.adminUid || raw.uid || fallbackOwnerUid).trim() ||
+      fallbackOwnerUid;
+    let nextImageUrl =
+      typeof raw.imageUrl === 'string' && raw.imageUrl.startsWith('http')
+        ? raw.imageUrl
+        : '';
+    let nextStoragePath =
+      typeof raw.storagePath === 'string' && raw.storagePath.trim()
+        ? raw.storagePath.trim()
+        : '';
+
+    if (!nextImageUrl && embeddedImgCandidate) {
+      const dataUrl = embeddedImgCandidate.startsWith('data:image/')
+        ? embeddedImgCandidate
+        : `data:image/jpeg;base64,${embeddedImgCandidate}`;
+      const res = await fetch(dataUrl);
+      const blob = await res.blob();
+      nextStoragePath = `receipts/${owner}/${docId}.jpg`;
+      const storageRef = ref(storage, nextStoragePath);
+      await uploadBytes(storageRef, blob, {
+        contentType: blob.type || 'image/jpeg',
+      });
+      nextImageUrl = await getDownloadURL(storageRef);
+    }
+
+    if (Object.keys(heavyFields).length > 0) {
+      await setDoc(
+        doc(db, 'receiptDetails', docId),
+        {
+          ...heavyFields,
+          ownerUid: owner,
+          migratedAt: serverTimestamp(),
+        },
+        { merge: true },
+      ).catch(() => { });
+    }
+
+    const patch: Record<string, unknown> = {
+      imageBase64: deleteField(),
+      fileData: deleteField(),
+      base64: deleteField(),
+      receiptImage: deleteField(),
+      rawImage: deleteField(),
+      rawText: deleteField(),
+      imageUri: deleteField(),
+    };
+    if (nextImageUrl) {
+      patch.imageUrl = nextImageUrl;
+    } else if (isEmbeddedBase64Value(raw.imageUrl)) {
+      patch.imageUrl = deleteField();
+    }
+    if (nextStoragePath) {
+      patch.storagePath = nextStoragePath;
+    }
+
+    await updateDoc(doc(db, 'receipts', docId), patch);
+  } catch {
+    // Retry on a future load if offline or permission-restricted
+  }
+}
 
 async function getDocsWithOrderedFallback(
   orderedQuery: ReturnType<typeof query>,
@@ -623,7 +753,9 @@ async function getDocsWithOrderedFallback(
 export async function fetchStoreDashboardData(
   uid: string,
   fallbackEmail = '',
+  options: { includeInvoices?: boolean } = {},
 ): Promise<StoreDashboardData> {
+  const includeInvoices = options.includeInvoices !== false;
   const tStart = performance.now();
   const periodKey = getCurrentPeriodKey();
 
@@ -643,58 +775,66 @@ export async function fetchStoreDashboardData(
     getDoc(doc(db, 'users', uid, 'usage', periodKey)).catch(() => null),
     getDocs(collection(db, 'users', uid, 'staffCodes')).catch(() => null),
     getDocs(collection(db, 'users', uid, 'suppliers')).catch(() => null),
-    getDocsWithOrderedFallback(
-      query(
-        collection(db, 'receipts'),
-        where('uid', '==', uid),
-        orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-      query(
-        collection(db, 'receipts'),
-        where('uid', '==', uid),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-    ),
-    getDocsWithOrderedFallback(
-      query(
-        collection(db, 'receipts'),
-        where('userId', '==', uid),
-        orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-      query(
-        collection(db, 'receipts'),
-        where('userId', '==', uid),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-    ),
-    getDocsWithOrderedFallback(
-      query(
-        collection(db, 'receipts'),
-        where('adminUid', '==', uid),
-        orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-      query(
-        collection(db, 'receipts'),
-        where('adminUid', '==', uid),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-    ),
-    getDocsWithOrderedFallback(
-      query(
-        collection(db, 'receipts'),
-        where('ownerUid', '==', uid),
-        orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-      query(
-        collection(db, 'receipts'),
-        where('ownerUid', '==', uid),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
-      ),
-    ),
+    includeInvoices
+      ? getDocsWithOrderedFallback(
+          query(
+            collection(db, 'receipts'),
+            where('uid', '==', uid),
+            orderBy('createdAt', 'desc'),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+          query(
+            collection(db, 'receipts'),
+            where('uid', '==', uid),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+        )
+      : Promise.resolve(null),
+    includeInvoices
+      ? getDocsWithOrderedFallback(
+          query(
+            collection(db, 'receipts'),
+            where('userId', '==', uid),
+            orderBy('createdAt', 'desc'),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+          query(
+            collection(db, 'receipts'),
+            where('userId', '==', uid),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+        )
+      : Promise.resolve(null),
+    includeInvoices
+      ? getDocsWithOrderedFallback(
+          query(
+            collection(db, 'receipts'),
+            where('adminUid', '==', uid),
+            orderBy('createdAt', 'desc'),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+          query(
+            collection(db, 'receipts'),
+            where('adminUid', '==', uid),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+        )
+      : Promise.resolve(null),
+    includeInvoices
+      ? getDocsWithOrderedFallback(
+          query(
+            collection(db, 'receipts'),
+            where('ownerUid', '==', uid),
+            orderBy('createdAt', 'desc'),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+          query(
+            collection(db, 'receipts'),
+            where('ownerUid', '==', uid),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+        )
+      : Promise.resolve(null),
   ]);
   const tInitialMs = Math.round(performance.now() - tStart);
 
@@ -872,43 +1012,45 @@ export async function fetchStoreDashboardData(
 
   // Also fetch any receipts written under bound staff UIDs or staff codes
   const extraQueries: Promise<Awaited<ReturnType<typeof getDocs>> | null>[] = [];
-  const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== uid);
-  for (let i = 0; i < staffUidList.length; i += 10) {
-    const batch = staffUidList.slice(i, i + 10);
-    extraQueries.push(
-      getDocsWithOrderedFallback(
-        query(
-          collection(db, 'receipts'),
-          where('uid', 'in', batch),
-          orderBy('createdAt', 'desc'),
-          limit(INITIAL_INVOICE_QUERY_LIMIT),
+  if (includeInvoices) {
+    const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== uid);
+    for (let i = 0; i < staffUidList.length; i += 10) {
+      const batch = staffUidList.slice(i, i + 10);
+      extraQueries.push(
+        getDocsWithOrderedFallback(
+          query(
+            collection(db, 'receipts'),
+            where('uid', 'in', batch),
+            orderBy('createdAt', 'desc'),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+          query(
+            collection(db, 'receipts'),
+            where('uid', 'in', batch),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
         ),
-        query(
-          collection(db, 'receipts'),
-          where('uid', 'in', batch),
-          limit(INITIAL_INVOICE_QUERY_LIMIT),
+      );
+    }
+    const staffCodeList = Array.from(staffCodeSet);
+    for (let i = 0; i < staffCodeList.length; i += 10) {
+      const batch = staffCodeList.slice(i, i + 10);
+      extraQueries.push(
+        getDocsWithOrderedFallback(
+          query(
+            collection(db, 'receipts'),
+            where('scannedByCode', 'in', batch),
+            orderBy('createdAt', 'desc'),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
+          query(
+            collection(db, 'receipts'),
+            where('scannedByCode', 'in', batch),
+            limit(INITIAL_INVOICE_QUERY_LIMIT),
+          ),
         ),
-      ),
-    );
-  }
-  const staffCodeList = Array.from(staffCodeSet);
-  for (let i = 0; i < staffCodeList.length; i += 10) {
-    const batch = staffCodeList.slice(i, i + 10);
-    extraQueries.push(
-      getDocsWithOrderedFallback(
-        query(
-          collection(db, 'receipts'),
-          where('scannedByCode', 'in', batch),
-          orderBy('createdAt', 'desc'),
-          limit(INITIAL_INVOICE_QUERY_LIMIT),
-        ),
-        query(
-          collection(db, 'receipts'),
-          where('scannedByCode', 'in', batch),
-          limit(INITIAL_INVOICE_QUERY_LIMIT),
-        ),
-      ),
-    );
+      );
+    }
   }
   const tExtraStart = performance.now();
   const extraSnaps = extraQueries.length > 0 ? await Promise.all(extraQueries) : [];
@@ -2304,6 +2446,16 @@ export function subscribeToStoreReceipts(
   }
 
   const fallbackUnsubs: Array<() => void> = [];
+  let emitTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleEmit = () => {
+    if (disposed) return;
+    if (emitTimer) clearTimeout(emitTimer);
+    emitTimer = setTimeout(() => {
+      emitTimer = null;
+      if (!disposed) emitMerged();
+    }, 25);
+  };
+
   const subscribeSource = (
     key: string,
     targetQ: ReturnType<typeof query>,
@@ -2316,12 +2468,11 @@ export function subscribeToStoreReceipts(
         const map = new Map<string, Record<string, unknown>>();
         snap.forEach((d) => {
           const raw = (d.data() || {}) as Record<string, unknown>;
-          // Exclude heavy raw/base64 blobs from the live summary cache
-          const { imageBase64: _b64, rawImage: _ri, rawText: _rt, ...summary } = raw;
-          map.set(d.id, summary);
+          void offloadEmbeddedBase64IfNeeded(d.id, cleanUid, raw);
+          map.set(d.id, stripHeavyFieldsFromReceipt(raw));
         });
         docsBySource.set(key, map);
-        emitMerged();
+        scheduleEmit();
       },
       (err) => {
         if (disposed) return;
@@ -2331,7 +2482,7 @@ export function subscribeToStoreReceipts(
           return;
         }
         docsBySource.set(key, new Map());
-        emitMerged();
+        scheduleEmit();
         if (onError) {
           onError(err);
         }
@@ -2344,6 +2495,7 @@ export function subscribeToStoreReceipts(
 
   return () => {
     disposed = true;
+    if (emitTimer) clearTimeout(emitTimer);
     unsubs.forEach((unsub) => unsub());
     fallbackUnsubs.forEach((unsub) => unsub());
   };
