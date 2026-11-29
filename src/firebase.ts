@@ -16,7 +16,7 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 const auth = getAuth(app);
 let db: ReturnType<typeof getFirestore>;
 try {
-  db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  db = initializeFirestore(app, { experimentalForceLongPolling: true });
 } catch {
   db = getFirestore(app);
 }

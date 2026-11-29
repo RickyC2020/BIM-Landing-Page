@@ -585,6 +585,8 @@ export function AdminDashboard({
       if (res.settings.businessName && onStoreNameLoaded) {
         onStoreNameLoaded(res.settings.businessName);
       }
+    } catch {
+      // Ensure skeleton loader clears even if initial fetch fails
     } finally {
       setLoading(false);
     }
@@ -1388,8 +1390,8 @@ export function AdminDashboard({
         <div
           ref={setDropZoneEl}
           className={`mt-6 rounded-2xl border-2 border-dashed p-4 shadow-sm transition sm:p-5 ${isDragOver
-              ? 'border-[#3B6E9C] bg-[#F0F9FF]'
-              : 'border-[#CBD5E1] bg-white hover:border-[#3B6E9C]/60'
+            ? 'border-[#3B6E9C] bg-[#F0F9FF]'
+            : 'border-[#CBD5E1] bg-white hover:border-[#3B6E9C]/60'
             }`}
         >
           <input

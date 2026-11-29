@@ -16,6 +16,7 @@ import {
   increment,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -606,6 +607,19 @@ export function resolveInvoiceScannedByDisplay(
   return rawLabel || rawActor || 'Admin';
 }
 
+const INITIAL_INVOICE_QUERY_LIMIT = 25;
+
+async function getDocsWithOrderedFallback(
+  orderedQuery: ReturnType<typeof query>,
+  fallbackQuery: ReturnType<typeof query>,
+) {
+  try {
+    return await getDocs(orderedQuery);
+  } catch {
+    return await getDocs(fallbackQuery).catch(() => null);
+  }
+}
+
 export async function fetchStoreDashboardData(
   uid: string,
   fallbackEmail = '',
@@ -629,18 +643,58 @@ export async function fetchStoreDashboardData(
     getDoc(doc(db, 'users', uid, 'usage', periodKey)).catch(() => null),
     getDocs(collection(db, 'users', uid, 'staffCodes')).catch(() => null),
     getDocs(collection(db, 'users', uid, 'suppliers')).catch(() => null),
-    getDocs(
-      query(collection(db, 'receipts'), where('uid', '==', uid), limit(500)),
-    ).catch(() => null),
-    getDocs(
-      query(collection(db, 'receipts'), where('userId', '==', uid), limit(500)),
-    ).catch(() => null),
-    getDocs(
-      query(collection(db, 'receipts'), where('adminUid', '==', uid), limit(500)),
-    ).catch(() => null),
-    getDocs(
-      query(collection(db, 'receipts'), where('ownerUid', '==', uid), limit(500)),
-    ).catch(() => null),
+    getDocsWithOrderedFallback(
+      query(
+        collection(db, 'receipts'),
+        where('uid', '==', uid),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      query(
+        collection(db, 'receipts'),
+        where('uid', '==', uid),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+    ),
+    getDocsWithOrderedFallback(
+      query(
+        collection(db, 'receipts'),
+        where('userId', '==', uid),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      query(
+        collection(db, 'receipts'),
+        where('userId', '==', uid),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+    ),
+    getDocsWithOrderedFallback(
+      query(
+        collection(db, 'receipts'),
+        where('adminUid', '==', uid),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      query(
+        collection(db, 'receipts'),
+        where('adminUid', '==', uid),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+    ),
+    getDocsWithOrderedFallback(
+      query(
+        collection(db, 'receipts'),
+        where('ownerUid', '==', uid),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      query(
+        collection(db, 'receipts'),
+        where('ownerUid', '==', uid),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+    ),
   ]);
   const tInitialMs = Math.round(performance.now() - tStart);
 
@@ -822,22 +876,38 @@ export async function fetchStoreDashboardData(
   for (let i = 0; i < staffUidList.length; i += 10) {
     const batch = staffUidList.slice(i, i + 10);
     extraQueries.push(
-      getDocs(
-        query(collection(db, 'receipts'), where('uid', 'in', batch), limit(500)),
-      ).catch(() => null),
+      getDocsWithOrderedFallback(
+        query(
+          collection(db, 'receipts'),
+          where('uid', 'in', batch),
+          orderBy('createdAt', 'desc'),
+          limit(INITIAL_INVOICE_QUERY_LIMIT),
+        ),
+        query(
+          collection(db, 'receipts'),
+          where('uid', 'in', batch),
+          limit(INITIAL_INVOICE_QUERY_LIMIT),
+        ),
+      ),
     );
   }
   const staffCodeList = Array.from(staffCodeSet);
   for (let i = 0; i < staffCodeList.length; i += 10) {
     const batch = staffCodeList.slice(i, i + 10);
     extraQueries.push(
-      getDocs(
+      getDocsWithOrderedFallback(
         query(
           collection(db, 'receipts'),
           where('scannedByCode', 'in', batch),
-          limit(500),
+          orderBy('createdAt', 'desc'),
+          limit(INITIAL_INVOICE_QUERY_LIMIT),
         ),
-      ).catch(() => null),
+        query(
+          collection(db, 'receipts'),
+          where('scannedByCode', 'in', batch),
+          limit(INITIAL_INVOICE_QUERY_LIMIT),
+        ),
+      ),
     );
   }
   const tExtraStart = performance.now();
@@ -2132,11 +2202,67 @@ export function subscribeToStoreReceipts(
     onInvoices(hydratedInvoices);
   };
 
-  const queries: Array<{ key: string; q: ReturnType<typeof query> }> = [
-    { key: 'uid', q: query(collection(db, 'receipts'), where('uid', '==', cleanUid), limit(500)) },
-    { key: 'userId', q: query(collection(db, 'receipts'), where('userId', '==', cleanUid), limit(500)) },
-    { key: 'adminUid', q: query(collection(db, 'receipts'), where('adminUid', '==', cleanUid), limit(500)) },
-    { key: 'ownerUid', q: query(collection(db, 'receipts'), where('ownerUid', '==', cleanUid), limit(500)) },
+  const queries: Array<{
+    key: string;
+    q: ReturnType<typeof query>;
+    fallbackQ: ReturnType<typeof query>;
+  }> = [
+    {
+      key: 'uid',
+      q: query(
+        collection(db, 'receipts'),
+        where('uid', '==', cleanUid),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      fallbackQ: query(
+        collection(db, 'receipts'),
+        where('uid', '==', cleanUid),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+    },
+    {
+      key: 'userId',
+      q: query(
+        collection(db, 'receipts'),
+        where('userId', '==', cleanUid),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      fallbackQ: query(
+        collection(db, 'receipts'),
+        where('userId', '==', cleanUid),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+    },
+    {
+      key: 'adminUid',
+      q: query(
+        collection(db, 'receipts'),
+        where('adminUid', '==', cleanUid),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      fallbackQ: query(
+        collection(db, 'receipts'),
+        where('adminUid', '==', cleanUid),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+    },
+    {
+      key: 'ownerUid',
+      q: query(
+        collection(db, 'receipts'),
+        where('ownerUid', '==', cleanUid),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      fallbackQ: query(
+        collection(db, 'receipts'),
+        where('ownerUid', '==', cleanUid),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+    },
   ];
 
   const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== cleanUid);
@@ -2144,7 +2270,17 @@ export function subscribeToStoreReceipts(
     const batch = staffUidList.slice(i, i + 10);
     queries.push({
       key: `staffUid_${i}`,
-      q: query(collection(db, 'receipts'), where('uid', 'in', batch), limit(500)),
+      q: query(
+        collection(db, 'receipts'),
+        where('uid', 'in', batch),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      fallbackQ: query(
+        collection(db, 'receipts'),
+        where('uid', 'in', batch),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
     });
   }
 
@@ -2153,33 +2289,63 @@ export function subscribeToStoreReceipts(
     const batch = staffCodeList.slice(i, i + 10);
     queries.push({
       key: `staffCode_${i}`,
-      q: query(collection(db, 'receipts'), where('scannedByCode', 'in', batch), limit(500)),
+      q: query(
+        collection(db, 'receipts'),
+        where('scannedByCode', 'in', batch),
+        orderBy('createdAt', 'desc'),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
+      fallbackQ: query(
+        collection(db, 'receipts'),
+        where('scannedByCode', 'in', batch),
+        limit(INITIAL_INVOICE_QUERY_LIMIT),
+      ),
     });
   }
 
-  const unsubs = queries.map(({ key, q }) =>
+  const fallbackUnsubs: Array<() => void> = [];
+  const subscribeSource = (
+    key: string,
+    targetQ: ReturnType<typeof query>,
+    fallbackQ?: ReturnType<typeof query>,
+  ) =>
     onSnapshot(
-      q,
+      targetQ,
       (snap) => {
         if (disposed) return;
         const map = new Map<string, Record<string, unknown>>();
         snap.forEach((d) => {
-          map.set(d.id, (d.data() || {}) as Record<string, unknown>);
+          const raw = (d.data() || {}) as Record<string, unknown>;
+          // Exclude heavy raw/base64 blobs from the live summary cache
+          const { imageBase64: _b64, rawImage: _ri, rawText: _rt, ...summary } = raw;
+          map.set(d.id, summary);
         });
         docsBySource.set(key, map);
         emitMerged();
       },
       (err) => {
-        if (!disposed && onError) {
+        if (disposed) return;
+        if (fallbackQ) {
+          const fallbackUnsub = subscribeSource(key, fallbackQ);
+          fallbackUnsubs.push(fallbackUnsub);
+          return;
+        }
+        docsBySource.set(key, new Map());
+        emitMerged();
+        if (onError) {
           onError(err);
         }
       },
-    ),
+    );
+
+  const unsubs = queries.map(({ key, q, fallbackQ }) =>
+    subscribeSource(key, q, fallbackQ),
   );
 
   return () => {
     disposed = true;
     unsubs.forEach((unsub) => unsub());
+    fallbackUnsubs.forEach((unsub) => unsub());
   };
 }
 
