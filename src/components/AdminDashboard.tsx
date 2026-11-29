@@ -1,5 +1,6 @@
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   ArrowLeft,
   Check,
@@ -13,6 +14,7 @@ import {
   LogOut,
   Pencil,
   Plus,
+  RefreshCw,
   Save,
   Search,
   ShieldAlert,
@@ -34,6 +36,7 @@ import {
   getCachedUsdRates,
 } from '../services/currencyService';
 import {
+  DEFAULT_MIN_MARKUP_PCT,
   TIER_LIMITS,
   buildSupplierTermsMap,
   cleanupLegacyImageDataUrls,
@@ -42,6 +45,9 @@ import {
   downloadPdfStatement,
   exportInvoicesCsv,
   exportQuickBooksCsv,
+  fetchOlderReceiptsPage,
+  fetchOpenUnpaidReceipts,
+  fetchReceiptDetails,
   fetchStoreDashboardData,
   formatDisplayDate,
   getDuplicateInvoiceIds,
@@ -50,6 +56,7 @@ import {
   normalizePaymentRef,
   normalizePlanTier,
   normalizeStaffCodesForTier,
+  recalculateStoreStats,
   resolveEffectiveDueDateMs,
   resolveEffectiveInvoiceStatus,
   resolveInvoiceScannedByDisplay,
@@ -58,6 +65,7 @@ import {
   subscribeToPausedRestockItems,
   subscribeToStaffCodes,
   subscribeToStoreReceipts,
+  subscribeToStoreStats,
   subscribeToUserPlanTier,
   updateInvoicePaidStatus,
   updateStaffCodeLabel,
@@ -66,6 +74,7 @@ import {
   type StaffCodeRecord,
   type StoreDashboardData,
   type StoreSettings,
+  type StoreStats,
   type SupplierProfileRecord,
 } from '../services/portalService';
 const InvoiceDetailModal = lazy(() =>
@@ -318,6 +327,21 @@ export function AdminDashboard({
   });
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+  const [olderInvoices, setOlderInvoices] = useState<InvoiceRecord[]>([]);
+  const [openUnpaidInvoices, setOpenUnpaidInvoices] = useState<InvoiceRecord[]>([]);
+  const [storeStats, setStoreStats] = useState<StoreStats | null>(null);
+  const [recalculatingKpis, setRecalculatingKpis] = useState(false);
+  const autoBackfilledStatsRef = useRef<string | null>(null);
+  const [hasMoreOlderInvoices, setHasMoreOlderInvoices] = useState(false);
+  const [loadingOlderInvoices, setLoadingOlderInvoices] = useState(false);
+  const lastVisibleDocRef = useRef<QueryDocumentSnapshot | null>(null);
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'paid' | 'due' | 'overdue' | 'duplicates'
   >('all');
@@ -619,25 +643,47 @@ export function AdminDashboard({
         currency: currencyRef.current,
         staffCodes: staffCodesRef.current,
       },
-      (liveInvoices) => {
+      (liveInvoices, lastDoc) => {
         if (isPortalSigningOut()) return;
         liveInvoicesRef.current = liveInvoices;
-        setData((prev) =>
-          prev
-            ? {
-              ...prev,
-              invoices: liveInvoices,
-            }
-            : prev,
-        );
+        if (lastDoc && olderInvoices.length === 0) {
+          lastVisibleDocRef.current = lastDoc;
+        }
+        if (liveInvoices.length >= 25 && olderInvoices.length === 0) {
+          setHasMoreOlderInvoices(true);
+        }
+        setData((prev) => {
+          if (!prev) return prev;
+          const byId = new Map<string, InvoiceRecord>();
+          for (const inv of liveInvoices) byId.set(inv.id, inv);
+          for (const inv of olderInvoices) {
+            if (!byId.has(inv.id)) byId.set(inv.id, inv);
+          }
+          return {
+            ...prev,
+            invoices: Array.from(byId.values()),
+          };
+        });
         setSelectedInvoice((prev) => {
           if (!prev) return prev;
-          return liveInvoices.find((inv) => inv.id === prev.id) ?? null;
+          return liveInvoices.find((inv) => inv.id === prev.id) ?? prev;
         });
+      },
+    );
+    const unsubStats = subscribeToStoreStats(
+      user.uid,
+      (stats, exists) => {
+        if (isPortalSigningOut()) return;
+        setStoreStats(stats);
+        if (!exists && autoBackfilledStatsRef.current !== user.uid) {
+          autoBackfilledStatsRef.current = user.uid;
+          void recalculateStoreStats(user.uid).catch(() => {});
+        }
       },
     );
     return () => {
       unsubReceipts();
+      unsubStats();
     };
   }, [user?.uid]);
 
@@ -653,6 +699,13 @@ export function AdminDashboard({
     loadData();
     fetchLiveUsdRates().then((rates) => {
       if (!disposed && !isPortalSigningOut()) setUsdRates(rates);
+    });
+    fetchOpenUnpaidReceipts(user.uid, {
+      defaultCurrency: currencyRef.current,
+    }).then((unpaid) => {
+      if (!disposed && !isPortalSigningOut()) {
+        setOpenUnpaidInvoices(unpaid);
+      }
     });
     const unsubscribePaused = subscribeToPausedRestockItems(user.uid, (items) => {
       if (disposed || isPortalSigningOut()) return;
@@ -1020,9 +1073,69 @@ export function AdminDashboard({
     }
   };
 
+  const openInvoiceDetailModal = (inv: InvoiceRecord) => {
+    setSelectedInvoice(inv);
+    void fetchReceiptDetails(inv.id, settingsForm.currency).then((fresh) => {
+      if (!fresh) return;
+      setSelectedInvoice((prev) => (prev?.id === fresh.id ? fresh : prev));
+    });
+  };
+
+  const openInvoiceEditModal = (inv: InvoiceRecord) => {
+    setInvoiceModalMode('edit');
+    setEditingInvoice(inv);
+    void fetchReceiptDetails(inv.id, settingsForm.currency).then((fresh) => {
+      if (!fresh) return;
+      setEditingInvoice((prev) => (prev?.id === fresh.id ? fresh : prev));
+    });
+  };
+
+  const handleLoadOlderInvoices = async () => {
+    if (loadingOlderInvoices || !data?.invoices?.length) return;
+    const currentList = data.invoices;
+    const minCreatedMs = currentList.reduce((min, inv) => {
+      const ms = inv.createdAtMs || 0;
+      if (ms <= 0) return min;
+      return min === 0 ? ms : Math.min(min, ms);
+    }, 0);
+    const cursor = lastVisibleDocRef.current ?? minCreatedMs;
+    if (!cursor) {
+      setHasMoreOlderInvoices(false);
+      return;
+    }
+    setLoadingOlderInvoices(true);
+    try {
+      const page = await fetchOlderReceiptsPage(user.uid, cursor, {
+        defaultCurrency: settingsForm.currency,
+        pageSize: 25,
+      });
+      if (page.lastDoc) {
+        lastVisibleDocRef.current = page.lastDoc;
+      }
+      setHasMoreOlderInvoices(page.hasMore);
+      if (page.invoices.length > 0) {
+        setOlderInvoices((prev) => {
+          const seen = new Set(prev.map((it) => it.id));
+          return [...prev, ...page.invoices.filter((it) => !seen.has(it.id))];
+        });
+        setData((prev) => {
+          if (!prev) return prev;
+          const seen = new Set(prev.invoices.map((it) => it.id));
+          const merged = [
+            ...prev.invoices,
+            ...page.invoices.filter((it) => !seen.has(it.id)),
+          ];
+          return { ...prev, invoices: merged };
+        });
+      }
+    } finally {
+      setLoadingOlderInvoices(false);
+    }
+  };
+
   const filteredInvoices = useMemo(() => {
     if (!data?.invoices) return [];
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.trim().toLowerCase();
     const parseDateMs = (raw: string) => {
       if (!raw || raw === '—') return 0;
       const parsed = Date.parse(raw);
@@ -1084,7 +1197,7 @@ export function AdminDashboard({
     });
 
     return sorted;
-  }, [data?.invoices, resolvedInvoices, duplicateInvoiceIds, searchQuery, statusFilter, sortField, sortDirection]);
+  }, [data?.invoices, resolvedInvoices, duplicateInvoiceIds, debouncedSearchQuery, statusFilter, sortField, sortDirection]);
 
   const priceAlertsByInvoiceId = useMemo(() => {
     return buildAllInvoicesPriceAlertMap(data?.invoices, lang);
@@ -1115,8 +1228,17 @@ export function AdminDashboard({
     }
   };
 
+  const kpiInvoices = useMemo(() => {
+    const byId = new Map<string, InvoiceRecord>();
+    for (const inv of resolvedInvoices) byId.set(inv.id, inv);
+    for (const inv of openUnpaidInvoices) {
+      if (!byId.has(inv.id)) byId.set(inv.id, inv);
+    }
+    return Array.from(byId.values());
+  }, [resolvedInvoices, openUnpaidInvoices]);
+
   const ledgerMetrics = useMemo(() => {
-    const allInvoices = resolvedInvoices;
+    const allInvoices = kpiInvoices;
     const now = new Date();
     const todayStartMs = new Date(
       now.getFullYear(),
@@ -1169,6 +1291,18 @@ export function AdminDashboard({
     let topSupplierName = '';
     let topSupplierAmount = 0;
     let topSupplierCount = 0;
+    let estimatedMinGrossProfit = 0;
+
+    for (const inv of allInvoices) {
+      const subtotalVal = convertCurrency(
+        Number(inv.subtotal ?? Math.max(0, (Number(inv.total) || 0) - (Number(inv.taxAmount) || 0))) || 0,
+        inv.currency,
+        settingsForm.currency,
+        usdRates,
+      );
+      estimatedMinGrossProfit += subtotalVal * (DEFAULT_MIN_MARKUP_PCT / 100);
+    }
+
     unpaidBySupplier.forEach((entry) => {
       if (entry.amount > topSupplierAmount) {
         topSupplierName = entry.name;
@@ -1177,17 +1311,61 @@ export function AdminDashboard({
       }
     });
 
+    if (storeStats) {
+      let statsTopName = '';
+      let statsTopAmount = 0;
+      let statsTopCount = 0;
+      Object.values(storeStats.supplierTotals || {}).forEach((entry) => {
+        if (entry.amount > statsTopAmount) {
+          statsTopName = entry.name;
+          statsTopAmount = entry.amount;
+          statsTopCount = entry.count;
+        }
+      });
+      return {
+        totalSavedCount: storeStats.totalInvoicesCount,
+        unpaidCount: storeStats.unpaidCount,
+        overdueAmount: storeStats.overdueTotal,
+        overdueCount: storeStats.overdueCount,
+        dueSoonAmount: storeStats.dueWithin7DaysTotal,
+        dueSoonCount: storeStats.dueWithin7DaysCount,
+        estimatedMinGrossProfit: storeStats.estimatedMinGrossProfit,
+        minMarkupPct: storeStats.minMarkupPct || DEFAULT_MIN_MARKUP_PCT,
+        topSupplierName: statsTopName,
+        topSupplierAmount: statsTopAmount,
+        topSupplierCount: statsTopCount,
+      };
+    }
+
     return {
       totalSavedCount: allInvoices.length,
+      unpaidCount: unpaidBySupplier.size,
       overdueAmount,
       overdueCount,
       dueSoonAmount,
       dueSoonCount,
+      estimatedMinGrossProfit,
+      minMarkupPct: DEFAULT_MIN_MARKUP_PCT,
       topSupplierName,
       topSupplierAmount,
       topSupplierCount,
     };
-  }, [resolvedInvoices, supplierTermsByKey, settingsForm.currency, usdRates]);
+  }, [kpiInvoices, storeStats, supplierTermsByKey, settingsForm.currency, usdRates]);
+
+  const handleRecalculateKpis = async () => {
+    if (!user?.uid || recalculatingKpis) return;
+    setRecalculatingKpis(true);
+    try {
+      const updated = await recalculateStoreStats(user.uid);
+      setStoreStats(updated);
+    } catch (err) {
+      setLedgerError(
+        err instanceof Error ? err.message : 'Failed to recalculate KPIs.',
+      );
+    } finally {
+      setRecalculatingKpis(false);
+    }
+  };
 
   const toggleExpandInvoice = (id: string) => {
     setExpandedInvoiceIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -1677,7 +1855,29 @@ export function AdminDashboard({
                 </div>
 
                 {/* Ledger Payables Summary Strip */}
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="mt-4 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
+                    {lang === 'zh' ? '门店关键指标 (KPI)' : 'Store KPIs'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleRecalculateKpis()}
+                    disabled={recalculatingKpis}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#475569] transition hover:border-[#3B6E9C]/50 hover:text-[#1E40AF] disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${recalculatingKpis ? 'animate-spin' : ''}`}
+                    />
+                    {recalculatingKpis
+                      ? lang === 'zh'
+                        ? '计算中…'
+                        : 'Recalculating…'
+                      : lang === 'zh'
+                        ? '重新计算 KPI'
+                        : 'Recalculate KPIs'}
+                  </button>
+                </div>
+                <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   <button
                     type="button"
                     onClick={() => {
@@ -1815,6 +2015,24 @@ export function AdminDashboard({
                       </span>
                     </div>
                   </button>
+
+                  <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-3 text-left">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-emerald-800">
+                        {lang === 'zh' ? '预计最低毛利' : 'Est. Min Gross Profit'}
+                      </p>
+                      <span className="whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 tabular-nums">
+                        {ledgerMetrics.minMarkupPct}% {lang === 'zh' ? '加价率' : 'markup'}
+                      </span>
+                    </div>
+                    <p className="mt-1 whitespace-nowrap font-mono text-base font-extrabold text-emerald-950 tabular-nums">
+                      {settingsForm.currency}{' '}
+                      {ledgerMetrics.estimatedMinGrossProfit.toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </p>
+                  </div>
                 </div>
 
                 {ledgerError && (
@@ -2078,7 +2296,7 @@ export function AdminDashboard({
                           return (
                             <Fragment key={inv.id}>
                               <tr
-                                onClick={() => setSelectedInvoice(inv)}
+                                onClick={() => openInvoiceDetailModal(inv)}
                                 className={`cursor-pointer transition-colors ${isDuplicate
                                   ? 'bg-amber-50/60 hover:bg-amber-50'
                                   : 'hover:bg-[#F8FAFC]'
@@ -2254,8 +2472,7 @@ export function AdminDashboard({
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        setInvoiceModalMode('edit');
-                                        setEditingInvoice(inv);
+                                        openInvoiceEditModal(inv);
                                       }}
                                       aria-label={l.editBtn}
                                       title={l.editBtn}
@@ -2282,7 +2499,7 @@ export function AdminDashboard({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      setSelectedInvoice(inv);
+                                      openInvoiceDetailModal(inv);
                                     }}
                                     className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 text-[11px] font-semibold text-[#3B6E9C] whitespace-nowrap transition hover:border-[#3B6E9C] hover:bg-[#F0F9FF] cursor-pointer"
                                   >
@@ -2437,6 +2654,29 @@ export function AdminDashboard({
                     </table>
                   )}
                 </div>
+                {hasMoreOlderInvoices && (
+                  <div className="mt-3 flex justify-center">
+                    <button
+                      type="button"
+                      disabled={loadingOlderInvoices}
+                      onClick={() => void handleLoadOlderInvoices()}
+                      className="inline-flex items-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-bold text-[#3B6E9C] shadow-2xs transition hover:border-[#3B6E9C] hover:bg-[#F0F9FF] cursor-pointer disabled:opacity-50"
+                    >
+                      {loadingOlderInvoices && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      <span>
+                        {loadingOlderInvoices
+                          ? lang === 'zh'
+                            ? '正在加载更多发票…'
+                            : 'Loading older invoices…'
+                          : lang === 'zh'
+                            ? '加载更多历史发票 (25)'
+                            : 'Load Older Invoices (25)'}
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>

@@ -5,6 +5,8 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
+  Timestamp,
+  type QueryDocumentSnapshot,
   addDoc,
   arrayRemove,
   collection,
@@ -21,6 +23,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -120,6 +123,28 @@ export interface StoreDashboardData {
   suppliers: SupplierProfileRecord[];
   pausedRestockItems: Record<string, number>;
   dismissedPriceHikes: Record<string, number>;
+}
+
+export const DEFAULT_MIN_MARKUP_PCT = 25;
+
+export interface StoreSupplierStat {
+  name: string;
+  amount: number;
+  count: number;
+}
+
+export interface StoreStats {
+  storeId: string;
+  totalInvoicesCount: number;
+  unpaidCount: number;
+  overdueCount: number;
+  overdueTotal: number;
+  dueWithin7DaysCount: number;
+  dueWithin7DaysTotal: number;
+  estimatedMinGrossProfit: number;
+  minMarkupPct: number;
+  supplierTotals: Record<string, StoreSupplierStat>;
+  updatedAtMs?: number;
 }
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -523,6 +548,241 @@ export function getDuplicateInvoiceIds(invoices: InvoiceRecord[]): Set<string> {
   return duplicateIds;
 }
 
+function hydrateSummaryReceiptRecord(
+  docId: string,
+  rawData: Record<string, unknown>,
+  defaultCurrency: string,
+): { sortMs: number; record: InvoiceRecord } {
+  const data = stripHeavyFieldsFromReceipt(rawData);
+  const totalNum = Number(
+    data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0,
+  );
+  const taxNum = Number(data.taxAmount ?? data.gctAmount ?? 0);
+  const subtotalNum = Number(
+    data.subtotal ?? Math.max(0, totalNum - taxNum),
+  );
+  const creditNoteAmount = Math.max(
+    0,
+    Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0) || 0,
+  );
+  const isCreditNote = Boolean(
+    data.isCreditNote || data.hasCreditNote || creditNoteAmount > 0,
+  );
+  const rawImageUrls = Array.isArray(data.imageUrls)
+    ? data.imageUrls.filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
+    : [];
+  const directUrl =
+    typeof data.imageUrl === 'string' && data.imageUrl.startsWith('http')
+      ? data.imageUrl
+      : rawImageUrls[0] || null;
+  const storagePath =
+    typeof data.storagePath === 'string' && data.storagePath.trim()
+      ? data.storagePath.trim()
+      : null;
+
+  const rawItems = Array.isArray(data.items)
+    ? data.items
+    : Array.isArray(data.lineItems)
+      ? data.lineItems
+      : [];
+  const items: InvoiceLineItem[] = rawItems.map((raw) => {
+    const it = (raw || {}) as Record<string, unknown>;
+    const qty = Number(it.quantity ?? it.qty ?? 1) || 1;
+    const totalPrice = Number(it.totalPrice ?? it.total ?? it.price ?? 0) || 0;
+    const unitPrice =
+      Number(it.unitPrice ?? (qty > 0 ? totalPrice / qty : totalPrice)) || 0;
+    const nameEn = String(
+      it.nameEn || it.name || it.description || it.itemName || 'Item',
+    );
+    const nameZh = String(it.nameZh || nameEn);
+    const itemCode = String(it.itemCode ?? it.sku ?? it.code ?? '').trim();
+    return {
+      nameEn,
+      nameZh,
+      quantity: qty,
+      unitPrice,
+      totalPrice: totalPrice || unitPrice * qty,
+      ...(itemCode ? { itemCode } : {}),
+    };
+  });
+
+  const toMs = (val: unknown): number => {
+    if (!val) return 0;
+    if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
+    if (typeof (val as { toMillis?: () => number }).toMillis === 'function') {
+      return (val as { toMillis: () => number }).toMillis();
+    }
+    if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+      return (val as { toDate: () => Date }).toDate().getTime();
+    }
+    if (typeof (val as { seconds?: number }).seconds === 'number') {
+      return (val as { seconds: number }).seconds * 1000;
+    }
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    const parsed = Date.parse(String(val));
+    return Number.isNaN(parsed) ? 0 : parsed;
+  };
+
+  const sortMs =
+    toMs(data.createdAt) ||
+    toMs(data.addedAt) ||
+    toMs(data.uploadedAt) ||
+    toMs(data.scannedAt) ||
+    toMs(data.updatedAt);
+
+  const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
+  const isStaff = data.scannedByRole === 'staff' || data.createdByRole === 'staff';
+  const staffCode = String(
+    data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
+  )
+    .trim()
+    .toUpperCase();
+  const rawLabel = String(data.scannedByLabel || data.scannedBy || '').trim();
+  const scannedByActor = isStaff
+    ? rawLabel || staffCode || 'Staff'
+    : 'Admin';
+
+  return {
+    sortMs,
+    record: {
+      id: docId,
+      supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
+      invoiceNumber: String(data.invoiceNumber || '—'),
+      date: formatDocDate(data.invoiceDate || data.createdAt),
+      dueDate: formatDocDate(data.dueDate),
+      status: parseInvoiceStatus(data),
+      subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+      originalTotal: Number.isFinite(Number(data.originalTotal))
+        ? Number(data.originalTotal)
+        : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
+      total: Number.isFinite(totalNum) ? totalNum : 0,
+      taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+      currency: String(data.currency || defaultCurrency),
+      imageUrl: directUrl,
+      storagePath,
+      creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
+      scannedByActor,
+      ...(staffCode ? { scannedByCode: staffCode } : {}),
+      scannedByRole: isStaff ? 'staff' : 'admin',
+      scannedDate: scannedDate !== '—' ? scannedDate : '',
+      createdAtMs: sortMs,
+      postedToQuickBooks: Boolean(data.postedToQuickBooks),
+      paymentConfirmationNumber: normalizePaymentRef(
+        data.paymentConfirmationNumber ?? data.paymentRef,
+      ),
+      isDuplicate: Boolean(data.isDuplicate),
+      creditNoteAmount,
+      creditAmount: creditNoteAmount,
+      isCreditNote,
+      hasCreditNote: isCreditNote,
+      priceHikeDismissed: Boolean(data.priceHikeDismissed),
+      priceCheckDismissed: Boolean(data.priceCheckDismissed),
+      items,
+    },
+  };
+}
+
+export async function fetchOlderReceiptsPage(
+  ownerUid: string,
+  cursor: QueryDocumentSnapshot | number,
+  options: { defaultCurrency?: string; pageSize?: number } = {},
+): Promise<{
+  invoices: InvoiceRecord[];
+  lastDoc: QueryDocumentSnapshot | null;
+  nextCursorMs: number | null;
+  hasMore: boolean;
+}> {
+  const cleanUid = String(ownerUid || '').trim();
+  const pageSize = options.pageSize ?? INITIAL_INVOICE_QUERY_LIMIT;
+  if (!cleanUid || !cursor) {
+    return { invoices: [], lastDoc: null, nextCursorMs: null, hasMore: false };
+  }
+
+  const cursorValue =
+    typeof cursor === 'number' ? Timestamp.fromMillis(cursor) : cursor;
+
+  const snap = await getDocs(
+    query(
+      collection(db, 'receipts'),
+      where('uid', '==', cleanUid),
+      orderBy('createdAt', 'desc'),
+      startAfter(cursorValue),
+      limit(pageSize),
+    ),
+  );
+
+  const hydrated: Array<{ sortMs: number; record: InvoiceRecord }> = [];
+  snap.forEach((d) => {
+    const raw = (d.data() || {}) as Record<string, unknown>;
+    hydrated.push(
+      hydrateSummaryReceiptRecord(
+        d.id,
+        raw,
+        options.defaultCurrency || 'JMD',
+      ),
+    );
+  });
+  hydrated.sort((a, b) => b.sortMs - a.sortMs);
+  const lastMs =
+    hydrated.length > 0 ? hydrated[hydrated.length - 1].sortMs : null;
+  const lastDoc =
+    snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+  return {
+    invoices: hydrated.map((h) => h.record),
+    lastDoc,
+    nextCursorMs: lastMs && lastMs > 0 ? lastMs : null,
+    hasMore: snap.size >= pageSize,
+  };
+}
+
+export async function fetchOpenUnpaidReceipts(
+  ownerUid: string,
+  options: { defaultCurrency?: string } = {},
+): Promise<InvoiceRecord[]> {
+  const cleanUid = String(ownerUid || '').trim();
+  if (!cleanUid) return [];
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'receipts'),
+        where('uid', '==', cleanUid),
+        where('isPaid', '==', false),
+        limit(100),
+      ),
+    );
+    const list: InvoiceRecord[] = [];
+    snap.forEach((d) => {
+      const raw = (d.data() || {}) as Record<string, unknown>;
+      list.push(
+        hydrateSummaryReceiptRecord(
+          d.id,
+          raw,
+          options.defaultCurrency || 'JMD',
+        ).record,
+      );
+    });
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchReceiptDetails(
+  invoiceId: string,
+  defaultCurrency = 'JMD',
+): Promise<InvoiceRecord | null> {
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'receipts', cleanId));
+    if (!snap.exists()) return null;
+    const raw = (snap.data() || {}) as Record<string, unknown>;
+    return hydrateSummaryReceiptRecord(cleanId, raw, defaultCurrency).record;
+  } catch {
+    return null;
+  }
+}
+
 export async function cleanupLegacyImageDataUrls(
   ownerUid: string,
 ): Promise<{ scanned: number; cleaned: number }> {
@@ -570,18 +830,417 @@ export async function cleanupLegacyImageDataUrls(
   return { scanned: snap.size, cleaned };
 }
 
+export function normalizeStatsSupplierKey(name: string): string {
+  const clean = normalizeSupplierLookupKey(name) || 'unknown_supplier';
+  return clean.replace(/[.$/[\]#~*]/g, '_');
+}
+
+interface ReceiptStatsContribution {
+  totalCount: number;
+  unpaidCount: number;
+  overdueCount: number;
+  overdueTotal: number;
+  dueWithin7DaysCount: number;
+  dueWithin7DaysTotal: number;
+  estimatedMinGrossProfit: number;
+  supplierKey: string | null;
+  supplierName: string;
+  supplierAmount: number;
+  supplierCount: number;
+}
+
+const ZERO_RECEIPT_STATS_CONTRIBUTION: ReceiptStatsContribution = {
+  totalCount: 0,
+  unpaidCount: 0,
+  overdueCount: 0,
+  overdueTotal: 0,
+  dueWithin7DaysCount: 0,
+  dueWithin7DaysTotal: 0,
+  estimatedMinGrossProfit: 0,
+  supplierKey: null,
+  supplierName: '',
+  supplierAmount: 0,
+  supplierCount: 0,
+};
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function computeReceiptStatsContribution(
+  raw: Record<string, unknown>,
+  minMarkupPct = DEFAULT_MIN_MARKUP_PCT,
+): ReceiptStatsContribution {
+  const isPaidFlag =
+    raw.isPaid === true ||
+    raw.paid === true ||
+    String(raw.status ?? '').toLowerCase() === 'paid';
+  const dateStr = String(
+    raw.date ?? raw.invoiceDate ?? raw.createdAt ?? '',
+  ).trim();
+  const dueDateStr = String(raw.dueDate ?? '').trim();
+  const creditTerms = String(raw.creditTerms ?? '').trim();
+  const supplierName =
+    String(
+      raw.supplier ?? raw.supplierName ?? raw.companyName ?? 'Unknown Supplier',
+    ).trim() || 'Unknown Supplier';
+
+  const effectiveStatus = isPaidFlag
+    ? 'paid'
+    : resolveEffectiveInvoiceStatus({
+        status:
+          String(raw.status ?? '').toLowerCase() === 'overdue'
+            ? 'overdue'
+            : 'due',
+        date: dateStr,
+        dueDate: dueDateStr,
+        creditTerms,
+        supplier: supplierName,
+      });
+
+  const totalNum = Math.max(
+    0,
+    Number(raw.adjustedTotal ?? raw.total ?? raw.grandTotal ?? 0) || 0,
+  );
+  const taxNum = Math.max(0, Number(raw.taxAmount ?? raw.tax ?? 0) || 0);
+  const subtotalNum = Math.max(
+    0,
+    Number(raw.subtotal ?? Math.max(0, totalNum - taxNum)) || 0,
+  );
+  const estimatedMinGrossProfit = round2(
+    subtotalNum * (Math.max(0, minMarkupPct) / 100),
+  );
+
+  const now = new Date();
+  const todayStartMs = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const sevenDaysEndMs = todayStartMs + 7 * 86400000 + (86400000 - 1);
+
+  const isOverdue = effectiveStatus === 'overdue';
+  let isDueWithin7Days = false;
+  if (effectiveStatus !== 'paid' && !isOverdue) {
+    const dueMs = resolveEffectiveDueDateMs({
+      date: dateStr,
+      dueDate: dueDateStr,
+      creditTerms,
+      supplier: supplierName,
+    });
+    if (dueMs !== null && dueMs >= todayStartMs && dueMs <= sevenDaysEndMs) {
+      isDueWithin7Days = true;
+    }
+  }
+
+  const isUnpaid = effectiveStatus !== 'paid';
+
+  return {
+    totalCount: 1,
+    unpaidCount: isUnpaid ? 1 : 0,
+    overdueCount: isOverdue ? 1 : 0,
+    overdueTotal: isOverdue ? round2(totalNum) : 0,
+    dueWithin7DaysCount: isDueWithin7Days ? 1 : 0,
+    dueWithin7DaysTotal: isDueWithin7Days ? round2(totalNum) : 0,
+    estimatedMinGrossProfit,
+    supplierKey: isUnpaid ? normalizeStatsSupplierKey(supplierName) : null,
+    supplierName: isUnpaid ? supplierName : '',
+    supplierAmount: isUnpaid ? round2(totalNum) : 0,
+    supplierCount: isUnpaid ? 1 : 0,
+  };
+}
+
+export async function applyStoreStatsDelta(
+  storeId: string,
+  prevRaw: Record<string, unknown> | null,
+  nextRaw: Record<string, unknown> | null,
+  minMarkupPct = DEFAULT_MIN_MARKUP_PCT,
+): Promise<void> {
+  const cleanStoreId = String(storeId || '').trim();
+  if (!cleanStoreId) return;
+
+  const prev = prevRaw
+    ? computeReceiptStatsContribution(prevRaw, minMarkupPct)
+    : ZERO_RECEIPT_STATS_CONTRIBUTION;
+  const next = nextRaw
+    ? computeReceiptStatsContribution(nextRaw, minMarkupPct)
+    : ZERO_RECEIPT_STATS_CONTRIBUTION;
+
+  const dTotal = next.totalCount - prev.totalCount;
+  const dUnpaid = next.unpaidCount - prev.unpaidCount;
+  const dOverdueCount = next.overdueCount - prev.overdueCount;
+  const dOverdueTotal = round2(next.overdueTotal - prev.overdueTotal);
+  const dDue7Count = next.dueWithin7DaysCount - prev.dueWithin7DaysCount;
+  const dDue7Total = round2(
+    next.dueWithin7DaysTotal - prev.dueWithin7DaysTotal,
+  );
+  const dProfit = round2(
+    next.estimatedMinGrossProfit - prev.estimatedMinGrossProfit,
+  );
+
+  const supplierDeltas = new Map<
+    string,
+    { name?: string; amount: number; count: number }
+  >();
+  if (prev.supplierKey) {
+    supplierDeltas.set(prev.supplierKey, {
+      amount: -prev.supplierAmount,
+      count: -prev.supplierCount,
+    });
+  }
+  if (next.supplierKey) {
+    const existing = supplierDeltas.get(next.supplierKey);
+    if (existing) {
+      existing.name = next.supplierName;
+      existing.amount = round2(existing.amount + next.supplierAmount);
+      existing.count += next.supplierCount;
+    } else {
+      supplierDeltas.set(next.supplierKey, {
+        name: next.supplierName,
+        amount: next.supplierAmount,
+        count: next.supplierCount,
+      });
+    }
+  }
+
+  const supplierTotalsPatch: Record<string, Record<string, unknown>> = {};
+  supplierDeltas.forEach((delta, key) => {
+    if (delta.amount === 0 && delta.count === 0) return;
+    supplierTotalsPatch[key] = {
+      ...(delta.name ? { name: delta.name } : {}),
+      amount: increment(delta.amount),
+      count: increment(delta.count),
+    };
+  });
+
+  const statsPayload: Record<string, unknown> = {
+    storeId: cleanStoreId,
+    minMarkupPct,
+    updatedAt: serverTimestamp(),
+  };
+  if (dTotal !== 0) statsPayload.totalInvoicesCount = increment(dTotal);
+  if (dUnpaid !== 0) statsPayload.unpaidCount = increment(dUnpaid);
+  if (dOverdueCount !== 0) statsPayload.overdueCount = increment(dOverdueCount);
+  if (dOverdueTotal !== 0) statsPayload.overdueTotal = increment(dOverdueTotal);
+  if (dDue7Count !== 0)
+    statsPayload.dueWithin7DaysCount = increment(dDue7Count);
+  if (dDue7Total !== 0)
+    statsPayload.dueWithin7DaysTotal = increment(dDue7Total);
+  if (dProfit !== 0) statsPayload.estimatedMinGrossProfit = increment(dProfit);
+  if (Object.keys(supplierTotalsPatch).length > 0) {
+    statsPayload.supplierTotals = supplierTotalsPatch;
+  }
+
+  await setDoc(doc(db, 'storeStats', cleanStoreId), statsPayload, {
+    merge: true,
+  });
+}
+
+function parseStoreStatsDoc(
+  storeId: string,
+  data: Record<string, unknown>,
+): StoreStats {
+  const rawSupplierTotals =
+    data.supplierTotals && typeof data.supplierTotals === 'object'
+      ? (data.supplierTotals as Record<string, Record<string, unknown>>)
+      : {};
+  const supplierTotals: Record<string, StoreSupplierStat> = {};
+  for (const [key, entry] of Object.entries(rawSupplierTotals)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const count = Math.max(0, Math.round(Number(entry.count) || 0));
+    const amount = Math.max(0, round2(Number(entry.amount) || 0));
+    if (count <= 0 && amount <= 0.005) continue;
+    supplierTotals[key] = {
+      name: String(entry.name || key).trim() || 'Unknown Supplier',
+      amount,
+      count,
+    };
+  }
+  const updatedAtRaw = data.updatedAt as
+    | { toMillis?: () => number }
+    | undefined;
+  return {
+    storeId,
+    totalInvoicesCount: Math.max(
+      0,
+      Math.round(Number(data.totalInvoicesCount) || 0),
+    ),
+    unpaidCount: Math.max(0, Math.round(Number(data.unpaidCount) || 0)),
+    overdueCount: Math.max(0, Math.round(Number(data.overdueCount) || 0)),
+    overdueTotal: Math.max(0, round2(Number(data.overdueTotal) || 0)),
+    dueWithin7DaysCount: Math.max(
+      0,
+      Math.round(Number(data.dueWithin7DaysCount) || 0),
+    ),
+    dueWithin7DaysTotal: Math.max(
+      0,
+      round2(Number(data.dueWithin7DaysTotal) || 0),
+    ),
+    estimatedMinGrossProfit: Math.max(
+      0,
+      round2(Number(data.estimatedMinGrossProfit) || 0),
+    ),
+    minMarkupPct: Math.max(
+      0,
+      Number(data.minMarkupPct ?? DEFAULT_MIN_MARKUP_PCT) ||
+        DEFAULT_MIN_MARKUP_PCT,
+    ),
+    supplierTotals,
+    updatedAtMs:
+      typeof updatedAtRaw?.toMillis === 'function'
+        ? updatedAtRaw.toMillis()
+        : undefined,
+  };
+}
+
+export async function recalculateStoreStats(
+  storeId: string,
+  minMarkupPct = DEFAULT_MIN_MARKUP_PCT,
+): Promise<StoreStats> {
+  const cleanStoreId = String(storeId || '').trim();
+  if (!cleanStoreId) {
+    throw new Error('Store ID is required to recalculate KPIs.');
+  }
+
+  const queries = [
+    query(collection(db, 'receipts'), where('uid', '==', cleanStoreId)),
+    query(collection(db, 'receipts'), where('ownerUid', '==', cleanStoreId)),
+    query(collection(db, 'receipts'), where('userId', '==', cleanStoreId)),
+    query(collection(db, 'receipts'), where('adminUid', '==', cleanStoreId)),
+  ];
+  const snaps = await Promise.all(
+    queries.map((q) => getDocs(q).catch(() => null)),
+  );
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const snap of snaps) {
+    if (!snap) continue;
+    snap.docs.forEach((d) => {
+      if (!byId.has(d.id)) {
+        byId.set(d.id, d.data() as Record<string, unknown>);
+      }
+    });
+  }
+
+  let totalInvoicesCount = 0;
+  let unpaidCount = 0;
+  let overdueCount = 0;
+  let overdueTotal = 0;
+  let dueWithin7DaysCount = 0;
+  let dueWithin7DaysTotal = 0;
+  let estimatedMinGrossProfit = 0;
+  const supplierTotals: Record<string, StoreSupplierStat> = {};
+
+  byId.forEach((raw) => {
+    const c = computeReceiptStatsContribution(raw, minMarkupPct);
+    totalInvoicesCount += c.totalCount;
+    unpaidCount += c.unpaidCount;
+    overdueCount += c.overdueCount;
+    overdueTotal = round2(overdueTotal + c.overdueTotal);
+    dueWithin7DaysCount += c.dueWithin7DaysCount;
+    dueWithin7DaysTotal = round2(dueWithin7DaysTotal + c.dueWithin7DaysTotal);
+    estimatedMinGrossProfit = round2(
+      estimatedMinGrossProfit + c.estimatedMinGrossProfit,
+    );
+    if (c.supplierKey) {
+      const prev = supplierTotals[c.supplierKey];
+      if (prev) {
+        prev.amount = round2(prev.amount + c.supplierAmount);
+        prev.count += c.supplierCount;
+      } else {
+        supplierTotals[c.supplierKey] = {
+          name: c.supplierName,
+          amount: c.supplierAmount,
+          count: c.supplierCount,
+        };
+      }
+    }
+  });
+
+  const nextStats: StoreStats = {
+    storeId: cleanStoreId,
+    totalInvoicesCount,
+    unpaidCount,
+    overdueCount,
+    overdueTotal,
+    dueWithin7DaysCount,
+    dueWithin7DaysTotal,
+    estimatedMinGrossProfit,
+    minMarkupPct,
+    supplierTotals,
+    updatedAtMs: Date.now(),
+  };
+
+  await setDoc(doc(db, 'storeStats', cleanStoreId), {
+    storeId: cleanStoreId,
+    totalInvoicesCount,
+    unpaidCount,
+    overdueCount,
+    overdueTotal,
+    dueWithin7DaysCount,
+    dueWithin7DaysTotal,
+    estimatedMinGrossProfit,
+    minMarkupPct,
+    supplierTotals,
+    updatedAt: serverTimestamp(),
+  });
+
+  return nextStats;
+}
+
+export function subscribeToStoreStats(
+  storeId: string,
+  onStats: (stats: StoreStats | null, exists: boolean) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  const cleanStoreId = String(storeId || '').trim();
+  if (!cleanStoreId) return () => {};
+  const unsub = onSnapshot(
+    doc(db, 'storeStats', cleanStoreId),
+    (snap) => {
+      if (!snap.exists()) {
+        onStats(null, false);
+        return;
+      }
+      onStats(
+        parseStoreStatsDoc(cleanStoreId, snap.data() as Record<string, unknown>),
+        true,
+      );
+    },
+    (err) => {
+      onError?.(err instanceof Error ? err : new Error(String(err)));
+    },
+  );
+  return registerListener(unsub);
+}
+
 export async function deleteInvoiceRecord(
   invoiceId: string,
   ownerUid?: string,
 ): Promise<void> {
   const cleanId = String(invoiceId || '').trim();
   if (!cleanId) return;
-  await deleteDoc(doc(db, 'receipts', cleanId));
-  const cleanUid = String(ownerUid || '').trim();
+  const receiptRef = doc(db, 'receipts', cleanId);
+  const existingSnap = await getDoc(receiptRef).catch(() => null);
+  const prevRaw = existingSnap?.exists()
+    ? (existingSnap.data() as Record<string, unknown>)
+    : null;
+
+  await deleteDoc(receiptRef);
+  const cleanUid = String(
+    ownerUid ||
+      prevRaw?.uid ||
+      prevRaw?.ownerUid ||
+      prevRaw?.userId ||
+      prevRaw?.adminUid ||
+      '',
+  ).trim();
   if (cleanUid) {
     void deleteDoc(doc(db, 'users', cleanUid, 'invoices', cleanId)).catch(
       () => {},
     );
+    if (prevRaw) {
+      void applyStoreStatsDelta(cleanUid, prevRaw, null).catch(() => {});
+    }
   }
 }
 
@@ -1978,7 +2637,7 @@ export async function createInvoiceRecord(
         ? ''
         : cleanDate;
 
-  const docRef = await addDoc(collection(db, 'receipts'), {
+  const newReceiptDoc = {
     uid: cleanUid,
     userId: cleanUid,
     ownerUid: cleanUid,
@@ -2020,7 +2679,11 @@ export async function createInvoiceRecord(
     cloudSynced: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
+  };
+
+  const docRef = await addDoc(collection(db, 'receipts'), newReceiptDoc);
+
+  void applyStoreStatsDelta(cleanUid, null, newReceiptDoc).catch(() => {});
 
   return {
     id: docRef.id,
@@ -2181,6 +2844,8 @@ export async function saveScannedInvoiceWithImage(
 
   await setDoc(doc(db, 'receipts', invoiceId), firestoreDoc, { merge: true });
 
+  void applyStoreStatsDelta(cleanUid, null, firestoreDoc).catch(() => {});
+
   // Mirror to user-scoped invoices in background
   void setDoc(doc(db, 'users', cleanUid, 'invoices', invoiceId), firestoreDoc, {
     merge: true,
@@ -2256,7 +2921,10 @@ export function subscribeToStoreReceipts(
     staffCodes?: StaffCodeRecord[];
     activeStaffUids?: string[];
   },
-  onInvoices: (invoices: InvoiceRecord[]) => void,
+  onInvoices: (
+    invoices: InvoiceRecord[],
+    lastVisibleDoc?: QueryDocumentSnapshot | null,
+  ) => void,
   onError?: (err: unknown) => void,
 ): () => void {
   const cleanUid = String(uid || '').trim();
@@ -2283,6 +2951,7 @@ export function subscribeToStoreReceipts(
   }
 
   const docsBySource = new Map<string, Map<string, Record<string, unknown>>>();
+  let lastPrimaryDoc: QueryDocumentSnapshot | null = null;
   let disposed = false;
 
   const toMillis = (val: unknown): number => {
@@ -2469,7 +3138,7 @@ export function subscribeToStoreReceipts(
       lineItemCount: hydratedLineItems,
       sourceCount: docsBySource.size,
     });
-    onInvoices(hydratedInvoices);
+    onInvoices(hydratedInvoices, lastPrimaryDoc);
   };
 
   const queries: Array<{
@@ -2560,6 +3229,12 @@ export function subscribeToStoreReceipts(
           map.set(d.id, stripHeavyFieldsFromReceipt(raw));
         });
         docsBySource.set(key, map);
+        if (key === 'uid') {
+          lastPrimaryDoc =
+            snap.docs.length > 0
+              ? (snap.docs[snap.docs.length - 1] as QueryDocumentSnapshot)
+              : null;
+        }
         if (key === 'uid' && map.size === 0 && !legacyFallbackAttached) {
           legacyFallbackAttached = true;
           fallbackUnsubs.push(
@@ -2619,7 +3294,13 @@ export async function updateInvoicePaidStatus(
   if (paid && !cleanConfirmation) {
     throw new Error('Payment confirmation number is required.');
   }
-  await updateDoc(doc(db, 'receipts', invoiceId), {
+  const receiptRef = doc(db, 'receipts', invoiceId);
+  const existingSnap = await getDoc(receiptRef).catch(() => null);
+  const prevRaw = existingSnap?.exists()
+    ? (existingSnap.data() as Record<string, unknown>)
+    : null;
+
+  const patch = {
     isPaid: paid,
     paid,
     status: paid ? 'paid' : 'VERIFIED',
@@ -2627,7 +3308,22 @@ export async function updateInvoicePaidStatus(
     updatedAt: serverTimestamp(),
     paymentConfirmationNumber: paid ? cleanConfirmation : null,
     paymentRef: paid ? cleanConfirmation : null,
-  });
+  };
+  await updateDoc(receiptRef, patch);
+
+  const resolvedUid = String(
+    prevRaw?.uid ||
+      prevRaw?.ownerUid ||
+      prevRaw?.userId ||
+      prevRaw?.adminUid ||
+      '',
+  ).trim();
+  if (resolvedUid && prevRaw) {
+    void applyStoreStatsDelta(resolvedUid, prevRaw, {
+      ...prevRaw,
+      ...patch,
+    }).catch(() => {});
+  }
 }
 
 export async function updateInvoiceQuickBooksPosted(
@@ -2682,7 +3378,13 @@ export async function updateInvoiceRecord(
     Math.max(0, adjustedOriginalTotal - creditNoteAmount).toFixed(2),
   );
 
-  await updateDoc(doc(db, 'receipts', invoiceId), {
+  const receiptRef = doc(db, 'receipts', invoiceId);
+  const existingSnap = await getDoc(receiptRef).catch(() => null);
+  const prevRaw = existingSnap?.exists()
+    ? (existingSnap.data() as Record<string, unknown>)
+    : null;
+
+  const updatePatch = {
     companyName: payload.supplier.trim(),
     supplier: payload.supplier.trim(),
     supplierName: payload.supplier.trim(),
@@ -2707,7 +3409,23 @@ export async function updateInvoiceRecord(
     total: netTotal,
     adjustedTotal: netTotal,
     updatedAt: serverTimestamp(),
-  });
+  };
+
+  await updateDoc(receiptRef, updatePatch);
+
+  const resolvedUid = String(
+    prevRaw?.uid ||
+      prevRaw?.ownerUid ||
+      prevRaw?.userId ||
+      prevRaw?.adminUid ||
+      '',
+  ).trim();
+  if (resolvedUid && prevRaw) {
+    void applyStoreStatsDelta(resolvedUid, prevRaw, {
+      ...prevRaw,
+      ...updatePatch,
+    }).catch(() => {});
+  }
 }
 
 export async function saveStoreSettings(uid: string, settings: StoreSettings) {
