@@ -14,7 +14,11 @@ import {
   DEFAULT_USD_RATES,
 } from '../services/currencyService';
 import {
+  DEFAULT_MIN_MARKUP_PCT,
+  calculateEstMinProfit,
   normalizePaymentRef,
+  resolveEffectiveMarkupPercent,
+  resolvePreTaxSubtotal,
   type InvoiceRecord,
 } from '../services/portalService';
 import { useReceiptImage } from '../hooks/useReceiptImage';
@@ -31,6 +35,7 @@ interface InvoiceDetailModalProps {
   allInvoices?: InvoiceRecord[];
   lang: Language;
   displayCurrency?: string;
+  defaultMinMarkupPercent?: number;
   usdRates?: Record<string, number>;
   onClose: () => void;
 }
@@ -126,6 +131,7 @@ export function InvoiceDetailModal({
   allInvoices,
   lang,
   displayCurrency,
+  defaultMinMarkupPercent = DEFAULT_MIN_MARKUP_PCT,
   usdRates = DEFAULT_USD_RATES,
   onClose,
 }: InvoiceDetailModalProps) {
@@ -699,6 +705,27 @@ export function InvoiceDetailModal({
                       {fmtMoney(invoice.subtotal)}
                     </span>
                   </div>
+                  {(() => {
+                    const preTaxSub = resolvePreTaxSubtotal(
+                      invoice.subtotal,
+                      invoice.total,
+                      invoice.taxAmount,
+                    );
+                    const effMarkup = resolveEffectiveMarkupPercent(
+                      invoice.markupPercent,
+                      defaultMinMarkupPercent,
+                    );
+                    const estProfit = calculateEstMinProfit(preTaxSub, effMarkup);
+                    return (
+                      <div className="flex items-center justify-end">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
+                          {lang === 'zh'
+                            ? `预计最低毛利: +${fmtMoney(estProfit)} (${effMarkup}% 加价率)`
+                            : `Est. Min Profit: +${fmtMoney(estProfit)} (${effMarkup}% markup)`}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <div className="flex justify-between text-[#64748B]">
                     <span>{c.tax}</span>
                     <span className="font-mono font-semibold text-[#3B6E9C] tabular-nums">

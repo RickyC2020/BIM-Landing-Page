@@ -43,6 +43,7 @@ export interface StoreSettings {
   businessEmail: string;
   currency: string;
   defaultTaxRate: string;
+  defaultMinMarkupPercent: string;
   language: 'en' | 'zh';
 }
 
@@ -93,6 +94,7 @@ export interface InvoiceRecord {
   creditAmount?: number;
   isCreditNote?: boolean;
   hasCreditNote?: boolean;
+  markupPercent?: number | null;
   priceHikeDismissed?: boolean;
   priceCheckDismissed?: boolean;
   items: InvoiceLineItem[];
@@ -265,6 +267,7 @@ export async function registerAdmin(
       businessEmail: cleanEmail,
       currency: 'JMD',
       defaultTaxRate: '15',
+      defaultMinMarkupPercent: '25',
       language,
       updatedAt: serverTimestamp(),
     },
@@ -675,6 +678,12 @@ function hydrateSummaryReceiptRecord(
       creditAmount: creditNoteAmount,
       isCreditNote,
       hasCreditNote: isCreditNote,
+      markupPercent:
+        data.markupPercent !== undefined &&
+        data.markupPercent !== null &&
+        Number.isFinite(Number(data.markupPercent))
+          ? Math.max(0, Number(data.markupPercent))
+          : null,
       priceHikeDismissed: Boolean(data.priceHikeDismissed),
       priceCheckDismissed: Boolean(data.priceCheckDismissed),
       items,
@@ -867,6 +876,43 @@ function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+export function resolvePreTaxSubtotal(
+  subtotal: unknown,
+  total: unknown,
+  taxAmount: unknown,
+): number {
+  const sub = Number(subtotal);
+  if (Number.isFinite(sub) && sub > 0) return round2(sub);
+  const tot = Math.max(0, Number(total) || 0);
+  const tax = Math.max(0, Number(taxAmount) || 0);
+  return round2(Math.max(0, tot - tax));
+}
+
+export function resolveEffectiveMarkupPercent(
+  invoiceMarkupPercent: unknown,
+  defaultMinMarkupPercent: unknown = DEFAULT_MIN_MARKUP_PCT,
+): number {
+  if (
+    invoiceMarkupPercent !== undefined &&
+    invoiceMarkupPercent !== null &&
+    invoiceMarkupPercent !== '' &&
+    Number.isFinite(Number(invoiceMarkupPercent))
+  ) {
+    return Math.max(0, Number(invoiceMarkupPercent));
+  }
+  const def = Number(defaultMinMarkupPercent);
+  return Number.isFinite(def) && def >= 0 ? def : DEFAULT_MIN_MARKUP_PCT;
+}
+
+export function calculateEstMinProfit(
+  preTaxSubtotal: number,
+  effectiveMarkupPercent: number,
+): number {
+  const sub = Math.max(0, Number(preTaxSubtotal) || 0);
+  const pct = Math.max(0, Number(effectiveMarkupPercent) || 0);
+  return round2(sub * (pct / 100));
+}
+
 function computeReceiptStatsContribution(
   raw: Record<string, unknown>,
   minMarkupPct = DEFAULT_MIN_MARKUP_PCT,
@@ -903,12 +949,14 @@ function computeReceiptStatsContribution(
     Number(raw.adjustedTotal ?? raw.total ?? raw.grandTotal ?? 0) || 0,
   );
   const taxNum = Math.max(0, Number(raw.taxAmount ?? raw.tax ?? 0) || 0);
-  const subtotalNum = Math.max(
-    0,
-    Number(raw.subtotal ?? Math.max(0, totalNum - taxNum)) || 0,
+  const subtotalNum = resolvePreTaxSubtotal(raw.subtotal, totalNum, taxNum);
+  const effectiveMarkup = resolveEffectiveMarkupPercent(
+    raw.markupPercent,
+    minMarkupPct,
   );
-  const estimatedMinGrossProfit = round2(
-    subtotalNum * (Math.max(0, minMarkupPct) / 100),
+  const estimatedMinGrossProfit = calculateEstMinProfit(
+    subtotalNum,
+    effectiveMarkup,
   );
 
   const now = new Date();
@@ -954,16 +1002,33 @@ export async function applyStoreStatsDelta(
   storeId: string,
   prevRaw: Record<string, unknown> | null,
   nextRaw: Record<string, unknown> | null,
-  minMarkupPct = DEFAULT_MIN_MARKUP_PCT,
+  minMarkupPct?: number,
 ): Promise<void> {
   const cleanStoreId = String(storeId || '').trim();
   if (!cleanStoreId) return;
 
+  let resolvedMinMarkup =
+    minMarkupPct !== undefined && Number.isFinite(Number(minMarkupPct))
+      ? Math.max(0, Number(minMarkupPct))
+      : undefined;
+  if (resolvedMinMarkup === undefined) {
+    const settingsSnap = await getDoc(
+      doc(db, 'userSettings', cleanStoreId),
+    ).catch(() => null);
+    const rawPct = settingsSnap?.exists()
+      ? settingsSnap.data()?.defaultMinMarkupPercent
+      : undefined;
+    resolvedMinMarkup = resolveEffectiveMarkupPercent(
+      rawPct,
+      DEFAULT_MIN_MARKUP_PCT,
+    );
+  }
+
   const prev = prevRaw
-    ? computeReceiptStatsContribution(prevRaw, minMarkupPct)
+    ? computeReceiptStatsContribution(prevRaw, resolvedMinMarkup)
     : ZERO_RECEIPT_STATS_CONTRIBUTION;
   const next = nextRaw
-    ? computeReceiptStatsContribution(nextRaw, minMarkupPct)
+    ? computeReceiptStatsContribution(nextRaw, resolvedMinMarkup)
     : ZERO_RECEIPT_STATS_CONTRIBUTION;
 
   const dTotal = next.totalCount - prev.totalCount;
@@ -1015,7 +1080,7 @@ export async function applyStoreStatsDelta(
 
   const statsPayload: Record<string, unknown> = {
     storeId: cleanStoreId,
-    minMarkupPct,
+    minMarkupPct: resolvedMinMarkup,
     updatedAt: serverTimestamp(),
   };
   if (dTotal !== 0) statsPayload.totalInvoicesCount = increment(dTotal);
@@ -1640,6 +1705,9 @@ export async function fetchStoreDashboardData(
     businessEmail: String(settingsData.businessEmail || fallbackEmail || ''),
     currency: String(settingsData.currency || 'JMD'),
     defaultTaxRate: String(settingsData.defaultTaxRate ?? '15'),
+    defaultMinMarkupPercent: String(
+      settingsData.defaultMinMarkupPercent ?? DEFAULT_MIN_MARKUP_PCT,
+    ),
     language: settingsData.language === 'zh' ? 'zh' : 'en',
   };
 
@@ -2056,6 +2124,12 @@ export async function fetchStoreDashboardData(
         creditAmount: creditNoteAmount,
         isCreditNote,
         hasCreditNote: isCreditNote,
+        markupPercent:
+          data.markupPercent !== undefined &&
+          data.markupPercent !== null &&
+          Number.isFinite(Number(data.markupPercent))
+            ? Math.max(0, Number(data.markupPercent))
+            : null,
         priceHikeDismissed: Boolean(data.priceHikeDismissed),
         priceCheckDismissed: Boolean(data.priceCheckDismissed),
         items,
@@ -2588,6 +2662,8 @@ export interface UpdateInvoicePayload {
   originalTotal?: number;
   creditNoteAmount?: number;
   total: number;
+  markupPercent?: number | null;
+  defaultMinMarkupPercent?: number;
 }
 
 export interface CreateInvoicePayload extends UpdateInvoicePayload {
@@ -2666,6 +2742,11 @@ export async function createInvoiceRecord(
     hasCreditNote: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0) > 0,
     total,
     adjustedTotal: total,
+    ...(payload.markupPercent !== undefined &&
+    payload.markupPercent !== null &&
+    Number.isFinite(Number(payload.markupPercent))
+      ? { markupPercent: Math.max(0, Number(payload.markupPercent)) }
+      : {}),
     imageUrl: payload.imageUrl || '',
     storagePath: payload.storagePath || '',
     imageSynced: Boolean(payload.imageUrl && payload.imageUrl.startsWith('http')),
@@ -2683,7 +2764,12 @@ export async function createInvoiceRecord(
 
   const docRef = await addDoc(collection(db, 'receipts'), newReceiptDoc);
 
-  void applyStoreStatsDelta(cleanUid, null, newReceiptDoc).catch(() => {});
+  void applyStoreStatsDelta(
+    cleanUid,
+    null,
+    newReceiptDoc,
+    payload.defaultMinMarkupPercent,
+  ).catch(() => {});
 
   return {
     id: docRef.id,
@@ -2826,6 +2912,11 @@ export async function saveScannedInvoiceWithImage(
     hasCreditNote: creditNoteAmount > 0,
     total,
     adjustedTotal: total,
+    ...(payload.markupPercent !== undefined &&
+    payload.markupPercent !== null &&
+    Number.isFinite(Number(payload.markupPercent))
+      ? { markupPercent: Math.max(0, Number(payload.markupPercent)) }
+      : {}),
     imageUrl: uploadedImageUrl,
     storagePath: uploadedStoragePath,
     imageSynced: Boolean(uploadedImageUrl && uploadedImageUrl.startsWith('http')),
@@ -2844,7 +2935,12 @@ export async function saveScannedInvoiceWithImage(
 
   await setDoc(doc(db, 'receipts', invoiceId), firestoreDoc, { merge: true });
 
-  void applyStoreStatsDelta(cleanUid, null, firestoreDoc).catch(() => {});
+  void applyStoreStatsDelta(
+    cleanUid,
+    null,
+    firestoreDoc,
+    payload.defaultMinMarkupPercent,
+  ).catch(() => {});
 
   // Mirror to user-scoped invoices in background
   void setDoc(doc(db, 'users', cleanUid, 'invoices', invoiceId), firestoreDoc, {
@@ -3118,6 +3214,12 @@ export function subscribeToStoreReceipts(
           creditAmount: creditNoteAmount,
           isCreditNote,
           hasCreditNote: isCreditNote,
+          markupPercent:
+            data.markupPercent !== undefined &&
+            data.markupPercent !== null &&
+            Number.isFinite(Number(data.markupPercent))
+              ? Math.max(0, Number(data.markupPercent))
+              : null,
           priceHikeDismissed: Boolean(data.priceHikeDismissed),
           priceCheckDismissed: Boolean(data.priceCheckDismissed),
           items,
@@ -3408,6 +3510,12 @@ export async function updateInvoiceRecord(
     hasCreditNote: creditNoteAmount > 0,
     total: netTotal,
     adjustedTotal: netTotal,
+    markupPercent:
+      payload.markupPercent !== undefined &&
+      payload.markupPercent !== null &&
+      Number.isFinite(Number(payload.markupPercent))
+        ? Math.max(0, Number(payload.markupPercent))
+        : deleteField(),
     updatedAt: serverTimestamp(),
   };
 
@@ -3421,10 +3529,22 @@ export async function updateInvoiceRecord(
       '',
   ).trim();
   if (resolvedUid && prevRaw) {
-    void applyStoreStatsDelta(resolvedUid, prevRaw, {
-      ...prevRaw,
-      ...updatePatch,
-    }).catch(() => {});
+    const nextMarkup =
+      payload.markupPercent !== undefined &&
+      payload.markupPercent !== null &&
+      Number.isFinite(Number(payload.markupPercent))
+        ? Math.max(0, Number(payload.markupPercent))
+        : null;
+    void applyStoreStatsDelta(
+      resolvedUid,
+      prevRaw,
+      {
+        ...prevRaw,
+        ...updatePatch,
+        markupPercent: nextMarkup,
+      },
+      payload.defaultMinMarkupPercent,
+    ).catch(() => {});
   }
 }
 
@@ -3436,6 +3556,9 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
       businessEmail: settings.businessEmail.trim(),
       currency: settings.currency,
       defaultTaxRate: settings.defaultTaxRate,
+      defaultMinMarkupPercent: String(
+        settings.defaultMinMarkupPercent ?? DEFAULT_MIN_MARKUP_PCT,
+      ),
       language: settings.language,
       updatedAt: serverTimestamp(),
     },

@@ -13,10 +13,14 @@ import {
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
 import {
+  DEFAULT_MIN_MARKUP_PCT,
+  calculateEstMinProfit,
   createInvoiceRecord,
   formatDisplayDate,
   isImmediatePaymentTerms,
   normalizePaymentRef,
+  resolveEffectiveMarkupPercent,
+  resolvePreTaxSubtotal,
   updateInvoiceRecord,
   type InvoiceLineItem,
   type InvoiceRecord,
@@ -28,6 +32,7 @@ interface InvoiceEditModalProps {
   allInvoices?: InvoiceRecord[];
   ownerUid?: string;
   mode?: 'edit' | 'duplicate';
+  defaultMinMarkupPercent?: number;
   lang: Language;
   onClose: () => void;
   onSaved: (updated: InvoiceRecord) => void;
@@ -39,6 +44,7 @@ export function InvoiceEditModal({
   allInvoices,
   ownerUid,
   mode = 'edit',
+  defaultMinMarkupPercent = DEFAULT_MIN_MARKUP_PCT,
   lang,
   onClose,
   onSaved,
@@ -52,6 +58,7 @@ export function InvoiceEditModal({
   const [items, setItems] = useState<InvoiceLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
   const [total, setTotal] = useState('0');
+  const [markupOverride, setMarkupOverride] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showScanPane, setShowScanPane] = useState(false);
@@ -152,6 +159,13 @@ export function InvoiceEditModal({
         ? Number(invoice.originalTotal)
         : (Number(invoice.total) || 0) + existingCredit;
     setTotal(String(grossTotal.toFixed(2)));
+    setMarkupOverride(
+      invoice.markupPercent !== undefined &&
+        invoice.markupPercent !== null &&
+        Number.isFinite(Number(invoice.markupPercent))
+        ? String(invoice.markupPercent)
+        : '',
+    );
     setError(null);
     setSaving(false);
   }, [invoice]);
@@ -330,6 +344,12 @@ export function InvoiceEditModal({
     const computedSubtotal =
       cleanItems.length > 0 ? itemsSum : Math.max(0, adjustedOriginalTotal - parsedTax);
 
+    const parsedMarkupOverride =
+      markupOverride.trim() !== '' &&
+      Number.isFinite(Number(markupOverride))
+        ? Math.max(0, Number(markupOverride))
+        : null;
+
     setSaving(true);
     setError(null);
     try {
@@ -355,6 +375,8 @@ export function InvoiceEditModal({
           originalTotal: adjustedOriginalTotal,
           creditNoteAmount: existingCreditNote,
           total: netTotal,
+          markupPercent: parsedMarkupOverride,
+          defaultMinMarkupPercent,
           currency: invoice.currency,
           imageUrl: invoice.imageUrl,
           storagePath: invoice.storagePath,
@@ -384,6 +406,8 @@ export function InvoiceEditModal({
         originalTotal: adjustedOriginalTotal,
         creditNoteAmount: existingCreditNote,
         total: netTotal,
+        markupPercent: parsedMarkupOverride,
+        defaultMinMarkupPercent,
       });
 
       onSaved({
@@ -401,6 +425,7 @@ export function InvoiceEditModal({
         creditAmount: existingCreditNote,
         isCreditNote: existingCreditNote > 0,
         hasCreditNote: existingCreditNote > 0,
+        markupPercent: parsedMarkupOverride,
         total: netTotal,
       });
       setDuplicateMatch(null);
@@ -955,35 +980,92 @@ export function InvoiceEditModal({
               )}
             </div>
 
-            {/* Tax & Total */}
-            <div className="grid gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-[#475569]">
-                  {l.editTaxLabel} ({invoice.currency})
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={taxAmount}
-                  onChange={(e) => handleTaxChange(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:border-[#3B6E9C] focus:outline-none"
-                />
+            {/* Tax, Markup & Total */}
+            <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#475569]">
+                    {l.editTaxLabel} ({invoice.currency})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={taxAmount}
+                    onChange={(e) => handleTaxChange(e.target.value)}
+                    className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:border-[#3B6E9C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#475569]">
+                    {lang === 'zh' ? '加价率 % (可选)' : 'Markup % (optional)'}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    placeholder={String(defaultMinMarkupPercent)}
+                    value={markupOverride}
+                    onChange={(e) => setMarkupOverride(e.target.value)}
+                    className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:border-[#3B6E9C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#475569]">
+                    {l.editTotalLabel} ({invoice.currency})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={total}
+                    onChange={(e) => setTotal(e.target.value)}
+                    className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm font-bold text-[#0F172A] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:border-[#3B6E9C] focus:outline-none"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#475569]">
-                  {l.editTotalLabel} ({invoice.currency})
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  required
-                  value={total}
-                  onChange={(e) => setTotal(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm font-bold text-[#0F172A] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:border-[#3B6E9C] focus:outline-none"
-                />
-              </div>
+              {(() => {
+                const itemsSum = items.reduce(
+                  (acc, it) => acc + (Number(it.totalPrice) || 0),
+                  0,
+                );
+                const parsedTax = Math.max(0, Number(taxAmount) || 0);
+                const parsedTotal = Math.max(0, Number(total) || 0);
+                const preTaxSub = resolvePreTaxSubtotal(
+                  items.length > 0 ? itemsSum : 0,
+                  parsedTotal,
+                  parsedTax,
+                );
+                const effMarkup = resolveEffectiveMarkupPercent(
+                  markupOverride.trim() !== '' ? markupOverride : null,
+                  defaultMinMarkupPercent,
+                );
+                const estProfit = calculateEstMinProfit(preTaxSub, effMarkup);
+                const formattedProfit = estProfit.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                });
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5 text-xs">
+                    <span className="text-[#64748B]">
+                      {lang === 'zh' ? '税前小计' : 'Pre-tax Subtotal'}:{' '}
+                      <strong className="font-mono text-[#0F172A] tabular-nums">
+                        {invoice.currency}{' '}
+                        {preTaxSub.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
+                      {lang === 'zh'
+                        ? `预计最低毛利: +${invoice.currency} ${formattedProfit} (${effMarkup}% 加价率)`
+                        : `Est. Min Profit: +${invoice.currency} ${formattedProfit} (${effMarkup}% markup)`}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 

@@ -22,10 +22,14 @@ import {
   type PreparedReceiptImage,
 } from '../services/invoiceScannerService';
 import {
+  DEFAULT_MIN_MARKUP_PCT,
+  calculateEstMinProfit,
   formatDisplayDate,
   incrementScanUsage,
   isImmediatePaymentTerms,
   normalizePaymentRef,
+  resolveEffectiveMarkupPercent,
+  resolvePreTaxSubtotal,
   saveScannedInvoiceWithImage,
   type InvoiceLineItem,
   type InvoiceRecord,
@@ -36,6 +40,7 @@ interface InvoiceUploadModalProps {
   file: File | null;
   ownerUid: string;
   defaultCurrency: string;
+  defaultMinMarkupPercent?: number;
   existingSuppliers: SupplierProfileRecord[];
   allInvoices: InvoiceRecord[];
   lang: Language;
@@ -68,6 +73,7 @@ export function InvoiceUploadModal({
   file,
   ownerUid,
   defaultCurrency,
+  defaultMinMarkupPercent = DEFAULT_MIN_MARKUP_PCT,
   existingSuppliers,
   allInvoices,
   lang,
@@ -93,6 +99,7 @@ export function InvoiceUploadModal({
   const [items, setItems] = useState<InvoiceLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
   const [total, setTotal] = useState('0');
+  const [markupOverride, setMarkupOverride] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicateMatch, setDuplicateMatch] = useState<InvoiceRecord | null>(null);
@@ -125,6 +132,7 @@ export function InvoiceUploadModal({
     setItems([]);
     setTaxAmount('0');
     setTotal('0.00');
+    setMarkupOverride('');
   };
 
   useEffect(() => {
@@ -383,6 +391,11 @@ export function InvoiceUploadModal({
 
     setSaving(true);
     setError(null);
+    const parsedMarkupOverride =
+      markupOverride.trim() !== '' &&
+      Number.isFinite(Number(markupOverride))
+        ? Math.max(0, Number(markupOverride))
+        : null;
     try {
       const res = await saveScannedInvoiceWithImage(
         ownerUid,
@@ -401,6 +414,8 @@ export function InvoiceUploadModal({
           taxAmount: parsedTax,
           originalTotal: parsedTotal,
           total: parsedTotal,
+          markupPercent: parsedMarkupOverride,
+          defaultMinMarkupPercent,
           scannedByActor: 'Admin',
           isDuplicate: allowDuplicate,
         },
@@ -934,38 +949,95 @@ export function InvoiceUploadModal({
                   )}
                 </div>
 
-                {/* Tax & Total */}
-                <div className="grid gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#475569]">
-                      {l.editTaxLabel} ({currency})
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={taxAmount}
-                      onChange={(e) => {
-                        setTaxAmount(e.target.value);
-                        recalculateTotals(items, e.target.value);
-                      }}
-                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
-                    />
+                {/* Tax, Markup & Total */}
+                <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#475569]">
+                        {l.editTaxLabel} ({currency})
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={taxAmount}
+                        onChange={(e) => {
+                          setTaxAmount(e.target.value);
+                          recalculateTotals(items, e.target.value);
+                        }}
+                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#475569]">
+                        {lang === 'zh' ? '加价率 % (可选)' : 'Markup % (optional)'}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        placeholder={String(defaultMinMarkupPercent)}
+                        value={markupOverride}
+                        onChange={(e) => setMarkupOverride(e.target.value)}
+                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#475569]">
+                        {l.editTotalLabel} ({currency})
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={total}
+                        onChange={(e) => setTotal(e.target.value)}
+                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#475569]">
-                      {l.editTotalLabel} ({currency})
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      required
-                      value={total}
-                      onChange={(e) => setTotal(e.target.value)}
-                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
-                    />
-                  </div>
+                  {(() => {
+                    const itemsSum = items.reduce(
+                      (acc, it) => acc + (Number(it.totalPrice) || 0),
+                      0,
+                    );
+                    const parsedTax = Math.max(0, Number(taxAmount) || 0);
+                    const parsedTotal = Math.max(0, Number(total) || 0);
+                    const preTaxSub = resolvePreTaxSubtotal(
+                      items.length > 0 ? itemsSum : 0,
+                      parsedTotal,
+                      parsedTax,
+                    );
+                    const effMarkup = resolveEffectiveMarkupPercent(
+                      markupOverride.trim() !== '' ? markupOverride : null,
+                      defaultMinMarkupPercent,
+                    );
+                    const estProfit = calculateEstMinProfit(preTaxSub, effMarkup);
+                    const formattedProfit = estProfit.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    });
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5 text-xs">
+                        <span className="text-[#64748B]">
+                          {lang === 'zh' ? '税前小计' : 'Pre-tax Subtotal'}:{' '}
+                          <strong className="font-mono text-[#0F172A] tabular-nums">
+                            {currency}{' '}
+                            {preTaxSub.toLocaleString('en-US', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </strong>
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
+                          {lang === 'zh'
+                            ? `预计最低毛利: +${currency} ${formattedProfit} (${effMarkup}% 加价率)`
+                            : `Est. Min Profit: +${currency} ${formattedProfit} (${effMarkup}% markup)`}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 

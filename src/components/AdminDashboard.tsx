@@ -285,8 +285,10 @@ export function AdminDashboard({
     businessEmail: user.email || '',
     currency: 'JMD',
     defaultTaxRate: '15',
+    defaultMinMarkupPercent: String(DEFAULT_MIN_MARKUP_PCT),
     language: lang,
   });
+  const savedMinMarkupRef = useRef<number>(DEFAULT_MIN_MARKUP_PCT);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
 
@@ -616,6 +618,11 @@ export function AdminDashboard({
         // Ignore storage errors
       }
       setSettingsForm(res.settings);
+      const loadedMarkup = Number(res.settings.defaultMinMarkupPercent);
+      savedMinMarkupRef.current =
+        Number.isFinite(loadedMarkup) && loadedMarkup >= 0
+          ? loadedMarkup
+          : DEFAULT_MIN_MARKUP_PCT;
       if (res.settings.businessName && onStoreNameLoaded) {
         onStoreNameLoaded(res.settings.businessName);
       }
@@ -677,7 +684,11 @@ export function AdminDashboard({
         setStoreStats(stats);
         if (!exists && autoBackfilledStatsRef.current !== user.uid) {
           autoBackfilledStatsRef.current = user.uid;
-          void recalculateStoreStats(user.uid).catch(() => {});
+          const pct = Number(settingsForm.defaultMinMarkupPercent);
+          void recalculateStoreStats(
+            user.uid,
+            Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
+          ).catch(() => {});
         }
       },
     );
@@ -880,7 +891,22 @@ export function AdminDashboard({
     setSavingSettings(true);
     setSettingsSaved(false);
     try {
-      await saveStoreSettings(user.uid, settingsForm);
+      const parsedMarkup = Number(settingsForm.defaultMinMarkupPercent);
+      const nextMarkupPct =
+        Number.isFinite(parsedMarkup) && parsedMarkup >= 0
+          ? parsedMarkup
+          : DEFAULT_MIN_MARKUP_PCT;
+      const normalizedSettings: StoreSettings = {
+        ...settingsForm,
+        defaultMinMarkupPercent: String(nextMarkupPct),
+      };
+      setSettingsForm(normalizedSettings);
+      await saveStoreSettings(user.uid, normalizedSettings);
+      if (nextMarkupPct !== savedMinMarkupRef.current) {
+        savedMinMarkupRef.current = nextMarkupPct;
+        const updated = await recalculateStoreStats(user.uid, nextMarkupPct);
+        setStoreStats(updated);
+      }
       if (settingsForm.businessName && onStoreNameLoaded) {
         onStoreNameLoaded(settingsForm.businessName);
       }
@@ -1356,7 +1382,11 @@ export function AdminDashboard({
     if (!user?.uid || recalculatingKpis) return;
     setRecalculatingKpis(true);
     try {
-      const updated = await recalculateStoreStats(user.uid);
+      const pct = Number(settingsForm.defaultMinMarkupPercent);
+      const updated = await recalculateStoreStats(
+        user.uid,
+        Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
+      );
       setStoreStats(updated);
     } catch (err) {
       setLedgerError(
@@ -2825,6 +2855,46 @@ export function AdminDashboard({
                         </select>
                       </div>
                     </div>
+
+                    <div className="sm:col-span-2 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3.5">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#0F172A]">
+                            {lang === 'zh'
+                              ? '默认最低加价率 (%)'
+                              : 'Default Minimum Markup (%)'}
+                          </label>
+                          <p className="mt-0.5 text-[11px] text-[#475569]">
+                            {(() => {
+                              const pct = Math.max(
+                                0,
+                                Number(settingsForm.defaultMinMarkupPercent) || 0,
+                              );
+                              const projected = Math.round(10000 * (pct / 100));
+                              return lang === 'zh'
+                                ? `按 ${pct}% 加价率计算，每张 ${settingsForm.currency} 10,000 税前发票预计产生 ${settingsForm.currency} ${projected.toLocaleString('en-US')} 最低毛利。`
+                                : `At ${pct}% markup, a ${settingsForm.currency} 10,000 pre-tax invoice projects ${settingsForm.currency} ${projected.toLocaleString('en-US')} minimum gross profit.`;
+                            })()}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            value={settingsForm.defaultMinMarkupPercent}
+                            onChange={(e) =>
+                              setSettingsForm((p) => ({
+                                ...p,
+                                defaultMinMarkupPercent: e.target.value,
+                              }))
+                            }
+                            className="h-9 w-24 rounded-lg border border-emerald-300 bg-white px-2.5 text-right font-mono text-sm font-bold text-[#0F172A] focus:border-emerald-500 focus:outline-none"
+                          />
+                          <span className="text-xs font-bold text-emerald-800">%</span>
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
                   <div className="mt-5 flex justify-end">
@@ -3414,6 +3484,9 @@ export function AdminDashboard({
           allInvoices={resolvedInvoices}
           lang={lang}
           displayCurrency={settingsForm.currency}
+          defaultMinMarkupPercent={
+            Number(settingsForm.defaultMinMarkupPercent) || DEFAULT_MIN_MARKUP_PCT
+          }
           usdRates={usdRates}
           onClose={() => setSelectedInvoice(null)}
         />
@@ -3423,6 +3496,9 @@ export function AdminDashboard({
           allInvoices={resolvedInvoices}
           ownerUid={user.uid}
           mode={invoiceModalMode}
+          defaultMinMarkupPercent={
+            Number(settingsForm.defaultMinMarkupPercent) || DEFAULT_MIN_MARKUP_PCT
+          }
           lang={lang}
           onClose={() => {
             setEditingInvoice(null);
@@ -3444,6 +3520,9 @@ export function AdminDashboard({
           file={uploadFile}
           ownerUid={user.uid}
           defaultCurrency={settingsForm.currency}
+          defaultMinMarkupPercent={
+            Number(settingsForm.defaultMinMarkupPercent) || DEFAULT_MIN_MARKUP_PCT
+          }
           existingSuppliers={data?.suppliers ?? []}
           allInvoices={resolvedInvoices}
           lang={lang}
