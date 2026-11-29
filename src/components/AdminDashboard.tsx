@@ -1277,10 +1277,8 @@ export function AdminDashboard({
     let overdueCount = 0;
     let dueSoonAmount = 0;
     let dueSoonCount = 0;
-    const unpaidBySupplier = new Map<
-      string,
-      { name: string; amount: number; count: number }
-    >();
+    let unpaidCount = 0;
+    let estimatedMinGrossProfit = 0;
 
     for (const inv of allInvoices) {
       const normalizedStatus = getNormalizedInvoiceStatus(inv);
@@ -1300,26 +1298,10 @@ export function AdminDashboard({
           dueSoonCount += 1;
         }
       }
-
       if (normalizedStatus !== 'paid') {
-        const supName = (inv.supplier || 'Unknown Supplier').trim();
-        const supKey = supName.toLowerCase();
-        const prev = unpaidBySupplier.get(supKey);
-        if (prev) {
-          prev.amount += amt;
-          prev.count += 1;
-        } else {
-          unpaidBySupplier.set(supKey, { name: supName, amount: amt, count: 1 });
-        }
+        unpaidCount += 1;
       }
-    }
 
-    let topSupplierName = '';
-    let topSupplierAmount = 0;
-    let topSupplierCount = 0;
-    let estimatedMinGrossProfit = 0;
-
-    for (const inv of allInvoices) {
       const subtotalVal = convertCurrency(
         Number(inv.subtotal ?? Math.max(0, (Number(inv.total) || 0) - (Number(inv.taxAmount) || 0))) || 0,
         inv.currency,
@@ -1329,25 +1311,7 @@ export function AdminDashboard({
       estimatedMinGrossProfit += subtotalVal * (DEFAULT_MIN_MARKUP_PCT / 100);
     }
 
-    unpaidBySupplier.forEach((entry) => {
-      if (entry.amount > topSupplierAmount) {
-        topSupplierName = entry.name;
-        topSupplierAmount = entry.amount;
-        topSupplierCount = entry.count;
-      }
-    });
-
     if (storeStats) {
-      let statsTopName = '';
-      let statsTopAmount = 0;
-      let statsTopCount = 0;
-      Object.values(storeStats.supplierTotals || {}).forEach((entry) => {
-        if (entry.amount > statsTopAmount) {
-          statsTopName = entry.name;
-          statsTopAmount = entry.amount;
-          statsTopCount = entry.count;
-        }
-      });
       return {
         totalSavedCount: storeStats.totalInvoicesCount,
         unpaidCount: storeStats.unpaidCount,
@@ -1357,24 +1321,18 @@ export function AdminDashboard({
         dueSoonCount: storeStats.dueWithin7DaysCount,
         estimatedMinGrossProfit: storeStats.estimatedMinGrossProfit,
         minMarkupPct: storeStats.minMarkupPct || DEFAULT_MIN_MARKUP_PCT,
-        topSupplierName: statsTopName,
-        topSupplierAmount: statsTopAmount,
-        topSupplierCount: statsTopCount,
       };
     }
 
     return {
       totalSavedCount: allInvoices.length,
-      unpaidCount: unpaidBySupplier.size,
+      unpaidCount,
       overdueAmount,
       overdueCount,
       dueSoonAmount,
       dueSoonCount,
       estimatedMinGrossProfit,
       minMarkupPct: DEFAULT_MIN_MARKUP_PCT,
-      topSupplierName,
-      topSupplierAmount,
-      topSupplierCount,
     };
   }, [kpiInvoices, storeStats, supplierTermsByKey, settingsForm.currency, usdRates]);
 
@@ -1907,7 +1865,7 @@ export function AdminDashboard({
                         : 'Recalculate KPIs'}
                   </button>
                 </div>
-                <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <button
                     type="button"
                     onClick={() => {
@@ -1998,52 +1956,6 @@ export function AdminDashboard({
                         maximumFractionDigits: 2,
                       })}
                     </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!ledgerMetrics.topSupplierName}
-                    onClick={() => {
-                      if (!ledgerMetrics.topSupplierName) return;
-                      setSearchQuery((prev) =>
-                        prev === ledgerMetrics.topSupplierName
-                          ? ''
-                          : ledgerMetrics.topSupplierName,
-                      );
-                      setStatusFilter('all');
-                    }}
-                    className={`rounded-xl border px-4 py-3 text-left transition ${ledgerMetrics.topSupplierName
-                      ? searchQuery === ledgerMetrics.topSupplierName
-                        ? 'border-[#3B6E9C] bg-[#F0F9FF] ring-2 ring-[#3B6E9C]/20 cursor-pointer'
-                        : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#3B6E9C]/60 cursor-pointer'
-                      : 'border-[#E2E8F0] bg-[#F8FAFC] cursor-default'
-                      }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-semibold text-[#475569]">
-                        {l.topPayableSupplierLabel}
-                      </p>
-                      <span className="whitespace-nowrap rounded-full bg-[#E2E8F0]/70 px-2 py-0.5 text-[10px] font-bold text-[#334155] tabular-nums">
-                        {ledgerMetrics.topSupplierName
-                          ? l.unpaidInvoicesSub.replace(
-                            '{count}',
-                            String(ledgerMetrics.topSupplierCount),
-                          )
-                          : l.allSettledSub}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-baseline justify-between gap-2">
-                      <span className="truncate text-sm font-bold text-[#0F172A]">
-                        {ledgerMetrics.topSupplierName || '—'}
-                      </span>
-                      <span className="shrink-0 whitespace-nowrap font-mono text-base font-extrabold text-[#0F172A] tabular-nums">
-                        {settingsForm.currency}{' '}
-                        {ledgerMetrics.topSupplierAmount.toLocaleString('en-US', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
-                      </span>
-                    </div>
                   </button>
 
                   <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-3 text-left">
