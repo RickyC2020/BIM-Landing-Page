@@ -1054,6 +1054,7 @@ export function AdminDashboard({
     setDeletingInvoiceSaving(true);
     try {
       await deleteInvoiceRecord(targetId, user.uid);
+      setOlderInvoices((prev) => prev.filter((item) => item.id !== targetId));
       setData((prev) =>
         prev
           ? {
@@ -1078,6 +1079,7 @@ export function AdminDashboard({
     setRemovingDuplicateIds((prev) => ({ ...prev, [inv.id]: true }));
     try {
       await deleteInvoiceRecord(inv.id, user.uid);
+      setOlderInvoices((prev) => prev.filter((item) => item.id !== inv.id));
       setData((prev) =>
         prev
           ? {
@@ -1313,7 +1315,7 @@ export function AdminDashboard({
 
     if (storeStats) {
       return {
-        totalSavedCount: storeStats.totalInvoicesCount,
+        totalSavedCount: Math.max(storeStats.totalInvoicesCount, allInvoices.length),
         unpaidCount: storeStats.unpaidCount,
         overdueAmount: storeStats.overdueTotal,
         overdueCount: storeStats.overdueCount,
@@ -1335,6 +1337,31 @@ export function AdminDashboard({
       minMarkupPct: DEFAULT_MIN_MARKUP_PCT,
     };
   }, [kpiInvoices, storeStats, supplierTermsByKey, settingsForm.currency, usdRates]);
+
+  useEffect(() => {
+    if (
+      !user?.uid ||
+      !storeStats ||
+      recalculatingKpis ||
+      autoBackfilledStatsRef.current === user.uid
+    ) {
+      return;
+    }
+    if (resolvedInvoices.length > storeStats.totalInvoicesCount) {
+      autoBackfilledStatsRef.current = user.uid;
+      const pct = Number(settingsForm.defaultMinMarkupPercent);
+      void recalculateStoreStats(
+        user.uid,
+        Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
+      ).catch(() => {});
+    }
+  }, [
+    user?.uid,
+    storeStats,
+    resolvedInvoices.length,
+    recalculatingKpis,
+    settingsForm.defaultMinMarkupPercent,
+  ]);
 
   const handleRecalculateKpis = async () => {
     if (!user?.uid || recalculatingKpis) return;

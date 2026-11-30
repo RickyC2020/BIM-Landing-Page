@@ -1196,6 +1196,7 @@ export async function recalculateStoreStats(
   const supplierTotals: Record<string, StoreSupplierStat> = {};
 
   byId.forEach((raw) => {
+    if (raw.deleted === true || raw.isDeleted === true) return;
     const c = computeReceiptStatsContribution(raw, minMarkupPct);
     totalInvoicesCount += c.totalCount;
     unpaidCount += c.unpaidCount;
