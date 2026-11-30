@@ -90,6 +90,9 @@ export interface InvoiceRecord {
   postedToQuickBooks?: boolean;
   paymentConfirmationNumber?: string | null;
   isDuplicate?: boolean;
+  clientId?: string | null;
+  isDeleted?: boolean;
+  deletedAt?: string | null;
   creditNoteAmount?: number;
   creditAmount?: number;
   isCreditNote?: boolean;
@@ -535,9 +538,6 @@ export function getDuplicateInvoiceIds(invoices: InvoiceRecord[]): Set<string> {
 
   const seen = new Set<string>();
   for (const inv of ordered) {
-    if (inv.isDuplicate) {
-      duplicateIds.add(inv.id);
-    }
     const supKey = normSup(inv.supplier);
     const invKey = normInvNo(inv.invoiceNumber);
     if (!supKey || !invKey) continue;
@@ -549,6 +549,23 @@ export function getDuplicateInvoiceIds(invoices: InvoiceRecord[]): Set<string> {
     }
   }
   return duplicateIds;
+}
+
+export function isExcludedReceiptRecord(
+  raw: Record<string, unknown>,
+): boolean {
+  if (raw.isDeleted === true || raw.deleted === true) return true;
+  if (
+    raw.deletedAt !== undefined &&
+    raw.deletedAt !== null &&
+    raw.deletedAt !== ''
+  ) {
+    return true;
+  }
+  if (raw.isArchived === true || raw.archived === true) return true;
+  const statusLower = String(raw.status ?? '').trim().toLowerCase();
+  if (statusLower === 'deleted' || statusLower === 'archived') return true;
+  return false;
 }
 
 function hydrateSummaryReceiptRecord(
@@ -674,6 +691,9 @@ function hydrateSummaryReceiptRecord(
         data.paymentConfirmationNumber ?? data.paymentRef,
       ),
       isDuplicate: Boolean(data.isDuplicate),
+      clientId: data.clientId ? String(data.clientId).trim() : null,
+      isDeleted: Boolean(data.isDeleted ?? data.deleted),
+      deletedAt: data.deletedAt ? String(data.deletedAt) : null,
       creditNoteAmount,
       creditAmount: creditNoteAmount,
       isCreditNote,
@@ -710,19 +730,46 @@ export async function fetchOlderReceiptsPage(
   const cursorValue =
     typeof cursor === 'number' ? Timestamp.fromMillis(cursor) : cursor;
 
-  const snap = await getDocs(
-    query(
-      collection(db, 'receipts'),
-      where('uid', '==', cleanUid),
-      orderBy('createdAt', 'desc'),
-      startAfter(cursorValue),
-      limit(pageSize),
-    ),
-  );
+  let snap;
+  try {
+    snap = await getDocs(
+      query(
+        collection(db, 'receipts'),
+        where('uid', '==', cleanUid),
+        orderBy('createdAt', 'desc'),
+        orderBy('__name__', 'desc'),
+        startAfter(cursorValue),
+        limit(pageSize),
+      ),
+    );
+  } catch {
+    snap = await getDocs(
+      query(
+        collection(db, 'receipts'),
+        where('uid', '==', cleanUid),
+        orderBy('createdAt', 'desc'),
+        startAfter(cursorValue),
+        limit(pageSize),
+      ),
+    );
+  }
 
   const hydrated: Array<{ sortMs: number; record: InvoiceRecord }> = [];
   snap.forEach((d) => {
     const raw = (d.data() || {}) as Record<string, unknown>;
+    if (isExcludedReceiptRecord(raw)) {
+      console.info('[LoadMoreDupDiag] skipped excluded receipt in loadMore', {
+        id: d.id,
+        clientId: raw.clientId ? String(raw.clientId).trim() : null,
+        invoiceNumber: String(raw.invoiceNumber ?? ''),
+        isDeleted: Boolean(raw.isDeleted ?? raw.deleted),
+        deletedAt: raw.deletedAt ?? null,
+        isArchived: Boolean(raw.isArchived ?? raw.archived),
+        status: raw.status ?? null,
+        source: 'loadMore',
+      });
+      return;
+    }
     hydrated.push(
       hydrateSummaryReceiptRecord(
         d.id,
@@ -762,6 +809,7 @@ export async function fetchOpenUnpaidReceipts(
     const list: InvoiceRecord[] = [];
     snap.forEach((d) => {
       const raw = (d.data() || {}) as Record<string, unknown>;
+      if (isExcludedReceiptRecord(raw)) return;
       list.push(
         hydrateSummaryReceiptRecord(
           d.id,
@@ -1196,7 +1244,7 @@ export async function recalculateStoreStats(
   const supplierTotals: Record<string, StoreSupplierStat> = {};
 
   byId.forEach((raw) => {
-    if (raw.deleted === true || raw.isDeleted === true) return;
+    if (isExcludedReceiptRecord(raw)) return;
     const c = computeReceiptStatsContribution(raw, minMarkupPct);
     totalInvoicesCount += c.totalCount;
     unpaidCount += c.unpaidCount;
@@ -1960,7 +2008,14 @@ export async function fetchStoreDashboardData(
     docStaffCode: string;
   }> = [];
 
+  const seenClientIdsDashboard = new Set<string>();
   mergedDocsById.forEach((data, docId) => {
+    if (isExcludedReceiptRecord(data)) return;
+    const rawClientId = data.clientId ? String(data.clientId).trim() : '';
+    if (rawClientId) {
+      if (seenClientIdsDashboard.has(rawClientId)) return;
+      seenClientIdsDashboard.add(rawClientId);
+    }
     const docUid = String(data.uid || '').trim();
     const docUserId = String(data.userId || '').trim();
     const docAdminUid = String(data.adminUid || '').trim();
@@ -2121,6 +2176,9 @@ export async function fetchStoreDashboardData(
           data.paymentConfirmationNumber ?? data.paymentRef,
         ),
         isDuplicate: Boolean(data.isDuplicate),
+        clientId: data.clientId ? String(data.clientId).trim() : null,
+        isDeleted: Boolean(data.isDeleted ?? data.deleted),
+        deletedAt: data.deletedAt ? String(data.deletedAt) : null,
         creditNoteAmount,
         creditAmount: creditNoteAmount,
         isCreditNote,
@@ -3083,7 +3141,14 @@ export function subscribeToStoreReceipts(
     });
 
     const invoicesWithOrder: Array<{ sortMs: number; record: InvoiceRecord }> = [];
+    const seenClientIdsLive = new Set<string>();
     mergedDocsById.forEach((data, docId) => {
+      if (isExcludedReceiptRecord(data)) return;
+      const rawClientId = data.clientId ? String(data.clientId).trim() : '';
+      if (rawClientId) {
+        if (seenClientIdsLive.has(rawClientId)) return;
+        seenClientIdsLive.add(rawClientId);
+      }
       const docUid = String(data.uid || '').trim();
       const docUserId = String(data.userId || '').trim();
       const docAdminUid = String(data.adminUid || '').trim();
@@ -3211,6 +3276,9 @@ export function subscribeToStoreReceipts(
             ? String(data.paymentConfirmationNumber).trim()
             : null,
           isDuplicate: Boolean(data.isDuplicate),
+          clientId: data.clientId ? String(data.clientId).trim() : null,
+          isDeleted: Boolean(data.isDeleted ?? data.deleted),
+          deletedAt: data.deletedAt ? String(data.deletedAt) : null,
           creditNoteAmount,
           creditAmount: creditNoteAmount,
           isCreditNote,
@@ -3255,11 +3323,13 @@ export function subscribeToStoreReceipts(
         collection(db, 'receipts'),
         where('uid', '==', cleanUid),
         orderBy('createdAt', 'desc'),
+        orderBy('__name__', 'desc'),
         limit(INITIAL_INVOICE_QUERY_LIMIT),
       ),
       fallbackQ: query(
         collection(db, 'receipts'),
         where('uid', '==', cleanUid),
+        orderBy('createdAt', 'desc'),
         limit(INITIAL_INVOICE_QUERY_LIMIT),
       ),
     },
@@ -3319,6 +3389,7 @@ export function subscribeToStoreReceipts(
     key: string,
     targetQ: ReturnType<typeof query>,
     fallbackQ?: ReturnType<typeof query>,
+    isOrdered = true,
   ) =>
     onSnapshot(
       targetQ,
@@ -3327,12 +3398,13 @@ export function subscribeToStoreReceipts(
         const map = new Map<string, Record<string, unknown>>();
         snap.forEach((d) => {
           const raw = (d.data() || {}) as Record<string, unknown>;
+          if (isExcludedReceiptRecord(raw)) return;
           logSampleReceiptFieldSizes(d.id, raw);
           void offloadEmbeddedBase64IfNeeded(d.id, cleanUid, raw);
           map.set(d.id, stripHeavyFieldsFromReceipt(raw));
         });
         docsBySource.set(key, map);
-        if (key === 'uid') {
+        if (key === 'uid' && isOrdered) {
           lastPrimaryDoc =
             snap.docs.length > 0
               ? (snap.docs[snap.docs.length - 1] as QueryDocumentSnapshot)
@@ -3364,7 +3436,7 @@ export function subscribeToStoreReceipts(
       (err) => {
         if (disposed) return;
         if (fallbackQ) {
-          const fallbackUnsub = subscribeSource(key, fallbackQ);
+          const fallbackUnsub = subscribeSource(key, fallbackQ, undefined, false);
           fallbackUnsubs.push(fallbackUnsub);
           return;
         }
@@ -3488,6 +3560,7 @@ export async function updateInvoiceRecord(
     : null;
 
   const updatePatch = {
+    isDuplicate: false,
     companyName: payload.supplier.trim(),
     supplier: payload.supplier.trim(),
     supplierName: payload.supplier.trim(),

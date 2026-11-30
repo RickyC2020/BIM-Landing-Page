@@ -337,6 +337,8 @@ export function AdminDashboard({
     return () => clearTimeout(timer);
   }, [searchQuery]);
   const [olderInvoices, setOlderInvoices] = useState<InvoiceRecord[]>([]);
+  const olderInvoicesRef = useRef<InvoiceRecord[]>([]);
+  olderInvoicesRef.current = olderInvoices;
   const [openUnpaidInvoices, setOpenUnpaidInvoices] = useState<InvoiceRecord[]>([]);
   const [storeStats, setStoreStats] = useState<StoreStats | null>(null);
   const [recalculatingKpis, setRecalculatingKpis] = useState(false);
@@ -653,18 +655,27 @@ export function AdminDashboard({
       (liveInvoices, lastDoc) => {
         if (isPortalSigningOut()) return;
         liveInvoicesRef.current = liveInvoices;
-        if (lastDoc && olderInvoices.length === 0) {
+        if (lastDoc && olderInvoicesRef.current.length === 0) {
           lastVisibleDocRef.current = lastDoc;
         }
-        if (liveInvoices.length >= 25 && olderInvoices.length === 0) {
+        if (liveInvoices.length >= 25 && olderInvoicesRef.current.length === 0) {
           setHasMoreOlderInvoices(true);
         }
         setData((prev) => {
           if (!prev) return prev;
           const byId = new Map<string, InvoiceRecord>();
-          for (const inv of liveInvoices) byId.set(inv.id, inv);
-          for (const inv of olderInvoices) {
-            if (!byId.has(inv.id)) byId.set(inv.id, inv);
+          const seenClientIds = new Set<string>();
+          for (const inv of liveInvoices) {
+            byId.set(inv.id, inv);
+            const cid = inv.clientId ? String(inv.clientId).trim() : '';
+            if (cid) seenClientIds.add(cid);
+          }
+          for (const inv of olderInvoicesRef.current) {
+            if (byId.has(inv.id)) continue;
+            const cid = inv.clientId ? String(inv.clientId).trim() : '';
+            if (cid && seenClientIds.has(cid)) continue;
+            byId.set(inv.id, inv);
+            if (cid) seenClientIds.add(cid);
           }
           return {
             ...prev,
@@ -1047,6 +1058,30 @@ export function AdminDashboard({
     [resolvedInvoices],
   );
 
+  const lastDupDiagSigRef = useRef('');
+  useEffect(() => {
+    const flagged = resolvedInvoices
+      .filter((inv) => duplicateInvoiceIds.has(inv.id))
+      .map((inv) => ({
+        id: inv.id,
+        clientId: (inv as { clientId?: string }).clientId ?? null,
+        invoiceNumber: inv.invoiceNumber || null,
+        supplier: inv.supplier || null,
+        total: inv.total,
+        isDuplicate: true,
+      }));
+    const sig = `${resolvedInvoices.length}|${flagged.map((f) => f.id).join(',')}`;
+    if (sig !== lastDupDiagSigRef.current) {
+      lastDupDiagSigRef.current = sig;
+      console.info('[DuplicateSyncDiag]', {
+        source: 'web',
+        totalActive: resolvedInvoices.length,
+        duplicateCount: flagged.length,
+        flagged,
+      });
+    }
+  }, [resolvedInvoices, duplicateInvoiceIds]);
+
   const handleConfirmDeleteInvoice = async () => {
     if (!deletingInvoice || deletingInvoiceSaving) return;
     const targetId = deletingInvoice.id;
@@ -1142,19 +1177,93 @@ export function AdminDashboard({
       }
       setHasMoreOlderInvoices(page.hasMore);
       if (page.invoices.length > 0) {
-        setOlderInvoices((prev) => {
-          const seen = new Set(prev.map((it) => it.id));
-          return [...prev, ...page.invoices.filter((it) => !seen.has(it.id))];
+        const page1Ids = new Set(
+          (liveInvoicesRef.current ?? []).map((it) => it.id),
+        );
+        const seenIds = new Set(currentList.map((it) => it.id));
+        const seenClientIds = new Set(
+          currentList
+            .map((it) => (it.clientId ? String(it.clientId).trim() : ''))
+            .filter(Boolean),
+        );
+        const dedupedNew = page.invoices.filter((it) => {
+          if (seenIds.has(it.id)) return false;
+          const cid = it.clientId ? String(it.clientId).trim() : '';
+          if (cid && seenClientIds.has(cid)) return false;
+          seenIds.add(it.id);
+          if (cid) seenClientIds.add(cid);
+          return true;
         });
-        setData((prev) => {
-          if (!prev) return prev;
-          const seen = new Set(prev.invoices.map((it) => it.id));
-          const merged = [
-            ...prev.invoices,
-            ...page.invoices.filter((it) => !seen.has(it.id)),
-          ];
-          return { ...prev, invoices: merged };
-        });
+
+        const prevDupIds = getDuplicateInvoiceIds(currentList);
+        const mergedPreview = [...currentList, ...dedupedNew];
+        const nextDupIds = getDuplicateInvoiceIds(mergedPreview);
+        const newlyMarked = mergedPreview.filter(
+          (inv) => nextDupIds.has(inv.id) && !prevDupIds.has(inv.id),
+        );
+        if (nextDupIds.size > 0) {
+          const normKey = (inv: InvoiceRecord) =>
+            `${String(inv.supplier || '').trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '')}::${String(inv.invoiceNumber || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+          const allDupKeys = new Set(
+            mergedPreview
+              .filter((inv) => nextDupIds.has(inv.id))
+              .map(normKey),
+          );
+          const duplicateRows = mergedPreview
+            .filter((inv) => nextDupIds.has(inv.id) || allDupKeys.has(normKey(inv)))
+            .map((inv) => ({
+              id: inv.id,
+              clientId: inv.clientId ?? null,
+              invoiceNumber: inv.invoiceNumber,
+              supplier: inv.supplier,
+              total: inv.total,
+              markedDuplicate: nextDupIds.has(inv.id),
+              newlyMarked: newlyMarked.some((n) => n.id === inv.id),
+              source: page1Ids.has(inv.id) ? ('page1' as const) : ('loadMore' as const),
+            }));
+          console.warn('[LoadMoreDupDiag] duplicates after loadMore:', duplicateRows);
+        }
+
+        if (dedupedNew.length > 0) {
+          setOlderInvoices((prev) => {
+            const seen = new Set(prev.map((it) => it.id));
+            const seenCids = new Set(
+              prev
+                .map((it) => (it.clientId ? String(it.clientId).trim() : ''))
+                .filter(Boolean),
+            );
+            const nextAdd = dedupedNew.filter((it) => {
+              if (seen.has(it.id)) return false;
+              const cid = it.clientId ? String(it.clientId).trim() : '';
+              if (cid && seenCids.has(cid)) return false;
+              seen.add(it.id);
+              if (cid) seenCids.add(cid);
+              return true;
+            });
+            return [...prev, ...nextAdd];
+          });
+          setData((prev) => {
+            if (!prev) return prev;
+            const seen = new Set(prev.invoices.map((it) => it.id));
+            const seenCids = new Set(
+              prev.invoices
+                .map((it) => (it.clientId ? String(it.clientId).trim() : ''))
+                .filter(Boolean),
+            );
+            const merged = [
+              ...prev.invoices,
+              ...dedupedNew.filter((it) => {
+                if (seen.has(it.id)) return false;
+                const cid = it.clientId ? String(it.clientId).trim() : '';
+                if (cid && seenCids.has(cid)) return false;
+                seen.add(it.id);
+                if (cid) seenCids.add(cid);
+                return true;
+              }),
+            ];
+            return { ...prev, invoices: merged };
+          });
+        }
       }
     } finally {
       setLoadingOlderInvoices(false);
