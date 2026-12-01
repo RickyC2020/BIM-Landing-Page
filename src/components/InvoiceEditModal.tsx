@@ -466,7 +466,7 @@ export function InvoiceEditModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-invoice-modal-title"
@@ -475,7 +475,7 @@ export function InvoiceEditModal({
       }}
     >
       <div
-        className={`relative flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all ${
+        className={`relative flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-[max-width,opacity] ${
           showScanPane ? 'max-w-6xl' : 'max-w-3xl'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -1101,7 +1101,7 @@ export function InvoiceEditModal({
 
       {duplicateMatch && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/65 p-4"
           role="alertdialog"
           aria-modal="true"
           onClick={(e) => {

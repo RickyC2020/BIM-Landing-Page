@@ -13,6 +13,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getCountFromServer,
   getDoc,
   getDocs,
   increment,
@@ -141,7 +142,9 @@ export interface StoreSupplierStat {
 export interface StoreStats {
   storeId: string;
   totalInvoicesCount: number;
+  totalLedgerAmount: number;
   unpaidCount: number;
+  unpaidTotal: number;
   overdueCount: number;
   overdueTotal: number;
   dueWithin7DaysCount: number;
@@ -150,6 +153,7 @@ export interface StoreStats {
   minMarkupPct: number;
   supplierTotals: Record<string, StoreSupplierStat>;
   updatedAtMs?: number;
+  needsBackfill?: boolean;
 }
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -894,7 +898,9 @@ export function normalizeStatsSupplierKey(name: string): string {
 
 interface ReceiptStatsContribution {
   totalCount: number;
+  totalAmount: number;
   unpaidCount: number;
+  unpaidTotal: number;
   overdueCount: number;
   overdueTotal: number;
   dueWithin7DaysCount: number;
@@ -908,7 +914,9 @@ interface ReceiptStatsContribution {
 
 const ZERO_RECEIPT_STATS_CONTRIBUTION: ReceiptStatsContribution = {
   totalCount: 0,
+  totalAmount: 0,
   unpaidCount: 0,
+  unpaidTotal: 0,
   overdueCount: 0,
   overdueTotal: 0,
   dueWithin7DaysCount: 0,
@@ -964,15 +972,24 @@ export function calculateEstMinProfit(
 function computeReceiptStatsContribution(
   raw: Record<string, unknown>,
   minMarkupPct = DEFAULT_MIN_MARKUP_PCT,
+  supplierTermsByKey?: Map<string, string>,
 ): ReceiptStatsContribution {
   const isPaidFlag =
     raw.isPaid === true ||
     raw.paid === true ||
     String(raw.status ?? '').toLowerCase() === 'paid';
-  const dateStr = String(
-    raw.date ?? raw.invoiceDate ?? raw.createdAt ?? '',
-  ).trim();
-  const dueDateStr = String(raw.dueDate ?? '').trim();
+  const rawDateVal = raw.date ?? raw.invoiceDate ?? raw.createdAt;
+  const dateStr =
+    typeof rawDateVal === 'string'
+      ? rawDateVal.trim()
+      : formatDocDate(rawDateVal);
+  const rawDueVal = raw.dueDate;
+  const dueDateStr =
+    typeof rawDueVal === 'string'
+      ? rawDueVal.trim()
+      : rawDueVal
+        ? formatDocDate(rawDueVal)
+        : '';
   const creditTerms = String(raw.creditTerms ?? '').trim();
   const supplierName =
     String(
@@ -981,16 +998,19 @@ function computeReceiptStatsContribution(
 
   const effectiveStatus = isPaidFlag
     ? 'paid'
-    : resolveEffectiveInvoiceStatus({
-        status:
-          String(raw.status ?? '').toLowerCase() === 'overdue'
-            ? 'overdue'
-            : 'due',
-        date: dateStr,
-        dueDate: dueDateStr,
-        creditTerms,
-        supplier: supplierName,
-      });
+    : resolveEffectiveInvoiceStatus(
+        {
+          status:
+            String(raw.status ?? '').toLowerCase() === 'overdue'
+              ? 'overdue'
+              : 'due',
+          date: dateStr,
+          dueDate: dueDateStr,
+          creditTerms,
+          supplier: supplierName,
+        },
+        supplierTermsByKey,
+      );
 
   const totalNum = Math.max(
     0,
@@ -1018,12 +1038,15 @@ function computeReceiptStatsContribution(
   const isOverdue = effectiveStatus === 'overdue';
   let isDueWithin7Days = false;
   if (effectiveStatus !== 'paid' && !isOverdue) {
-    const dueMs = resolveEffectiveDueDateMs({
-      date: dateStr,
-      dueDate: dueDateStr,
-      creditTerms,
-      supplier: supplierName,
-    });
+    const dueMs = resolveEffectiveDueDateMs(
+      {
+        date: dateStr,
+        dueDate: dueDateStr,
+        creditTerms,
+        supplier: supplierName,
+      },
+      supplierTermsByKey,
+    );
     if (dueMs !== null && dueMs >= todayStartMs && dueMs <= sevenDaysEndMs) {
       isDueWithin7Days = true;
     }
@@ -1033,7 +1056,9 @@ function computeReceiptStatsContribution(
 
   return {
     totalCount: 1,
+    totalAmount: round2(totalNum),
     unpaidCount: isUnpaid ? 1 : 0,
+    unpaidTotal: isUnpaid ? round2(totalNum) : 0,
     overdueCount: isOverdue ? 1 : 0,
     overdueTotal: isOverdue ? round2(totalNum) : 0,
     dueWithin7DaysCount: isDueWithin7Days ? 1 : 0,
@@ -1080,7 +1105,9 @@ export async function applyStoreStatsDelta(
     : ZERO_RECEIPT_STATS_CONTRIBUTION;
 
   const dTotal = next.totalCount - prev.totalCount;
+  const dTotalAmount = round2(next.totalAmount - prev.totalAmount);
   const dUnpaid = next.unpaidCount - prev.unpaidCount;
+  const dUnpaidTotal = round2(next.unpaidTotal - prev.unpaidTotal);
   const dOverdueCount = next.overdueCount - prev.overdueCount;
   const dOverdueTotal = round2(next.overdueTotal - prev.overdueTotal);
   const dDue7Count = next.dueWithin7DaysCount - prev.dueWithin7DaysCount;
@@ -1132,7 +1159,10 @@ export async function applyStoreStatsDelta(
     updatedAt: serverTimestamp(),
   };
   if (dTotal !== 0) statsPayload.totalInvoicesCount = increment(dTotal);
+  if (dTotalAmount !== 0)
+    statsPayload.totalLedgerAmount = increment(dTotalAmount);
   if (dUnpaid !== 0) statsPayload.unpaidCount = increment(dUnpaid);
+  if (dUnpaidTotal !== 0) statsPayload.unpaidTotal = increment(dUnpaidTotal);
   if (dOverdueCount !== 0) statsPayload.overdueCount = increment(dOverdueCount);
   if (dOverdueTotal !== 0) statsPayload.overdueTotal = increment(dOverdueTotal);
   if (dDue7Count !== 0)
@@ -1158,6 +1188,7 @@ function parseStoreStatsDoc(
       ? (data.supplierTotals as Record<string, Record<string, unknown>>)
       : {};
   const supplierTotals: Record<string, StoreSupplierStat> = {};
+  let derivedUnpaidTotal = 0;
   for (const [key, entry] of Object.entries(rawSupplierTotals)) {
     if (!entry || typeof entry !== 'object') continue;
     const count = Math.max(0, Math.round(Number(entry.count) || 0));
@@ -1168,7 +1199,13 @@ function parseStoreStatsDoc(
       amount,
       count,
     };
+    derivedUnpaidTotal = round2(derivedUnpaidTotal + amount);
   }
+  const hasExplicitUnpaidTotal =
+    data.unpaidTotal !== undefined && data.unpaidTotal !== null;
+  const unpaidTotal = hasExplicitUnpaidTotal
+    ? Math.max(0, round2(Number(data.unpaidTotal) || 0))
+    : derivedUnpaidTotal;
   const updatedAtRaw = data.updatedAt as
     | { toMillis?: () => number }
     | undefined;
@@ -1178,7 +1215,9 @@ function parseStoreStatsDoc(
       0,
       Math.round(Number(data.totalInvoicesCount) || 0),
     ),
+    totalLedgerAmount: Math.max(0, round2(Number(data.totalLedgerAmount) || 0)),
     unpaidCount: Math.max(0, Math.round(Number(data.unpaidCount) || 0)),
+    unpaidTotal,
     overdueCount: Math.max(0, Math.round(Number(data.overdueCount) || 0)),
     overdueTotal: Math.max(0, round2(Number(data.overdueTotal) || 0)),
     dueWithin7DaysCount: Math.max(
@@ -1203,6 +1242,11 @@ function parseStoreStatsDoc(
       typeof updatedAtRaw?.toMillis === 'function'
         ? updatedAtRaw.toMillis()
         : undefined,
+    needsBackfill:
+      data.overdueTotal === undefined ||
+      data.dueWithin7DaysTotal === undefined ||
+      data.estimatedMinGrossProfit === undefined ||
+      data.minMarkupPct === undefined,
   };
 }
 
@@ -1221,9 +1265,31 @@ export async function recalculateStoreStats(
     query(collection(db, 'receipts'), where('userId', '==', cleanStoreId)),
     query(collection(db, 'receipts'), where('adminUid', '==', cleanStoreId)),
   ];
-  const snaps = await Promise.all(
-    queries.map((q) => getDocs(q).catch(() => null)),
-  );
+  const [suppliersSnap, ...snaps] = await Promise.all([
+    getDocs(collection(db, 'users', cleanStoreId, 'suppliers')).catch(
+      () => null,
+    ),
+    ...queries.map((q) => getDocs(q).catch(() => null)),
+  ]);
+  const supplierList: SupplierProfileRecord[] = [];
+  if (suppliersSnap) {
+    suppliersSnap.docs.forEach((d) => {
+      if (d.id.startsWith('__')) return;
+      const sd = (d.data() || {}) as Record<string, unknown>;
+      supplierList.push({
+        id: d.id,
+        name: String(sd.name || '').trim(),
+        category: String(sd.category || ''),
+        phone: String(sd.phone || ''),
+        whatsapp: String(sd.whatsapp || ''),
+        accountCode: String(sd.accountCode || ''),
+        creditTerms: String(sd.creditTerms || ''),
+        notes: String(sd.notes || ''),
+      });
+    });
+  }
+  const supplierTermsByKey = buildSupplierTermsMap(supplierList);
+
   const byId = new Map<string, Record<string, unknown>>();
   for (const snap of snaps) {
     if (!snap) continue;
@@ -1235,7 +1301,9 @@ export async function recalculateStoreStats(
   }
 
   let totalInvoicesCount = 0;
+  let totalLedgerAmount = 0;
   let unpaidCount = 0;
+  let unpaidTotal = 0;
   let overdueCount = 0;
   let overdueTotal = 0;
   let dueWithin7DaysCount = 0;
@@ -1245,9 +1313,15 @@ export async function recalculateStoreStats(
 
   byId.forEach((raw) => {
     if (isExcludedReceiptRecord(raw)) return;
-    const c = computeReceiptStatsContribution(raw, minMarkupPct);
+    const c = computeReceiptStatsContribution(
+      raw,
+      minMarkupPct,
+      supplierTermsByKey,
+    );
     totalInvoicesCount += c.totalCount;
+    totalLedgerAmount = round2(totalLedgerAmount + c.totalAmount);
     unpaidCount += c.unpaidCount;
+    unpaidTotal = round2(unpaidTotal + c.unpaidTotal);
     overdueCount += c.overdueCount;
     overdueTotal = round2(overdueTotal + c.overdueTotal);
     dueWithin7DaysCount += c.dueWithin7DaysCount;
@@ -1273,7 +1347,9 @@ export async function recalculateStoreStats(
   const nextStats: StoreStats = {
     storeId: cleanStoreId,
     totalInvoicesCount,
+    totalLedgerAmount,
     unpaidCount,
+    unpaidTotal,
     overdueCount,
     overdueTotal,
     dueWithin7DaysCount,
@@ -1284,10 +1360,12 @@ export async function recalculateStoreStats(
     updatedAtMs: Date.now(),
   };
 
-  await setDoc(doc(db, 'storeStats', cleanStoreId), {
+  const statsDocPayload = {
     storeId: cleanStoreId,
     totalInvoicesCount,
+    totalLedgerAmount,
     unpaidCount,
+    unpaidTotal,
     overdueCount,
     overdueTotal,
     dueWithin7DaysCount,
@@ -1296,7 +1374,20 @@ export async function recalculateStoreStats(
     minMarkupPct,
     supplierTotals,
     updatedAt: serverTimestamp(),
-  });
+  };
+
+  try {
+    await setDoc(doc(db, 'storeStats', cleanStoreId), statsDocPayload);
+  } catch (err) {
+    const e = err as { code?: string; message?: string };
+    console.error('[SaveSettingsDiag]', {
+      path: `storeStats/${cleanStoreId}`,
+      payload: statsDocPayload,
+      code: e?.code,
+      message: e?.message ?? String(err),
+    });
+    throw err;
+  }
 
   return nextStats;
 }
@@ -1325,6 +1416,17 @@ export function subscribeToStoreStats(
     },
   );
   return registerListener(unsub);
+}
+
+export async function fetchStoreReceiptsCountFallback(
+  storeId: string,
+): Promise<number> {
+  const cleanStoreId = String(storeId || '').trim();
+  if (!cleanStoreId) return 0;
+  const snap = await getCountFromServer(
+    query(collection(db, 'receipts'), where('uid', '==', cleanStoreId)),
+  );
+  return Math.max(0, Math.round(Number(snap.data().count) || 0));
 }
 
 export async function deleteInvoiceRecord(
@@ -1755,7 +1857,10 @@ export async function fetchStoreDashboardData(
     currency: String(settingsData.currency || 'JMD'),
     defaultTaxRate: String(settingsData.defaultTaxRate ?? '15'),
     defaultMinMarkupPercent: String(
-      settingsData.defaultMinMarkupPercent ?? DEFAULT_MIN_MARKUP_PCT,
+      settingsData.defaultMinMarkupPercent ??
+        settingsData.defaultMinMarkup ??
+        settingsData.minMarkupPercent ??
+        DEFAULT_MIN_MARKUP_PCT,
     ),
     language: settingsData.language === 'zh' ? 'zh' : 'en',
   };
@@ -3623,21 +3728,40 @@ export async function updateInvoiceRecord(
 }
 
 export async function saveStoreSettings(uid: string, settings: StoreSettings) {
-  await setDoc(
-    doc(db, 'userSettings', uid),
-    {
-      businessName: settings.businessName.trim(),
-      businessEmail: settings.businessEmail.trim(),
-      currency: settings.currency,
-      defaultTaxRate: settings.defaultTaxRate,
-      defaultMinMarkupPercent: String(
-        settings.defaultMinMarkupPercent ?? DEFAULT_MIN_MARKUP_PCT,
-      ),
-      language: settings.language,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
+  const targetUid = auth.currentUser?.uid || String(uid || '').trim();
+  if (!targetUid) {
+    throw new Error('Authenticated user ID is required to save settings.');
+  }
+  const parsedMarkup = Number(settings.defaultMinMarkupPercent);
+  const cleanMarkup = Number(
+    Number.isFinite(parsedMarkup) && parsedMarkup >= 0
+      ? parsedMarkup
+      : DEFAULT_MIN_MARKUP_PCT,
   );
+  const payload = {
+    businessName: settings.businessName.trim(),
+    businessEmail: settings.businessEmail.trim(),
+    currency: settings.currency,
+    defaultTaxRate: String(settings.defaultTaxRate ?? '15'),
+    defaultMinMarkupPercent: cleanMarkup,
+    defaultMinMarkup: cleanMarkup,
+    minMarkupPercent: cleanMarkup,
+    language: settings.language,
+    updatedAt: serverTimestamp(),
+  };
+  const path = `userSettings/${targetUid}`;
+  try {
+    await setDoc(doc(db, 'userSettings', targetUid), payload, { merge: true });
+  } catch (err) {
+    const e = err as { code?: string; message?: string };
+    console.error('[SaveSettingsDiag]', {
+      path,
+      payload,
+      code: e?.code,
+      message: e?.message ?? String(err),
+    });
+    throw err;
+  }
 }
 
 function generateStaffCode(): string {

@@ -226,7 +226,7 @@ export function StandaloneImageViewer({
   const isQuarterTurn = rotation % 180 !== 0;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-white">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-slate-950 text-white">
       {/* Top Controls Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/95 px-4 py-3 sm:px-6">
         <div className="min-w-0 flex-1">

@@ -6,6 +6,15 @@
     font-family: 'Inter', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
   }
 
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
   .font-mono {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }

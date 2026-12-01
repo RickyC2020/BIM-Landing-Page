@@ -207,14 +207,14 @@ export function Navbar({
                   type="button"
                   onClick={onOpenDashboard}
                   title={lang === 'zh' ? '打开管理员网页端' : 'Open Admin Web Portal'}
-                  className="min-w-[96px] max-w-[180px] truncate whitespace-nowrap rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-1.5 text-center text-xs font-semibold text-[#3B6E9C] shadow-2xs transition-all duration-200 hover:border-[#3B6E9C]/50 hover:bg-[#E0F2FE] cursor-pointer"
+                  className="min-w-[96px] max-w-[180px] truncate whitespace-nowrap rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-1.5 text-center text-xs font-semibold text-[#3B6E9C] shadow-2xs transition-colors duration-200 hover:border-[#3B6E9C]/50 hover:bg-[#E0F2FE] cursor-pointer"
                 >
                   {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
                 </button>
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="min-w-[74px] whitespace-nowrap rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-center text-xs font-semibold text-[#475569] transition-all duration-200 hover:border-[#CBD5E1] hover:text-[#0F172A] cursor-pointer"
+                  className="min-w-[74px] whitespace-nowrap rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-center text-xs font-semibold text-[#475569] transition-colors duration-200 hover:border-[#CBD5E1] hover:text-[#0F172A] cursor-pointer"
                 >
                   {lang === 'zh' ? '退出' : 'Sign Out'}
                 </button>
@@ -223,7 +223,7 @@ export function Navbar({
               <button
                 type="button"
                 onClick={() => onOpenAuth('signin')}
-                className="min-w-[80px] whitespace-nowrap rounded-lg bg-[#3B6E9C] px-4 py-2 text-center text-xs font-semibold text-white shadow-sm transition-all duration-200 hover:bg-[#2F5A82] cursor-pointer"
+                className="min-w-[80px] whitespace-nowrap rounded-lg bg-[#3B6E9C] px-4 py-2 text-center text-xs font-semibold text-white shadow-sm transition-colors duration-200 hover:bg-[#2F5A82] cursor-pointer"
               >
                 {t.nav.login}
               </button>

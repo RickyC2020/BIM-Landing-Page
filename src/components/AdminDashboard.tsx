@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
@@ -6,13 +6,11 @@ import {
   Check,
   ChevronDown,
   Download,
-  Eye,
   FileSpreadsheet,
   KeyRound,
   Loader2,
   Lock,
   LogOut,
-  Pencil,
   Plus,
   RefreshCw,
   Save,
@@ -24,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
+import { LedgerRow } from './LedgerRow';
 import { StoreBadges } from './StoreBadges';
 const PriceTiersModal = lazy(() =>
   import('./PriceTiersModal').then((m) => ({ default: m.PriceTiersModal })),
@@ -49,7 +48,7 @@ import {
   fetchOpenUnpaidReceipts,
   fetchReceiptDetails,
   fetchStoreDashboardData,
-  formatDisplayDate,
+  fetchStoreReceiptsCountFallback,
   getDuplicateInvoiceIds,
   getMaxStaffCodesForTier,
   isPortalSigningOut,
@@ -91,13 +90,8 @@ const InvoiceUploadModal = lazy(() =>
 const SuppliersTab = lazy(() =>
   import('./SuppliersTab').then((m) => ({ default: m.SuppliersTab })),
 );
-import { CheckPriceBadge } from './CheckPriceBadge';
 import {
   buildAllInvoicesPriceAlertMap,
-  buildSupplierItemHistoryMap,
-  getItemNormKey,
-  getItemPriceHikePercent,
-  getLineItemCheckDetails,
 } from '../utils/priceCheck';
 
 interface AdminDashboardProps {
@@ -333,7 +327,7 @@ export function AdminDashboard({
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearchQuery(searchQuery);
-    }, 200);
+    }, 150);
     return () => clearTimeout(timer);
   }, [searchQuery]);
   const [olderInvoices, setOlderInvoices] = useState<InvoiceRecord[]>([]);
@@ -341,6 +335,7 @@ export function AdminDashboard({
   olderInvoicesRef.current = olderInvoices;
   const [openUnpaidInvoices, setOpenUnpaidInvoices] = useState<InvoiceRecord[]>([]);
   const [storeStats, setStoreStats] = useState<StoreStats | null>(null);
+  const [fallbackSavedCount, setFallbackSavedCount] = useState<number | null>(null);
   const [recalculatingKpis, setRecalculatingKpis] = useState(false);
   const autoBackfilledStatsRef = useRef<string | null>(null);
   const [hasMoreOlderInvoices, setHasMoreOlderInvoices] = useState(false);
@@ -693,13 +688,35 @@ export function AdminDashboard({
       (stats, exists) => {
         if (isPortalSigningOut()) return;
         setStoreStats(stats);
-        if (!exists && autoBackfilledStatsRef.current !== user.uid) {
-          autoBackfilledStatsRef.current = user.uid;
-          const pct = Number(settingsForm.defaultMinMarkupPercent);
-          void recalculateStoreStats(
-            user.uid,
-            Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
-          ).catch(() => {});
+        if (autoBackfilledStatsRef.current !== user.uid) {
+          if (!exists) {
+            autoBackfilledStatsRef.current = user.uid;
+            void fetchStoreReceiptsCountFallback(user.uid)
+              .then((cnt) => {
+                if (!isPortalSigningOut()) setFallbackSavedCount(cnt);
+              })
+              .catch(() => { });
+            const pct = Number(settingsForm.defaultMinMarkupPercent);
+            void recalculateStoreStats(
+              user.uid,
+              Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
+            ).catch(() => { });
+          } else if (stats) {
+            autoBackfilledStatsRef.current = user.uid;
+            void fetchStoreReceiptsCountFallback(user.uid)
+              .then((serverCount) => {
+                if (isPortalSigningOut()) return;
+                setFallbackSavedCount(serverCount);
+                if (serverCount > stats.totalInvoicesCount) {
+                  const pct = Number(settingsForm.defaultMinMarkupPercent);
+                  void recalculateStoreStats(
+                    user.uid,
+                    Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
+                  ).catch(() => { });
+                }
+              })
+              .catch(() => { });
+          }
         }
       },
     );
@@ -1108,50 +1125,61 @@ export function AdminDashboard({
     }
   };
 
-  const handleRemoveDuplicate = async (inv: InvoiceRecord) => {
-    if (removingDuplicateIds[inv.id]) return;
-    setLedgerError(null);
-    setRemovingDuplicateIds((prev) => ({ ...prev, [inv.id]: true }));
-    try {
-      await deleteInvoiceRecord(inv.id, user.uid);
-      setOlderInvoices((prev) => prev.filter((item) => item.id !== inv.id));
-      setData((prev) =>
-        prev
-          ? {
-            ...prev,
-            invoices: prev.invoices.filter((item) => item.id !== inv.id),
-          }
-          : prev,
-      );
-      setSelectedInvoice((prev) => (prev?.id === inv.id ? null : prev));
-      setEditingInvoice((prev) => (prev?.id === inv.id ? null : prev));
-    } catch {
-      setLedgerError(l.statusUpdateError);
-    } finally {
+  const handleRemoveDuplicate = useCallback(
+    async (inv: InvoiceRecord) => {
+      setLedgerError(null);
       setRemovingDuplicateIds((prev) => {
-        const next = { ...prev };
-        delete next[inv.id];
-        return next;
+        if (prev[inv.id]) return prev;
+        return { ...prev, [inv.id]: true };
       });
-    }
-  };
+      try {
+        await deleteInvoiceRecord(inv.id, user.uid);
+        setOlderInvoices((prev) => prev.filter((item) => item.id !== inv.id));
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                invoices: prev.invoices.filter((item) => item.id !== inv.id),
+              }
+            : prev,
+        );
+        setSelectedInvoice((prev) => (prev?.id === inv.id ? null : prev));
+        setEditingInvoice((prev) => (prev?.id === inv.id ? null : prev));
+      } catch {
+        setLedgerError(l.statusUpdateError);
+      } finally {
+        setRemovingDuplicateIds((prev) => {
+          const next = { ...prev };
+          delete next[inv.id];
+          return next;
+        });
+      }
+    },
+    [user.uid, l.statusUpdateError],
+  );
 
-  const openInvoiceDetailModal = (inv: InvoiceRecord) => {
-    setSelectedInvoice(inv);
-    void fetchReceiptDetails(inv.id, settingsForm.currency).then((fresh) => {
-      if (!fresh) return;
-      setSelectedInvoice((prev) => (prev?.id === fresh.id ? fresh : prev));
-    });
-  };
+  const openInvoiceDetailModal = useCallback(
+    (inv: InvoiceRecord) => {
+      setSelectedInvoice(inv);
+      void fetchReceiptDetails(inv.id, currencyRef.current).then((fresh) => {
+        if (!fresh) return;
+        setSelectedInvoice((prev) => (prev?.id === fresh.id ? fresh : prev));
+      });
+    },
+    [],
+  );
 
-  const openInvoiceEditModal = (inv: InvoiceRecord) => {
-    setInvoiceModalMode('edit');
-    setEditingInvoice(inv);
-    void fetchReceiptDetails(inv.id, settingsForm.currency).then((fresh) => {
-      if (!fresh) return;
-      setEditingInvoice((prev) => (prev?.id === fresh.id ? fresh : prev));
-    });
-  };
+  const openInvoiceEditModal = useCallback(
+    (inv: InvoiceRecord) => {
+      setInvoiceModalMode('edit');
+      setEditingInvoice(inv);
+      void fetchReceiptDetails(inv.id, currencyRef.current).then((fresh) => {
+        if (!fresh) return;
+        setEditingInvoice((prev) => (prev?.id === fresh.id ? fresh : prev));
+      });
+    },
+    [],
+  );
 
   const handleLoadOlderInvoices = async () => {
     if (loadingOlderInvoices || !data?.invoices?.length) return;
@@ -1340,30 +1368,30 @@ export function AdminDashboard({
     return buildAllInvoicesPriceAlertMap(data?.invoices, lang);
   }, [data?.invoices, lang]);
 
-  const handleDismissInvoiceAlert = async (
-    inv: InvoiceRecord,
-    alertType: 'priceHike' | 'priceCheck',
-  ) => {
-    const patch =
-      alertType === 'priceHike'
-        ? { priceHikeDismissed: true }
-        : { priceCheckDismissed: true };
-    setData((prev) =>
-      prev
-        ? {
-          ...prev,
-          invoices: prev.invoices.map((item) =>
-            item.id === inv.id ? { ...item, ...patch } : item,
-          ),
-        }
-        : prev,
-    );
-    try {
-      await dismissInvoicePriceAlert(inv.id, alertType);
-    } catch {
-      setLedgerError(l.statusUpdateError);
-    }
-  };
+  const handleDismissInvoiceAlert = useCallback(
+    async (inv: InvoiceRecord, alertType: 'priceHike' | 'priceCheck') => {
+      const patch =
+        alertType === 'priceHike'
+          ? { priceHikeDismissed: true }
+          : { priceCheckDismissed: true };
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              invoices: prev.invoices.map((item) =>
+                item.id === inv.id ? { ...item, ...patch } : item,
+              ),
+            }
+          : prev,
+      );
+      try {
+        await dismissInvoicePriceAlert(inv.id, alertType);
+      } catch {
+        setLedgerError(l.statusUpdateError);
+      }
+    },
+    [l.statusUpdateError],
+  );
 
   const kpiInvoices = useMemo(() => {
     const byId = new Map<string, InvoiceRecord>();
@@ -1424,7 +1452,7 @@ export function AdminDashboard({
 
     if (storeStats) {
       return {
-        totalSavedCount: Math.max(storeStats.totalInvoicesCount, allInvoices.length),
+        totalSavedCount: storeStats.totalInvoicesCount,
         unpaidCount: storeStats.unpaidCount,
         overdueAmount: storeStats.overdueTotal,
         overdueCount: storeStats.overdueCount,
@@ -1436,7 +1464,7 @@ export function AdminDashboard({
     }
 
     return {
-      totalSavedCount: allInvoices.length,
+      totalSavedCount: fallbackSavedCount ?? allInvoices.length,
       unpaidCount,
       overdueAmount,
       overdueCount,
@@ -1445,7 +1473,7 @@ export function AdminDashboard({
       estimatedMinGrossProfit,
       minMarkupPct: DEFAULT_MIN_MARKUP_PCT,
     };
-  }, [kpiInvoices, storeStats, supplierTermsByKey, settingsForm.currency, usdRates]);
+  }, [kpiInvoices, storeStats, fallbackSavedCount, supplierTermsByKey, settingsForm.currency, usdRates]);
 
   useEffect(() => {
     if (
@@ -1462,7 +1490,7 @@ export function AdminDashboard({
       void recalculateStoreStats(
         user.uid,
         Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
-      ).catch(() => {});
+      ).catch(() => { });
     }
   }, [
     user?.uid,
@@ -1491,15 +1519,15 @@ export function AdminDashboard({
     }
   };
 
-  const toggleExpandInvoice = (id: string) => {
+  const toggleExpandInvoice = useCallback((id: string) => {
     setExpandedInvoiceIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
+  }, []);
 
-  const openConfirmPaidModal = (inv: InvoiceRecord) => {
+  const openConfirmPaidModal = useCallback((inv: InvoiceRecord) => {
     setConfirmPaidInvoice(inv);
     setConfirmPaidRef(normalizePaymentRef(inv.paymentConfirmationNumber) || '');
     setConfirmPaidError(null);
-  };
+  }, []);
 
   const handleConfirmPaidSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1536,12 +1564,12 @@ export function AdminDashboard({
     }
   };
 
-  const openStatusModal = (inv: InvoiceRecord) => {
+  const openStatusModal = useCallback((inv: InvoiceRecord) => {
     setStatusModalInvoice(inv);
     setStatusModalTarget(inv.status);
     setStatusModalRef(normalizePaymentRef(inv.paymentConfirmationNumber) || '');
     setStatusModalError(null);
-  };
+  }, []);
 
   const handleStatusModalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1777,7 +1805,7 @@ export function AdminDashboard({
 
         {loading && !data ? (
           <div className="mt-6 space-y-4">
-            <div className="rounded-2xl border border-[#E2E8F0] bg-white/90 p-6 shadow-xs backdrop-blur-md">
+            <div className="rounded-2xl border border-[#E2E8F0] bg-white/95 p-6 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
                 <div className="h-5 w-48 animate-pulse rounded-md bg-slate-200" />
                 <div className="flex items-center gap-2">
@@ -1854,7 +1882,7 @@ export function AdminDashboard({
             )}
 
             <div className={activePortalTab === 'ledger' ? 'block' : 'hidden'}>
-              <div className="rounded-2xl border border-[#E2E8F0] bg-white/90 p-6 shadow-xs backdrop-blur-md">
+              <div className="rounded-2xl border border-[#E2E8F0] bg-white/95 p-6 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
                   <h2 className="text-base font-bold text-[#0F172A]">{c.ledgerTitle}</h2>
                   <div className="flex flex-wrap items-center gap-2">
@@ -2365,369 +2393,39 @@ export function AdminDashboard({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#F1F5F9]">
-                        {filteredInvoices.map((inv) => {
-                          const isExpanded = Boolean(expandedInvoiceIds[inv.id]);
-                          const isToggling = Boolean(togglingPaidIds[inv.id]);
-                          const isDuplicate = duplicateInvoiceIds.has(inv.id);
-                          const isRemovingDup = Boolean(removingDuplicateIds[inv.id]);
-                          const rowAlerts = priceAlertsByInvoiceId.get(inv.id);
-                          return (
-                            <Fragment key={inv.id}>
-                              <tr
-                                onClick={() => openInvoiceDetailModal(inv)}
-                                className={`cursor-pointer transition-colors ${isDuplicate
-                                  ? 'bg-amber-50/60 hover:bg-amber-50'
-                                  : 'hover:bg-[#F8FAFC]'
-                                  }`}
-                              >
-                                <td className="py-2.5 pl-3 pr-2 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
-                                  {formatDisplayDate(inv.date)}
-                                </td>
-                                <td className="py-2.5 px-2 text-left font-semibold text-[#0F172A]">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span>{inv.supplier}</span>
-                                    {isDuplicate && (
-                                      <span className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                                        {lang === 'zh' ? '重复' : 'Duplicate'}
-                                      </span>
-                                    )}
-                                    {(inv.hasCreditNote || (inv.creditAmount ?? 0) > 0) && (
-                                      <span className="inline-flex items-center whitespace-nowrap rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700 tabular-nums">
-                                        {lang === 'zh' ? '贷项通知单' : 'Credit Note'}
-                                        {(inv.creditAmount ?? 0) > 0
-                                          ? ` · -${settingsForm.currency} ${convertCurrency(
-                                            inv.creditAmount || 0,
-                                            inv.currency,
-                                            settingsForm.currency,
-                                            usdRates,
-                                          ).toLocaleString('en-US', {
-                                            minimumFractionDigits: 2,
-                                            maximumFractionDigits: 2,
-                                          })}`
-                                          : ''}
-                                      </span>
-                                    )}
-                                    {rowAlerts && rowAlerts.priceHikeCount > 0 && (
-                                      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 tabular-nums">
-                                        <span>
-                                          ▲ +{rowAlerts.maxHikePercent}%
-                                          {rowAlerts.priceHikeCount > 1
-                                            ? ` (${rowAlerts.priceHikeCount})`
-                                            : ''}
-                                        </span>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            void handleDismissInvoiceAlert(inv, 'priceHike');
-                                          }}
-                                          title={lang === 'zh' ? '忽略涨价提醒' : 'Dismiss price hike alert'}
-                                          aria-label="Dismiss price hike alert"
-                                          className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-rose-600 transition hover:bg-rose-200/70 hover:text-rose-900 cursor-pointer"
-                                        >
-                                          <X className="h-2.5 w-2.5" />
-                                        </button>
-                                      </span>
-                                    )}
-                                    {rowAlerts && rowAlerts.priceCheckCount > 0 && (
-                                      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums">
-                                        <span>
-                                          {lang === 'zh' ? '⚠️ 核对单价' : '⚠️ Check price'}
-                                          {rowAlerts.priceCheckCount > 1
-                                            ? ` (${rowAlerts.priceCheckCount})`
-                                            : ''}
-                                        </span>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            void handleDismissInvoiceAlert(inv, 'priceCheck');
-                                          }}
-                                          title={lang === 'zh' ? '忽略核对提醒' : 'Dismiss price check alert'}
-                                          aria-label="Dismiss price check alert"
-                                          className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-amber-700 transition hover:bg-amber-200/70 hover:text-amber-950 cursor-pointer"
-                                        >
-                                          <X className="h-2.5 w-2.5" />
-                                        </button>
-                                      </span>
-                                    )}
-                                    {isDuplicate && (
-                                      <button
-                                        type="button"
-                                        disabled={isRemovingDup}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          void handleRemoveDuplicate(inv);
-                                        }}
-                                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-bold text-rose-700 transition hover:bg-rose-50 cursor-pointer disabled:opacity-50"
-                                      >
-                                        <Trash2 className="h-2.5 w-2.5 shrink-0" />
-                                        <span>
-                                          {isRemovingDup
-                                            ? lang === 'zh'
-                                              ? '删除中...'
-                                              : 'Removing...'
-                                            : lang === 'zh'
-                                              ? '删除重复'
-                                              : 'Remove Duplicate'}
-                                        </span>
-                                      </button>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="py-2.5 px-2 text-left font-mono text-[#475569]">
-                                  <span>{inv.invoiceNumber}</span>
-                                  {inv.isDuplicate && (
-                                    <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                                      {lang === 'zh' ? '重复' : 'Duplicate'}
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="py-2.5 px-2 text-left">
-                                  <div className="flex items-center gap-1.5">
-                                    {inv.status === 'paid' ? (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          openStatusModal(inv);
-                                        }}
-                                        title="Click to update payment status or Payment Ref#"
-                                        className="inline-flex min-w-[58px] items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-center text-[10px] font-bold text-emerald-700 transition hover:border-emerald-300 hover:bg-emerald-100 cursor-pointer"
-                                      >
-                                        {c.statusLabels[inv.status]}
-                                      </button>
-                                    ) : (
-                                      <>
-                                        <span
-                                          className={`inline-flex min-w-[58px] items-center justify-center rounded-full border px-2 py-0.5 text-center text-[10px] font-bold ${inv.status === 'due'
-                                            ? 'border-amber-200 bg-amber-50 text-amber-700'
-                                            : 'border-rose-200 bg-rose-50 text-rose-700'
-                                            }`}
-                                        >
-                                          {c.statusLabels[inv.status]}
-                                        </span>
-                                        <button
-                                          type="button"
-                                          disabled={isToggling}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            openConfirmPaidModal(inv);
-                                          }}
-                                          className="inline-flex h-6.5 items-center justify-center rounded-md border border-emerald-200 bg-white px-2 text-[10px] font-semibold whitespace-nowrap text-emerald-700 transition hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
-                                        >
-                                          {l.markPaidBtn}
-                                        </button>
-                                      </>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="py-2.5 px-2 text-left font-mono text-[#475569] tabular-nums whitespace-nowrap">
-                                  <span className="inline-block max-w-[96px] truncate align-bottom">
-                                    {normalizePaymentRef(inv.paymentConfirmationNumber) || '—'}
-                                  </span>
-                                </td>
-                                <td className="py-2.5 px-2 text-left text-[11px] font-medium text-[#475569] whitespace-nowrap">
-                                  <span className="inline-block max-w-[110px] truncate align-bottom">
-                                    {inv.scannedByActor?.trim() || '—'}
-                                  </span>
-                                </td>
-                                <td className="py-2.5 px-2 text-left font-mono font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
-                                  {settingsForm.currency}{' '}
-                                  {convertCurrency(
-                                    inv.total,
-                                    inv.currency,
-                                    settingsForm.currency,
-                                    usdRates,
-                                  ).toLocaleString('en-US', {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}
-                                </td>
-                                <td className="py-2.5 px-1.5 text-left whitespace-nowrap">
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openInvoiceEditModal(inv);
-                                      }}
-                                      aria-label={l.editBtn}
-                                      title={l.editBtn}
-                                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] transition hover:border-[#0F172A] hover:text-[#0F172A] cursor-pointer"
-                                    >
-                                      <Pencil className="h-3.5 w-3.5 shrink-0" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setDeletingInvoice(inv);
-                                      }}
-                                      aria-label={lang === 'zh' ? '删除发票' : 'Delete invoice'}
-                                      title={lang === 'zh' ? '删除发票' : 'Delete invoice'}
-                                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#64748B] transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                                    </button>
-                                  </div>
-                                </td>
-                                <td className="py-2.5 px-1.5 text-left whitespace-nowrap">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openInvoiceDetailModal(inv);
-                                    }}
-                                    className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 text-[11px] font-semibold text-[#3B6E9C] whitespace-nowrap transition hover:border-[#3B6E9C] hover:bg-[#F0F9FF] cursor-pointer"
-                                  >
-                                    <Eye className="h-3 w-3 shrink-0" />
-                                    <span>{c.viewInvoiceBtn}</span>
-                                  </button>
-                                </td>
-                                <td className="py-2.5 pl-1.5 pr-3 text-left whitespace-nowrap">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      toggleExpandInvoice(inv.id);
-                                    }}
-                                    aria-expanded={isExpanded}
-                                    aria-label={`${l.itemsCountLabel} (${inv.items.length})`}
-                                    className={`inline-flex h-7 min-w-[46px] shrink-0 items-center justify-between gap-1 rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${isExpanded
-                                      ? 'border-[#3B6E9C] bg-[#F0F9FF] text-[#3B6E9C]'
-                                      : 'border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#3B6E9C] hover:text-[#3B6E9C]'
-                                      }`}
-                                  >
-                                    <span className="font-mono tabular-nums">
-                                      {inv.items.length}
-                                    </span>
-                                    <ChevronDown
-                                      className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''
-                                        }`}
-                                    />
-                                  </button>
-                                </td>
-                              </tr>
-
-                              {isExpanded && (
-                                <tr className="bg-[#F8FAFC]/80">
-                                  <td colSpan={10} className="px-4 py-3">
-                                    {inv.items.length === 0 ? (
-                                      <p className="py-2 text-center text-xs text-[#64748B]">
-                                        {l.noLineItems}
-                                      </p>
-                                    ) : (
-                                      <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                                        <table className="w-full text-left text-xs">
-                                          <thead className="bg-[#F8FAFC] text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
-                                            <tr className="border-b border-[#E2E8F0]">
-                                              <th className="px-3 py-2 text-left">{l.colDescription}</th>
-                                              <th className="px-3 py-2 text-left">{l.colQty}</th>
-                                              <th className="px-3 py-2 text-left">{l.colUnitPrice}</th>
-                                              <th className="px-3 py-2 text-left">{l.colLineTotal}</th>
-                                            </tr>
-                                          </thead>
-                                          <tbody className="divide-y divide-[#F1F5F9]">
-                                            {(() => {
-                                              const itemHistoryByKey =
-                                                buildSupplierItemHistoryMap(
-                                                  inv,
-                                                  data?.invoices,
-                                                );
-                                              return inv.items.map((item, idx) => {
-                                                const primaryName =
-                                                  lang === 'zh'
-                                                    ? item.nameZh || item.nameEn
-                                                    : item.nameEn || item.nameZh;
-                                                const normKey = getItemNormKey(item);
-                                                const historyEntry = normKey
-                                                  ? itemHistoryByKey.get(normKey)
-                                                  : undefined;
-                                                const checkDetails =
-                                                  getLineItemCheckDetails({
-                                                    item,
-                                                    currency: inv.currency,
-                                                    historyEntry,
-                                                    lang,
-                                                  });
-                                                const hikePct = getItemPriceHikePercent(
-                                                  item,
-                                                  historyEntry,
-                                                );
-                                                const showCheck = !inv.priceCheckDismissed && checkDetails.flagged;
-                                                const showHike = !inv.priceHikeDismissed && hikePct > 0;
-                                                return (
-                                                  <tr
-                                                    key={`${inv.id}-item-${idx}`}
-                                                    className={
-                                                      showCheck || showHike
-                                                        ? 'bg-amber-50/50'
-                                                        : undefined
-                                                    }
-                                                  >
-                                                    <td className="px-3 py-2 font-medium text-[#0F172A]">
-                                                      <div className="flex flex-wrap items-center gap-2">
-                                                        <span>{primaryName}</span>
-                                                        {item.itemCode && (
-                                                          <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#64748B]">
-                                                            {item.itemCode}
-                                                          </span>
-                                                        )}
-                                                        {showHike && (
-                                                          <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-700">
-                                                            ▲ +{hikePct}%
-                                                          </span>
-                                                        )}
-                                                        {showCheck && (
-                                                          <CheckPriceBadge
-                                                            reasons={checkDetails.reasons}
-                                                            lang={lang}
-                                                          />
-                                                        )}
-                                                      </div>
-                                                    </td>
-                                                    <td className="px-3 py-2 text-right font-mono text-[#64748B] tabular-nums">
-                                                      {item.quantity}
-                                                    </td>
-                                                    <td className="px-3 py-2 text-right font-mono text-[#64748B] tabular-nums">
-                                                      {settingsForm.currency}{' '}
-                                                      {convertCurrency(
-                                                        item.unitPrice,
-                                                        inv.currency,
-                                                        settingsForm.currency,
-                                                        usdRates,
-                                                      ).toLocaleString('en-US', {
-                                                        minimumFractionDigits: 2,
-                                                        maximumFractionDigits: 2,
-                                                      })}
-                                                    </td>
-                                                    <td className="px-3 py-2 text-right font-mono font-bold text-[#0F172A] tabular-nums">
-                                                      {settingsForm.currency}{' '}
-                                                      {convertCurrency(
-                                                        item.totalPrice,
-                                                        inv.currency,
-                                                        settingsForm.currency,
-                                                        usdRates,
-                                                      ).toLocaleString('en-US', {
-                                                        minimumFractionDigits: 2,
-                                                        maximumFractionDigits: 2,
-                                                      })}
-                                                    </td>
-                                                  </tr>
-                                                );
-                                              });
-                                            })()}
-                                          </tbody>
-                                        </table>
-                                      </div>
-                                    )}
-                                  </td>
-                                </tr>
-                              )}
-                            </Fragment>
-                          );
-                        })}
+                        {filteredInvoices.map((inv) => (
+                          <LedgerRow
+                            key={inv.id}
+                            inv={inv}
+                            allInvoices={data?.invoices}
+                            isExpanded={Boolean(expandedInvoiceIds[inv.id])}
+                            isToggling={Boolean(togglingPaidIds[inv.id])}
+                            isDuplicate={duplicateInvoiceIds.has(inv.id)}
+                            isRemovingDup={Boolean(removingDuplicateIds[inv.id])}
+                            rowAlerts={priceAlertsByInvoiceId.get(inv.id)}
+                            displayCurrency={settingsForm.currency}
+                            usdRates={usdRates}
+                            lang={lang}
+                            statusLabels={c.statusLabels}
+                            markPaidBtnLabel={l.markPaidBtn}
+                            editBtnLabel={l.editBtn}
+                            viewInvoiceBtnLabel={c.viewInvoiceBtn}
+                            itemsCountLabel={l.itemsCountLabel}
+                            noLineItemsLabel={l.noLineItems}
+                            colDescriptionLabel={l.colDescription}
+                            colQtyLabel={l.colQty}
+                            colUnitPriceLabel={l.colUnitPrice}
+                            colLineTotalLabel={l.colLineTotal}
+                            onOpenDetail={openInvoiceDetailModal}
+                            onOpenEdit={openInvoiceEditModal}
+                            onOpenStatus={openStatusModal}
+                            onOpenConfirmPaid={openConfirmPaidModal}
+                            onRequestDelete={setDeletingInvoice}
+                            onToggleExpand={toggleExpandInvoice}
+                            onDismissAlert={handleDismissInvoiceAlert}
+                            onRemoveDuplicate={handleRemoveDuplicate}
+                          />
+                        ))}
                       </tbody>
                     </table>
                   )}
@@ -2764,7 +2462,7 @@ export function AdminDashboard({
       {/* Profile & Account Modal */}
       {profileModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="profile-modal-title"
@@ -2986,7 +2684,7 @@ export function AdminDashboard({
                       </div>
                       <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
                         <div
-                          className="h-full rounded-full bg-[#3B6E9C] transition-all duration-300"
+                          className="h-full rounded-full bg-[#3B6E9C] transition-[width] duration-300"
                           style={{ width: `${scanPct}%` }}
                         />
                       </div>
@@ -3226,7 +2924,7 @@ export function AdminDashboard({
 
       {confirmPaidInvoice && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
@@ -3335,7 +3033,7 @@ export function AdminDashboard({
 
       {statusModalInvoice && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
@@ -3466,7 +3164,7 @@ export function AdminDashboard({
 
       {deletingInvoice && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => {

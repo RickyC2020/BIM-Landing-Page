@@ -875,7 +875,7 @@ export function SuppliersTab({
   };
 
   return (
-    <div className="rounded-2xl border border-[#E2E8F0] bg-white/90 p-4 shadow-xs backdrop-blur-md sm:p-6">
+    <div className="rounded-2xl border border-[#E2E8F0] bg-white/95 p-4 shadow-xs sm:p-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
         <div className="min-w-0 flex-1">

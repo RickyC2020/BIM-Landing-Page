@@ -182,7 +182,7 @@ export function App() {
   }, [lang]);
 
   return (
-    <div className="min-h-screen bg-white text-[#0F172A]">
+    <div className="min-h-dvh bg-white text-[#0F172A]">
       <Navbar
         lang={lang}
         onToggleLang={handleToggleLang}
@@ -342,7 +342,7 @@ export function App() {
 
       {supportModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => setSupportModalOpen(false)}
@@ -436,7 +436,7 @@ export function App() {
 
       {legalModalType && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => setLegalModalType(null)}

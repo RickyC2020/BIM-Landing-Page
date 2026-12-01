@@ -440,7 +440,7 @@ export function InvoiceUploadModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="upload-invoice-modal-title"
@@ -1078,7 +1078,7 @@ export function InvoiceUploadModal({
 
       {duplicateMatch && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/65 p-4"
           role="alertdialog"
           aria-modal="true"
           onClick={(e) => {
