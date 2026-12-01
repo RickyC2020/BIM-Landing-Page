@@ -1710,7 +1710,7 @@ export function AdminDashboard({
     : 0;
 
   return (
-    <section className="min-h-[calc(100vh-72px)] bg-[#F8FAFC] py-10 sm:py-12">
+    <section className="min-h-[calc(100dvh-72px)] overflow-x-clip bg-[#F8FAFC] py-10 sm:py-12">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         {/* Portal Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-6">
@@ -1882,7 +1882,7 @@ export function AdminDashboard({
             )}
 
             <div className={activePortalTab === 'ledger' ? 'block' : 'hidden'}>
-              <div className="rounded-2xl border border-[#E2E8F0] bg-white/95 p-6 shadow-xs">
+              <div className="py-2">
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
                   <h2 className="text-base font-bold text-[#0F172A]">{c.ledgerTitle}</h2>
                   <div className="flex flex-wrap items-center gap-2">
@@ -2205,7 +2205,7 @@ export function AdminDashboard({
                 </div>
 
                 {/* Invoices Table */}
-                <div className="mt-4 w-full max-h-[70vh] overflow-x-auto overflow-y-auto rounded-xl border border-[#E2E8F0]/80 bg-white">
+                <div className="mt-4 w-full max-xl:overflow-auto max-xl:max-h-[75dvh] xl:overflow-visible xl:max-h-none">
                   {filteredInvoices.length === 0 ? (
                     (data?.invoices?.length ?? 0) === 0 ? (
                       <p className="py-10 text-center text-sm text-[#64748B]">
@@ -2248,7 +2248,7 @@ export function AdminDashboard({
                       </div>
                     )
                   ) : (
-                    <table className="w-full min-w-[920px] table-auto text-left text-[11.5px]">
+                    <table className="w-full min-w-[1024px] table-auto text-left text-[11.5px]">
                       <thead>
                         <tr className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
                           <th
@@ -2259,7 +2259,7 @@ export function AdminDashboard({
                                   : 'descending'
                                 : 'none'
                             }
-                            className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 pl-3 pr-2 text-left whitespace-nowrap"
+                            className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 pl-3 pr-2 text-left whitespace-nowrap"
                           >
                             <div className="inline-flex items-center gap-2">
                               <button
@@ -2334,7 +2334,7 @@ export function AdminDashboard({
                                   : 'descending'
                                 : 'none'
                             }
-                            className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 px-2 text-left whitespace-nowrap"
+                            className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 xl:px-2.5 text-left whitespace-nowrap"
                           >
                             <button
                               type="button"
@@ -2364,35 +2364,35 @@ export function AdminDashboard({
                               )}
                             </button>
                           </th>
-                          <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 px-2 text-left whitespace-nowrap">
+                          <th className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 xl:px-2.5 text-left whitespace-nowrap">
                             {c.colInvoice}
                           </th>
-                          <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 px-2 text-left whitespace-nowrap">
+                          <th className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 xl:px-2.5 text-left whitespace-nowrap">
                             {c.colStatus}
                           </th>
-                          <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 px-2 text-left whitespace-nowrap">
+                          <th className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 xl:px-2.5 text-left whitespace-nowrap">
                             {c.colPaymentRef}
                           </th>
-                          <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 px-2 text-left whitespace-nowrap">
+                          <th className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 xl:px-2.5 text-left whitespace-nowrap">
                             {c.colScannedBy}
                           </th>
-                          <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 px-2 text-left whitespace-nowrap">
+                          <th className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 xl:px-2.5 text-left whitespace-nowrap">
                             {c.colTotal}
                           </th>
                           <th
-                            className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 px-1.5 text-left"
+                            className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 text-left"
                             aria-label={c.colEdit}
                           />
                           <th
-                            className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 px-1.5 text-left"
+                            className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 text-left"
                             aria-label={c.colViewInvoice}
                           />
-                          <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] py-2.5 pl-1.5 pr-3 text-left whitespace-nowrap">
+                          <th className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 pl-1.5 pr-3 text-left whitespace-nowrap">
                             {c.colItems}
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#F1F5F9]">
+                      <tbody className="divide-y divide-slate-200">
                         {filteredInvoices.map((inv) => (
                           <LedgerRow
                             key={inv.id}
@@ -2431,12 +2431,12 @@ export function AdminDashboard({
                   )}
                 </div>
                 {hasMoreOlderInvoices && (
-                  <div className="mt-3 flex justify-center">
+                  <div className="mt-4 flex justify-center">
                     <button
                       type="button"
                       disabled={loadingOlderInvoices}
                       onClick={() => void handleLoadOlderInvoices()}
-                      className="inline-flex items-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-bold text-[#3B6E9C] shadow-2xs transition hover:border-[#3B6E9C] hover:bg-[#F0F9FF] cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-2 bg-transparent border-0 p-1 text-sm font-medium text-sky-700 hover:text-sky-900 hover:underline transition-colors cursor-pointer disabled:opacity-50"
                     >
                       {loadingOlderInvoices && (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2444,11 +2444,11 @@ export function AdminDashboard({
                       <span>
                         {loadingOlderInvoices
                           ? lang === 'zh'
-                            ? '正在加载更多发票…'
-                            : 'Loading older invoices…'
+                            ? '正在加载更多记录…'
+                            : 'Loading more records…'
                           : lang === 'zh'
-                            ? '加载更多历史发票 (25)'
-                            : 'Load Older Invoices (25)'}
+                            ? '加载更多记录'
+                            : 'Load more records'}
                       </span>
                     </button>
                   </div>

@@ -90,10 +90,10 @@ export const LedgerRow = memo(function LedgerRow({
             : 'hover:bg-[#F8FAFC]'
         }`}
       >
-        <td className="py-2.5 pl-3 pr-2 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
+        <td className="py-2.5 pl-2 pr-1.5 xl:pl-3 xl:pr-2 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
           {formatDisplayDate(inv.date)}
         </td>
-        <td className="py-2.5 px-2 text-left font-semibold text-[#0F172A]">
+        <td className="py-2.5 px-1.5 xl:px-2 text-left font-semibold text-[#0F172A]">
           <div className="flex flex-wrap items-center gap-1.5">
             <span>{inv.supplier}</span>
             {isDuplicate && (
@@ -191,7 +191,7 @@ export const LedgerRow = memo(function LedgerRow({
             )}
           </div>
         </td>
-        <td className="py-2.5 px-2 text-left font-mono text-[#475569]">
+        <td className="py-2.5 px-1.5 xl:px-2 text-left font-mono text-[#475569]">
           <span>{inv.invoiceNumber}</span>
           {inv.isDuplicate && (
             <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
@@ -199,7 +199,7 @@ export const LedgerRow = memo(function LedgerRow({
             </span>
           )}
         </td>
-        <td className="py-2.5 px-2 text-left">
+        <td className="py-2.5 px-1.5 xl:px-2 text-left">
           <div className="flex items-center gap-1.5">
             {inv.status === 'paid' ? (
               <button
@@ -239,17 +239,17 @@ export const LedgerRow = memo(function LedgerRow({
             )}
           </div>
         </td>
-        <td className="py-2.5 px-2 text-left font-mono text-[#475569] tabular-nums whitespace-nowrap">
+        <td className="py-2.5 px-1.5 xl:px-2 text-left font-mono text-[#475569] tabular-nums whitespace-nowrap">
           <span className="inline-block max-w-[96px] truncate align-bottom">
             {normalizePaymentRef(inv.paymentConfirmationNumber) || '—'}
           </span>
         </td>
-        <td className="py-2.5 px-2 text-left text-[11px] font-medium text-[#475569] whitespace-nowrap">
+        <td className="py-2.5 px-1.5 xl:px-2 text-left text-[11px] font-medium text-[#475569] whitespace-nowrap">
           <span className="inline-block max-w-[110px] truncate align-bottom">
             {inv.scannedByActor?.trim() || '—'}
           </span>
         </td>
-        <td className="py-2.5 px-2 text-left font-mono font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
+        <td className="py-2.5 px-1.5 xl:px-2 text-left font-mono font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
           {displayCurrency}{' '}
           {convertCurrency(
             inv.total,
