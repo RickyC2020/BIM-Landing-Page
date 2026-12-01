@@ -1662,7 +1662,7 @@ export function resolveInvoiceScannedByDisplay(
   return rawLabel || rawActor || 'Admin';
 }
 
-const INITIAL_INVOICE_QUERY_LIMIT = 25;
+const INITIAL_INVOICE_QUERY_LIMIT = 500;
 const migratedBase64ReceiptIds = new Set<string>();
 let hasLoggedSampleFieldSizes = false;
 
@@ -3499,6 +3499,7 @@ export function subscribeToStoreReceipts(
     onInvoices(hydratedInvoices, lastPrimaryDoc);
   };
 
+  const SUBSCRIPTION_INVOICE_LIMIT = 500;
   const queries: Array<{
     key: string;
     q: ReturnType<typeof query>;
@@ -3511,13 +3512,13 @@ export function subscribeToStoreReceipts(
         where('uid', '==', cleanUid),
         orderBy('createdAt', 'desc'),
         orderBy('__name__', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
+        limit(SUBSCRIPTION_INVOICE_LIMIT),
       ),
       fallbackQ: query(
         collection(db, 'receipts'),
         where('uid', '==', cleanUid),
         orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
+        limit(SUBSCRIPTION_INVOICE_LIMIT),
       ),
     },
   ];
@@ -3531,12 +3532,12 @@ export function subscribeToStoreReceipts(
         collection(db, 'receipts'),
         where('uid', 'in', batch),
         orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
+        limit(SUBSCRIPTION_INVOICE_LIMIT),
       ),
       fallbackQ: query(
         collection(db, 'receipts'),
         where('uid', 'in', batch),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
+        limit(SUBSCRIPTION_INVOICE_LIMIT),
       ),
     });
   }
@@ -3550,12 +3551,12 @@ export function subscribeToStoreReceipts(
         collection(db, 'receipts'),
         where('scannedByCode', 'in', batch),
         orderBy('createdAt', 'desc'),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
+        limit(SUBSCRIPTION_INVOICE_LIMIT),
       ),
       fallbackQ: query(
         collection(db, 'receipts'),
         where('scannedByCode', 'in', batch),
-        limit(INITIAL_INVOICE_QUERY_LIMIT),
+        limit(SUBSCRIPTION_INVOICE_LIMIT),
       ),
     });
   }
@@ -3605,7 +3606,7 @@ export function subscribeToStoreReceipts(
               query(
                 collection(db, 'receipts'),
                 where('ownerUid', '==', cleanUid),
-                limit(INITIAL_INVOICE_QUERY_LIMIT),
+                limit(SUBSCRIPTION_INVOICE_LIMIT),
               ),
             ),
             subscribeSource(
@@ -3613,7 +3614,7 @@ export function subscribeToStoreReceipts(
               query(
                 collection(db, 'receipts'),
                 where('adminUid', '==', cleanUid),
-                limit(INITIAL_INVOICE_QUERY_LIMIT),
+                limit(SUBSCRIPTION_INVOICE_LIMIT),
               ),
             ),
           );

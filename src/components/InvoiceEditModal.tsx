@@ -18,6 +18,7 @@ import {
   createInvoiceRecord,
   formatDisplayDate,
   isImmediatePaymentTerms,
+  normalizeInvoiceNumberDisplay,
   normalizePaymentRef,
   resolveEffectiveMarkupPercent,
   resolvePreTaxSubtotal,
@@ -130,7 +131,8 @@ export function InvoiceEditModal({
     }
     setDuplicateMatch(null);
     setSupplier(invoice.supplier === 'Unknown Supplier' ? '' : invoice.supplier);
-    setInvoiceNumber(invoice.invoiceNumber === '—' ? '' : invoice.invoiceNumber);
+    const normInvNo = normalizeInvoiceNumberDisplay(invoice.invoiceNumber);
+    setInvoiceNumber(normInvNo === '—' ? '' : normInvNo);
     setDate(invoice.date === '—' ? new Date().toISOString().slice(0, 10) : invoice.date);
     setStatus(invoice.status);
     setPaymentConfirmationNumber(
@@ -496,7 +498,7 @@ export function InvoiceEditModal({
               {l.editModalTitle}
             </h3>
             <p className="mt-0.5 truncate font-mono text-xs text-[#64748B]">
-              {invoice.supplier} · {invoice.invoiceNumber}
+              {invoice.supplier} · {normalizeInvoiceNumberDisplay(invoice.invoiceNumber)}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">

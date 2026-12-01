@@ -75,6 +75,14 @@ function currencyPrefix(currency: string): string {
   return `${clean || 'JMD'} `;
 }
 
+function isMathMismatchedHistoryLine(item: InvoiceLineItem): boolean {
+  const qty = Number(item.quantity) || 0;
+  const up = Number(item.unitPrice) || 0;
+  const tp = Number(item.totalPrice) || 0;
+  if (qty <= 1 || up <= 0 || tp <= 0) return false;
+  return Math.abs(qty * up - tp) / tp > 0.25;
+}
+
 export function buildSupplierItemHistoryMap(
   invoice: InvoiceRecord,
   allInvoices?: InvoiceRecord[],
@@ -96,7 +104,7 @@ export function buildSupplierItemHistoryMap(
     const ts = rawDate && rawDate !== '—' ? Date.parse(rawDate) || 0 : 0;
     if (currentTs > 0 && ts > 0 && ts >= currentTs) return;
     inv.items.forEach((it) => {
-      if (isNonProductLine(it)) return;
+      if (isNonProductLine(it) || isMathMismatchedHistoryLine(it)) return;
       const q = Number(it.quantity) || 0;
       const up = Number(it.unitPrice) || 0;
       const tp = Number(it.totalPrice) || 0;
@@ -206,11 +214,21 @@ export function getLineItemCheckDetails({
     qty === 1 &&
     histMedian > 0 &&
     unitPrice >= histMedian * 2.5;
-  const significantVariance =
+  const extremeIncrease =
+    hasMaterialPriceDelta && (unitPrice - prevPrice) / prevPrice >= 0.5;
+  const significantDrop =
+    hasMaterialPriceDelta && (prevPrice - unitPrice) / prevPrice >= 0.25;
+  const qtyMultipliedUnitError =
     hasMaterialPriceDelta &&
-    (rawPctChange >= 50 || Math.abs(rawPctChange) >= 50);
+    qty > 1 &&
+    Math.abs(unitPrice - prevPrice * qty) <= Math.max(1.0, prevPrice * qty * 0.08);
 
-  const priceVariance = lowPriceAnomaly || highOutlier || significantVariance;
+  const priceVariance =
+    lowPriceAnomaly ||
+    highOutlier ||
+    extremeIncrease ||
+    significantDrop ||
+    qtyMultipliedUnitError;
 
   if (priceVariance && prevPrice > 0) {
     const pct = Math.round(((unitPrice - prevPrice) / prevPrice) * 100);
@@ -263,9 +281,43 @@ export function isItemAlertDismissed(
   const keys = invoice.dismissedAlertKeys;
   if (!Array.isArray(keys) || keys.length === 0) return false;
 
-  const normalizedStored = new Set(
-    keys.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean),
-  );
+  const normalizedStored = new Set<string>();
+  for (const rawKey of keys) {
+    const lower = String(rawKey || '').trim().toLowerCase();
+    if (!lower) continue;
+    normalizedStored.add(lower);
+    // Also add an alphanumeric-normalized suffix variant for cross-platform compatibility
+    const parts = lower.split('::');
+    if (parts.length >= 2) {
+      const prefixPart = parts[0];
+      const restPart = parts.slice(1).join('::');
+      const colonIdx = restPart.indexOf(':');
+      if (colonIdx !== -1) {
+        const tier = restPart.slice(0, colonIdx);
+        const valNorm = restPart
+          .slice(colonIdx + 1)
+          .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+        if (valNorm) {
+          normalizedStored.add(`${prefixPart}::${tier}:${valNorm}`);
+          normalizedStored.add(`${prefixPart}:${tier}:${valNorm}`);
+        }
+      }
+    } else {
+      const colonParts = lower.split(':');
+      if (colonParts.length >= 3) {
+        const prefixPart = colonParts[0];
+        const tier = colonParts[1];
+        const valNorm = colonParts
+          .slice(2)
+          .join(':')
+          .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+        if (valNorm) {
+          normalizedStored.add(`${prefixPart}:${tier}:${valNorm}`);
+          normalizedStored.add(`${prefixPart}::${tier}:${valNorm}`);
+        }
+      }
+    }
+  }
   if (normalizedStored.size === 0) return false;
 
   const skuPart = normSkuKey(item).replace(/^sku:/, '');
@@ -284,6 +336,7 @@ export function isItemAlertDismissed(
     if (skuPart) {
       if (
         normalizedStored.has(`${prefix}::sku:${skuPart}`) ||
+        normalizedStored.has(`${prefix}:sku:${skuPart}`) ||
         normalizedStored.has(`${prefix}:${skuPart}`) ||
         normalizedStored.has(`${prefix}::${skuPart}`)
       ) {
@@ -293,6 +346,7 @@ export function isItemAlertDismissed(
     if (namePart) {
       if (
         normalizedStored.has(`${prefix}::name:${namePart}`) ||
+        normalizedStored.has(`${prefix}:name:${namePart}`) ||
         normalizedStored.has(`${prefix}:${namePart}`) ||
         normalizedStored.has(`${prefix}::${namePart}`)
       ) {
@@ -302,6 +356,7 @@ export function isItemAlertDismissed(
     if (rawNameNorm && rawNameNorm !== namePart) {
       if (
         normalizedStored.has(`${prefix}::name:${rawNameNorm}`) ||
+        normalizedStored.has(`${prefix}:name:${rawNameNorm}`) ||
         normalizedStored.has(`${prefix}:${rawNameNorm}`) ||
         normalizedStored.has(`${prefix}::${rawNameNorm}`)
       ) {
@@ -335,10 +390,28 @@ export function getItemPriceHikePercent(
   return rounded;
 }
 
+export interface ActivePriceHikeItemAlert {
+  itemIndex: number;
+  skuKey: string;
+  nameKey: string;
+  percent: number;
+}
+
+export interface ActiveCheckPriceItemAlert {
+  itemIndex: number;
+  skuKey: string;
+  nameKey: string;
+  reasons: string[];
+}
+
 export interface InvoicePriceAlertSummary {
   priceCheckCount: number;
   priceHikeCount: number;
   maxHikePercent: number;
+  activePriceHikes: ActivePriceHikeItemAlert[];
+  activeCheckPrices: ActiveCheckPriceItemAlert[];
+  activePriceHikeByIndex: Map<number, ActivePriceHikeItemAlert>;
+  activeCheckPriceByIndex: Map<number, ActiveCheckPriceItemAlert>;
 }
 
 export function getInvoicePriceAlertSummary(
@@ -346,34 +419,72 @@ export function getInvoicePriceAlertSummary(
   allInvoices: InvoiceRecord[] | undefined,
   lang: Language,
 ): InvoicePriceAlertSummary {
+  const activePriceHikes: ActivePriceHikeItemAlert[] = [];
+  const activeCheckPrices: ActiveCheckPriceItemAlert[] = [];
+  const activePriceHikeByIndex = new Map<number, ActivePriceHikeItemAlert>();
+  const activeCheckPriceByIndex = new Map<number, ActiveCheckPriceItemAlert>();
   if (!invoice || !Array.isArray(invoice.items) || invoice.items.length === 0) {
-    return { priceCheckCount: 0, priceHikeCount: 0, maxHikePercent: 0 };
+    return {
+      priceCheckCount: 0,
+      priceHikeCount: 0,
+      maxHikePercent: 0,
+      activePriceHikes,
+      activeCheckPrices,
+      activePriceHikeByIndex,
+      activeCheckPriceByIndex,
+    };
   }
   const historyMap = buildSupplierItemHistoryMap(invoice, allInvoices);
-  let priceCheckCount = 0;
-  let priceHikeCount = 0;
   let maxHikePercent = 0;
 
-  for (const item of invoice.items) {
-    const key = getItemNormKey(item);
-    const historyEntry = key ? historyMap.get(key) : undefined;
-    const checkDetails = getLineItemCheckDetails({
-      item,
-      currency: invoice.currency,
-      historyEntry,
-      lang,
-    });
-    if (checkDetails.flagged) {
-      priceCheckCount += 1;
+  for (let idx = 0; idx < invoice.items.length; idx += 1) {
+    const item = invoice.items[idx];
+    const skuKey = normSkuKey(item);
+    const nameKey = normalizeOcrProductName(item.nameEn || item.nameZh);
+    const historyEntry = lookupItemPriceHistory(item, historyMap);
+    if (!isItemAlertDismissed(invoice, item, 'priceCheck')) {
+      const checkDetails = getLineItemCheckDetails({
+        item,
+        currency: invoice.currency,
+        historyEntry,
+        lang,
+      });
+      if (checkDetails.flagged) {
+        const entry: ActiveCheckPriceItemAlert = {
+          itemIndex: idx,
+          skuKey,
+          nameKey,
+          reasons: checkDetails.reasons,
+        };
+        activeCheckPrices.push(entry);
+        activeCheckPriceByIndex.set(idx, entry);
+      }
     }
-    const hikePct = getItemPriceHikePercent(item, historyEntry);
-    if (hikePct > 0) {
-      priceHikeCount += 1;
-      if (hikePct > maxHikePercent) maxHikePercent = hikePct;
+    if (!isItemAlertDismissed(invoice, item, 'priceHike')) {
+      const hikePct = getItemPriceHikePercent(item, historyEntry);
+      if (hikePct > 0) {
+        const entry: ActivePriceHikeItemAlert = {
+          itemIndex: idx,
+          skuKey,
+          nameKey,
+          percent: hikePct,
+        };
+        activePriceHikes.push(entry);
+        activePriceHikeByIndex.set(idx, entry);
+        if (hikePct > maxHikePercent) maxHikePercent = hikePct;
+      }
     }
   }
 
-  return { priceCheckCount, priceHikeCount, maxHikePercent };
+  return {
+    priceCheckCount: activeCheckPrices.length,
+    priceHikeCount: activePriceHikes.length,
+    maxHikePercent,
+    activePriceHikes,
+    activeCheckPrices,
+    activePriceHikeByIndex,
+    activeCheckPriceByIndex,
+  };
 }
 
 export function buildAllInvoicesPriceAlertMap(
@@ -395,7 +506,7 @@ export function buildAllInvoicesPriceAlertMap(
   bySupplier.forEach((supInvoices) => {
     const entriesByItem = new Map<
       string,
-      Array<{ invoiceId: string; price: number; date: string; ts: number }>
+      Array<{ invoiceId: string; price: number; date: string; ts: number; skuKey: string }>
     >();
 
     for (const inv of supInvoices) {
@@ -403,14 +514,14 @@ export function buildAllInvoicesPriceAlertMap(
       const ts = rawDate && rawDate !== '—' ? Date.parse(rawDate) || 0 : 0;
       const cleanDate = rawDate && rawDate !== '—' ? rawDate : '';
       for (const it of inv.items) {
-        if (isNonProductLine(it)) continue;
+        if (isNonProductLine(it) || isMathMismatchedHistoryLine(it)) continue;
         const q = Number(it.quantity) || 0;
         const up = Number(it.unitPrice) || 0;
         const tp = Number(it.totalPrice) || 0;
         if (q <= 0 || up <= 0 || tp <= 0) continue;
         const skuKey = normSkuKey(it);
         const nameKey = normalizeOcrProductName(it.nameEn || it.nameZh);
-        const entry = { invoiceId: inv.id, price: up, date: cleanDate, ts };
+        const entry = { invoiceId: inv.id, price: up, date: cleanDate, ts, skuKey };
         if (skuKey) {
           const arr = entriesByItem.get(skuKey);
           if (arr) arr.push(entry);
@@ -438,19 +549,27 @@ export function buildAllInvoicesPriceAlertMap(
         continue;
       }
 
-      let priceCheckCount = 0;
-      let priceHikeCount = 0;
+      const activePriceHikes: ActivePriceHikeItemAlert[] = [];
+      const activeCheckPrices: ActiveCheckPriceItemAlert[] = [];
+      const activePriceHikeByIndex = new Map<number, ActivePriceHikeItemAlert>();
+      const activeCheckPriceByIndex = new Map<number, ActiveCheckPriceItemAlert>();
       let maxHikePercent = 0;
 
-      for (const item of inv.items) {
+      for (let idx = 0; idx < inv.items.length; idx += 1) {
+        const item = inv.items[idx];
         if (isNonProductLine(item)) continue;
         const skuKey = normSkuKey(item);
         const nameKey = normalizeOcrProductName(item.nameEn || item.nameZh);
         const skuEntries = skuKey ? entriesByItem.get(skuKey) : undefined;
-        const hasOtherSkuEntry = Boolean(
-          skuEntries?.some((e) => e.invoiceId !== inv.id),
+        const invRawDate = String(inv.date || '').trim();
+        const invTs =
+          invRawDate && invRawDate !== '—' ? Date.parse(invRawDate) || 0 : 0;
+        const hasPriorSkuEntry = Boolean(
+          skuEntries?.some(
+            (e) => e.invoiceId !== inv.id && !(invTs > 0 && e.ts > 0 && e.ts >= invTs),
+          ),
         );
-        const allEntries = hasOtherSkuEntry
+        const allEntries = hasPriorSkuEntry
           ? skuEntries
           : nameKey
             ? entriesByItem.get(nameKey)
@@ -458,14 +577,12 @@ export function buildAllInvoicesPriceAlertMap(
         let historyEntry: ItemPriceHistoryEntry | undefined;
 
         if (allEntries && allEntries.length > 0) {
-          const invRawDate = String(inv.date || '').trim();
-          const invTs =
-            invRawDate && invRawDate !== '—' ? Date.parse(invRawDate) || 0 : 0;
           const otherPrices: number[] = [];
           let latestOther: { price: number; date: string } | undefined;
           for (const e of allEntries) {
             if (e.invoiceId === inv.id) continue;
             if (invTs > 0 && e.ts > 0 && e.ts >= invTs) continue;
+            if (skuKey && e.skuKey && e.skuKey !== skuKey) continue;
             if (!latestOther) latestOther = { price: e.price, date: e.date };
             otherPrices.push(e.price);
           }
@@ -491,19 +608,43 @@ export function buildAllInvoicesPriceAlertMap(
             historyEntry,
             lang,
           });
-          if (checkDetails.flagged) priceCheckCount += 1;
+          if (checkDetails.flagged) {
+            const entry: ActiveCheckPriceItemAlert = {
+              itemIndex: idx,
+              skuKey,
+              nameKey,
+              reasons: checkDetails.reasons,
+            };
+            activeCheckPrices.push(entry);
+            activeCheckPriceByIndex.set(idx, entry);
+          }
         }
         if (!isItemAlertDismissed(inv, item, 'priceHike')) {
           const hikePct = getItemPriceHikePercent(item, historyEntry);
           if (hikePct > 0) {
-            priceHikeCount += 1;
+            const entry: ActivePriceHikeItemAlert = {
+              itemIndex: idx,
+              skuKey,
+              nameKey,
+              percent: hikePct,
+            };
+            activePriceHikes.push(entry);
+            activePriceHikeByIndex.set(idx, entry);
             if (hikePct > maxHikePercent) maxHikePercent = hikePct;
           }
         }
       }
 
-      if (priceCheckCount > 0 || priceHikeCount > 0) {
-        result.set(inv.id, { priceCheckCount, priceHikeCount, maxHikePercent });
+      if (activeCheckPrices.length > 0 || activePriceHikes.length > 0) {
+        result.set(inv.id, {
+          priceCheckCount: activeCheckPrices.length,
+          priceHikeCount: activePriceHikes.length,
+          maxHikePercent,
+          activePriceHikes,
+          activeCheckPrices,
+          activePriceHikeByIndex,
+          activeCheckPriceByIndex,
+        });
       }
     }
   });

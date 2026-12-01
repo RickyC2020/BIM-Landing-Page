@@ -8,27 +8,16 @@ import {
   normalizePaymentRef,
   type InvoiceRecord,
 } from '../services/portalService';
-import {
-  buildSupplierItemHistoryMap,
-  getItemPriceHikePercent,
-  getLineItemCheckDetails,
-  isItemAlertDismissed,
-  lookupItemPriceHistory,
-} from '../utils/priceCheck';
+import type { InvoicePriceAlertSummary } from '../utils/priceCheck';
 import { CheckPriceBadge } from './CheckPriceBadge';
 
 export interface LedgerRowProps {
   inv: InvoiceRecord;
-  allInvoices?: InvoiceRecord[];
   isExpanded: boolean;
   isToggling: boolean;
   isDuplicate: boolean;
   isRemovingDup: boolean;
-  rowAlerts?: {
-    priceHikeCount: number;
-    maxHikePercent: number;
-    priceCheckCount: number;
-  };
+  rowAlerts?: InvoicePriceAlertSummary;
   displayCurrency: string;
   usdRates: Record<string, number>;
   lang: Language;
@@ -55,7 +44,6 @@ export interface LedgerRowProps {
 
 export const LedgerRow = memo(function LedgerRow({
   inv,
-  allInvoices,
   isExpanded,
   isToggling,
   isDuplicate,
@@ -348,102 +336,85 @@ export const LedgerRow = memo(function LedgerRow({
                   <div className="text-right">{colLineTotalLabel}</div>
                 </div>
                 <div className="divide-y divide-[#F1F5F9]">
-                  {(() => {
-                    const itemHistoryByKey = buildSupplierItemHistoryMap(
-                      inv,
-                      allInvoices,
+                  {inv.items.map((item, idx) => {
+                    const primaryName =
+                      lang === 'zh'
+                        ? item.nameZh || item.nameEn
+                        : item.nameEn || item.nameZh;
+                    const resolvedSku = item.sku || item.itemCode || '';
+                    const activeCheck =
+                      rowAlerts?.activeCheckPriceByIndex.get(idx);
+                    const activeHike =
+                      rowAlerts?.activePriceHikeByIndex.get(idx);
+                    const showCheck = Boolean(activeCheck);
+                    const showHike = Boolean(
+                      activeHike && activeHike.percent > 0,
                     );
-                    return inv.items.map((item, idx) => {
-                      const primaryName =
-                        lang === 'zh'
-                          ? item.nameZh || item.nameEn
-                          : item.nameEn || item.nameZh;
-                      const resolvedSku = item.sku || item.itemCode || '';
-                      const historyEntry = lookupItemPriceHistory(
-                        item,
-                        itemHistoryByKey,
-                      );
-                      const checkDetails = getLineItemCheckDetails({
-                        item,
-                        currency: inv.currency,
-                        historyEntry,
-                        lang,
-                      });
-                      const hikePct = getItemPriceHikePercent(
-                        item,
-                        historyEntry,
-                      );
-                      const showCheck =
-                        !isItemAlertDismissed(inv, item, 'priceCheck') &&
-                        checkDetails.flagged;
-                      const showHike =
-                        !isItemAlertDismissed(inv, item, 'priceHike') &&
-                        hikePct > 0;
-                      return (
-                        <div
-                          key={`${inv.id}-item-${idx}`}
-                          className={`grid grid-cols-[115px_minmax(0,1fr)_80px_140px_140px] items-center gap-4 px-3 py-2 ${
-                            showCheck || showHike ? 'bg-amber-50/50' : ''
-                          }`}
-                        >
-                          <div className="min-w-0 text-left">
-                            {resolvedSku ? (
-                              <span className="inline-block max-w-full truncate rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#475569]">
-                                {resolvedSku}
-                              </span>
-                            ) : (
-                              <span className="font-mono text-[11px] text-[#94A3B8]">
-                                —
+                    const hikePct = activeHike?.percent ?? 0;
+                    return (
+                      <div
+                        key={`${inv.id}-item-${idx}`}
+                        className={`grid grid-cols-[115px_minmax(0,1fr)_80px_140px_140px] items-center gap-4 px-3 py-2 ${
+                          showCheck || showHike ? 'bg-amber-50/50' : ''
+                        }`}
+                      >
+                        <div className="min-w-0 text-left">
+                          {resolvedSku ? (
+                            <span className="inline-block max-w-full truncate rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#475569]">
+                              {resolvedSku}
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[11px] text-[#94A3B8]">
+                              —
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 text-left font-medium text-[#0F172A]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span>{primaryName}</span>
+                            {showHike && (
+                              <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-700">
+                                ▲ +{hikePct}%
                               </span>
                             )}
-                          </div>
-                          <div className="min-w-0 text-left font-medium text-[#0F172A]">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span>{primaryName}</span>
-                              {showHike && (
-                                <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-700">
-                                  ▲ +{hikePct}%
-                                </span>
-                              )}
-                              {showCheck && (
-                                <CheckPriceBadge
-                                  reasons={checkDetails.reasons}
-                                  lang={lang}
-                                />
-                              )}
-                            </div>
-                          </div>
-                          <div className="text-center font-mono text-[#64748B] tabular-nums">
-                            {item.quantity}
-                          </div>
-                          <div className="text-right font-mono text-[#64748B] tabular-nums">
-                            {displayCurrency}{' '}
-                            {convertCurrency(
-                              item.unitPrice,
-                              inv.currency,
-                              displayCurrency,
-                              usdRates,
-                            ).toLocaleString('en-US', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
-                          </div>
-                          <div className="text-right font-mono font-bold text-[#0F172A] tabular-nums">
-                            {displayCurrency}{' '}
-                            {convertCurrency(
-                              item.totalPrice,
-                              inv.currency,
-                              displayCurrency,
-                              usdRates,
-                            ).toLocaleString('en-US', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
+                            {showCheck && activeCheck && (
+                              <CheckPriceBadge
+                                reasons={activeCheck.reasons}
+                                lang={lang}
+                              />
+                            )}
                           </div>
                         </div>
-                      );
-                    });
-                  })()}
+                        <div className="text-center font-mono text-[#64748B] tabular-nums">
+                          {item.quantity}
+                        </div>
+                        <div className="text-right font-mono text-[#64748B] tabular-nums">
+                          {displayCurrency}{' '}
+                          {convertCurrency(
+                            item.unitPrice,
+                            inv.currency,
+                            displayCurrency,
+                            usdRates,
+                          ).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </div>
+                        <div className="text-right font-mono font-bold text-[#0F172A] tabular-nums">
+                          {displayCurrency}{' '}
+                          {convertCurrency(
+                            item.totalPrice,
+                            inv.currency,
+                            displayCurrency,
+                            usdRates,
+                          ).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

@@ -366,6 +366,7 @@ export function AdminDashboard({
   }, [searchQuery]);
   const [olderInvoices, setOlderInvoices] = useState<InvoiceRecord[]>([]);
   const [allAlertInvoices, setAllAlertInvoices] = useState<InvoiceRecord[]>([]);
+  const [visibleCount, setVisibleCount] = useState(25);
   const olderInvoicesRef = useRef<InvoiceRecord[]>([]);
   olderInvoicesRef.current = olderInvoices;
   const [openUnpaidInvoices, setOpenUnpaidInvoices] = useState<InvoiceRecord[]>([]);
@@ -691,7 +692,7 @@ export function AdminDashboard({
         if (lastDoc && olderInvoicesRef.current.length === 0) {
           lastVisibleDocRef.current = lastDoc;
         }
-        if (liveInvoices.length >= 25 && olderInvoicesRef.current.length === 0) {
+        if (liveInvoices.length >= 500 && olderInvoicesRef.current.length === 0) {
           setHasMoreOlderInvoices(true);
         }
         setData((prev) => {
@@ -1135,30 +1136,6 @@ export function AdminDashboard({
     [resolvedInvoices],
   );
 
-  const lastDupDiagSigRef = useRef('');
-  useEffect(() => {
-    const flagged = resolvedInvoices
-      .filter((inv) => duplicateInvoiceIds.has(inv.id))
-      .map((inv) => ({
-        id: inv.id,
-        clientId: (inv as { clientId?: string }).clientId ?? null,
-        invoiceNumber: inv.invoiceNumber || null,
-        supplier: inv.supplier || null,
-        total: inv.total,
-        isDuplicate: true,
-      }));
-    const sig = `${resolvedInvoices.length}|${flagged.map((f) => f.id).join(',')}`;
-    if (sig !== lastDupDiagSigRef.current) {
-      lastDupDiagSigRef.current = sig;
-      console.info('[DuplicateSyncDiag]', {
-        source: 'web',
-        totalActive: resolvedInvoices.length,
-        duplicateCount: flagged.length,
-        flagged,
-      });
-    }
-  }, [resolvedInvoices, duplicateInvoiceIds]);
-
   const handleConfirmDeleteInvoice = async () => {
     if (!deletingInvoice || deletingInvoiceSaving) return;
     const targetId = deletingInvoice.id;
@@ -1243,6 +1220,10 @@ export function AdminDashboard({
 
   const handleLoadOlderInvoices = async () => {
     if (loadingOlderInvoices || !data?.invoices?.length) return;
+    if (allAlertInvoices.length > 0 && filteredInvoices.length > visibleCount) {
+      setVisibleCount((prev) => prev + 25);
+      return;
+    }
     const currentList = data.invoices;
     const minCreatedMs = currentList.reduce((min, inv) => {
       const ms = inv.createdAtMs || 0;
@@ -1264,6 +1245,7 @@ export function AdminDashboard({
         lastVisibleDocRef.current = page.lastDoc;
       }
       setHasMoreOlderInvoices(page.hasMore);
+      setVisibleCount((prev) => prev + 25);
       if (page.invoices.length > 0) {
         const page1Ids = new Set(
           (liveInvoicesRef.current ?? []).map((it) => it.id),
@@ -1403,9 +1385,7 @@ export function AdminDashboard({
     };
 
     const sourceList =
-      statusFilter === 'priceHike' || statusFilter === 'priceCheck'
-        ? allInvoicesForAlerts
-        : resolvedInvoices;
+      allInvoicesForAlerts.length > 0 ? allInvoicesForAlerts : resolvedInvoices;
 
     const filtered = sourceList.filter((inv) => {
       const normalizedStatus = getNormalizedInvoiceStatus(inv);
@@ -1419,9 +1399,18 @@ export function AdminDashboard({
             : normalizedStatus === statusFilter);
       if (!matchesStatus) return false;
       if (!q) return true;
-      return (
+      if (
         inv.supplier.toLowerCase().includes(q) ||
         inv.invoiceNumber.toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      return inv.items.some(
+        (it) =>
+          (it.nameEn && it.nameEn.toLowerCase().includes(q)) ||
+          (it.nameZh && it.nameZh.toLowerCase().includes(q)) ||
+          (it.sku && it.sku.toLowerCase().includes(q)) ||
+          (it.itemCode && it.itemCode.toLowerCase().includes(q)),
       );
     });
 
@@ -1466,6 +1455,14 @@ export function AdminDashboard({
 
     return sorted;
   }, [data?.invoices, resolvedInvoices, allInvoicesForAlerts, priceAlertsByInvoiceId, debouncedSearchQuery, statusFilter, sortField, sortDirection]);
+
+  const displayedInvoices = useMemo(
+    () => filteredInvoices.slice(0, visibleCount),
+    [filteredInvoices, visibleCount],
+  );
+  const hasMoreRows =
+    filteredInvoices.length > visibleCount ||
+    (hasMoreOlderInvoices && allAlertInvoices.length === 0);
 
   const handleDismissInvoiceAlert = useCallback(
     async (inv: InvoiceRecord, alertType: 'priceHike' | 'priceCheck') => {
@@ -2482,11 +2479,10 @@ export function AdminDashboard({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
-                        {filteredInvoices.map((inv) => (
+                        {displayedInvoices.map((inv) => (
                           <LedgerRow
                             key={inv.id}
                             inv={inv}
-                            allInvoices={allInvoicesForAlerts}
                             isExpanded={Boolean(expandedInvoiceIds[inv.id])}
                             isToggling={Boolean(togglingPaidIds[inv.id])}
                             isDuplicate={duplicateInvoiceIds.has(inv.id)}
@@ -2520,7 +2516,7 @@ export function AdminDashboard({
                     </table>
                   )}
                 </div>
-                {hasMoreOlderInvoices && (
+                {hasMoreRows && (
                   <div className="mt-4 flex justify-center">
                     <button
                       type="button"

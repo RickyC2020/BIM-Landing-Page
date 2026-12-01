@@ -16,6 +16,7 @@ import {
 import {
   DEFAULT_MIN_MARKUP_PCT,
   calculateEstMinProfit,
+  normalizeInvoiceNumberDisplay,
   normalizePaymentRef,
   resolveEffectiveMarkupPercent,
   resolvePreTaxSubtotal,
@@ -340,7 +341,7 @@ export function InvoiceDetailModal({
               {c.title}
             </h3>
             <p className="mt-0.5 truncate font-mono text-xs text-[#64748B]">
-              {invoice.supplier} · {invoice.invoiceNumber}
+              {invoice.supplier} · {normalizeInvoiceNumberDisplay(invoice.invoiceNumber)}
             </p>
           </div>
           <button
@@ -580,7 +581,7 @@ export function InvoiceDetailModal({
                 <div>
                   <dt className="text-[#64748B]">{c.invoiceNo}</dt>
                   <dd className="mt-0.5 font-mono font-bold text-[#0F172A]">
-                    {invoice.invoiceNumber}
+                    {normalizeInvoiceNumberDisplay(invoice.invoiceNumber)}
                   </dd>
                 </div>
                 <div>
