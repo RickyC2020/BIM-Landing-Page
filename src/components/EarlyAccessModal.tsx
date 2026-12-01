@@ -214,7 +214,7 @@ export function EarlyAccessModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
@@ -228,7 +228,8 @@ export function EarlyAccessModal({
         }
       }}
     >
-      <div className="relative w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl">
+      <div className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
         <button
           type="button"
           onClick={registrationComplete ? handleContinueToPortal : handleResetAndClose}
@@ -481,6 +482,7 @@ export function EarlyAccessModal({
             </form>
           </>
         )}
+        </div>
       </div>
     </div>
   );

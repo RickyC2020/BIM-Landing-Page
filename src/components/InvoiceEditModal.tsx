@@ -466,7 +466,7 @@ export function InvoiceEditModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-invoice-modal-title"
@@ -475,12 +475,12 @@ export function InvoiceEditModal({
       }}
     >
       <div
-        className={`relative flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-[max-width,opacity] ${
+        className={`relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-[max-width,opacity] ${
           showScanPane ? 'max-w-6xl' : 'max-w-3xl'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
+        <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">
           <div className="min-w-0 flex-1">
             <h3
               id="edit-invoice-modal-title"
@@ -1069,7 +1069,7 @@ export function InvoiceEditModal({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
+          <div className="shrink-0 flex items-center justify-end gap-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">
             <button
               type="button"
               disabled={saving}

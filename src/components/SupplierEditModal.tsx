@@ -157,7 +157,7 @@ export function SupplierEditModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="supplier-edit-modal-title"
@@ -166,13 +166,13 @@ export function SupplierEditModal({
       }}
     >
       <div
-        className="relative flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
+        className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
+        <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">
           <h3
             id="supplier-edit-modal-title"
-            className="text-base font-bold text-[#0F172A]"
+            className="min-w-0 flex-1 truncate text-base font-bold text-[#0F172A]"
           >
             {isNew && !supplier.name ? s.modalAddTitle : s.modalEditTitle}
           </h3>
@@ -181,14 +181,14 @@ export function SupplierEditModal({
             disabled={saving}
             onClick={onClose}
             aria-label={s.cancelBtn}
-            className="rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#E2E8F0] hover:text-[#0F172A] cursor-pointer disabled:opacity-40"
+            className="shrink-0 rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#E2E8F0] hover:text-[#0F172A] cursor-pointer disabled:opacity-40"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 space-y-4 overflow-y-auto p-6">
+        <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-6">
             {error && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
                 {error}
@@ -361,7 +361,7 @@ export function SupplierEditModal({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">
             <div>
               {!isNew && supplier.id && (
                 <button

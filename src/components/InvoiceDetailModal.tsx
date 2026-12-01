@@ -321,7 +321,7 @@ export function InvoiceDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="invoice-viewer-title"
@@ -330,16 +330,16 @@ export function InvoiceDetailModal({
       }}
     >
       <div
-        className="relative flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
+        className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
-          <div>
+        <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">
+          <div className="min-w-0 flex-1">
             <h3 id="invoice-viewer-title" className="text-base font-bold text-[#0F172A]">
               {c.title}
             </h3>
-            <p className="mt-0.5 font-mono text-xs text-[#64748B]">
+            <p className="mt-0.5 truncate font-mono text-xs text-[#64748B]">
               {invoice.supplier} · {invoice.invoiceNumber}
             </p>
           </div>
@@ -347,14 +347,14 @@ export function InvoiceDetailModal({
             type="button"
             onClick={onClose}
             aria-label={c.close}
-            className="rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#E2E8F0] hover:text-[#0F172A] cursor-pointer"
+            className="shrink-0 rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#E2E8F0] hover:text-[#0F172A] cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Split View Content */}
-        <div className="grid flex-1 overflow-y-auto lg:grid-cols-12">
+        <div className="grid flex-1 min-h-0 overflow-y-auto overscroll-contain lg:grid-cols-12">
           {/* Left Pane: Scanned Invoice Image */}
           <div className="flex flex-col border-b border-[#E2E8F0] bg-[#F8FAFC] p-5 lg:col-span-6 lg:border-b-0 lg:border-r">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

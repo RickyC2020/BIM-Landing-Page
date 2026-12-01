@@ -57,7 +57,7 @@ export function PriceTiersModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-900/65 p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/65 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="price-tiers-modal-title"
@@ -66,23 +66,62 @@ export function PriceTiersModal({
       }}
     >
       <div
-        className="relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] shadow-2xl"
+        className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-white px-6 py-4">
-          <div>
-            <h3
-              id="price-tiers-modal-title"
-              className="text-base font-bold text-[#0F172A] sm:text-lg"
-            >
-              {m.title}
-            </h3>
-            <p className="mt-0.5 text-xs text-[#64748B]">{m.subtitle}</p>
+        <div className="shrink-0 border-b border-[#E2E8F0] bg-white px-4 py-3 sm:px-6 sm:py-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h3
+                id="price-tiers-modal-title"
+                className="text-base font-bold text-[#0F172A] sm:text-lg"
+              >
+                {m.title}
+              </h3>
+              <p className="mt-0.5 text-xs text-[#64748B]">{m.subtitle}</p>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-3">
+              {/* Billing Cycle Toggle (Desktop) */}
+              <div className="hidden sm:inline-flex items-center rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] p-1">
+                <button
+                  type="button"
+                  onClick={() => setBillingCycle('monthly')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    !isYearly
+                      ? 'bg-[#3B6E9C] text-white shadow-2xs'
+                      : 'text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  {t.pricing.billingMonthly}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingCycle('yearly')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    isYearly
+                      ? 'bg-[#3B6E9C] text-white shadow-2xs'
+                      : 'text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  {t.pricing.billingYearly}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={m.closeBtn}
+                className="shrink-0 rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* Billing Cycle Toggle */}
+          {/* Billing Cycle Toggle (Mobile) */}
+          <div className="mt-3 flex sm:hidden">
             <div className="inline-flex items-center rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] p-1">
               <button
                 type="button"
@@ -107,20 +146,11 @@ export function PriceTiersModal({
                 {t.pricing.billingYearly}
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={m.closeBtn}
-              className="rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
-            >
-              <X className="h-5 w-5" />
-            </button>
           </div>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
           {selectedPlan && (
             <div className="mb-5 flex items-start gap-3 rounded-xl border border-[#3B6E9C]/30 bg-[#EFF6FF] p-4 text-xs text-[#0F172A]">
               <Smartphone className="mt-0.5 h-5 w-5 shrink-0 text-[#3B6E9C]" />
@@ -254,7 +284,7 @@ export function PriceTiersModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-[#E2E8F0] bg-white px-6 py-3.5">
+        <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white px-4 py-3 sm:px-6 sm:py-4">
           <button
             type="button"
             onClick={onClose}

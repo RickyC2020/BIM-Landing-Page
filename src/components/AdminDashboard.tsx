@@ -2462,7 +2462,7 @@ export function AdminDashboard({
       {/* Profile & Account Modal */}
       {profileModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-labelledby="profile-modal-title"
@@ -2471,35 +2471,40 @@ export function AdminDashboard({
           }}
         >
           <div
-            className="relative flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] shadow-2xl"
+            className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-white px-6 py-4">
-              <div className="flex items-center gap-2.5">
-                <Store className="h-5 w-5 text-[#3B6E9C]" />
-                <div>
-                  <h3 id="profile-modal-title" className="text-base font-bold text-[#0F172A]">
-                    {settingsForm.businessName || c.profileModalTitle}
-                  </h3>
-                  <p className="text-xs text-[#64748B]">{settingsForm.businessEmail || user.email}</p>
+            <div className="shrink-0 border-b border-[#E2E8F0] bg-white px-4 py-3 sm:px-6 sm:py-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <Store className="h-5 w-5 shrink-0 text-[#3B6E9C]" />
+                  <div className="min-w-0 flex-1">
+                    <h3 id="profile-modal-title" className="truncate text-base font-bold text-[#0F172A]">
+                      {settingsForm.businessName || c.profileModalTitle}
+                    </h3>
+                    <p className="truncate text-xs text-[#64748B]">{settingsForm.businessEmail || user.email}</p>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <span className="hidden sm:inline-flex items-center whitespace-nowrap rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 font-mono text-[11px] font-semibold text-[#475569]">
+                    {l.exchangeRateLabel}: {formatExchangeRatePill(settingsForm.currency, usdRates)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onCloseProfileModal}
+                    aria-label="Close"
+                    className="shrink-0 rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-2.5">
-                <span className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 font-mono text-[11px] font-semibold text-[#475569]">
-                  {l.exchangeRateLabel}: {formatExchangeRatePill(settingsForm.currency, usdRates)}
-                </span>
-                <button
-                  type="button"
-                  onClick={onCloseProfileModal}
-                  aria-label="Close"
-                  className="rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
+              <span className="mt-2 inline-flex sm:hidden items-center whitespace-nowrap rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 font-mono text-[11px] font-semibold text-[#475569]">
+                {l.exchangeRateLabel}: {formatExchangeRatePill(settingsForm.currency, usdRates)}
+              </span>
             </div>
 
-            <div className="flex-1 space-y-6 overflow-y-auto p-6">
+            <div className="flex-1 min-h-0 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6">
               <div className="grid gap-6 lg:grid-cols-12">
                 {/* 1. Store Profile & Sync Settings */}
                 <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs lg:col-span-7">
@@ -2659,10 +2664,10 @@ export function AdminDashboard({
                 {/* 2. Plan & Usage */}
                 <div className="flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs lg:col-span-5">
                   <div>
-                    <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-4">
-                      <h2 className="text-base font-bold text-[#0F172A]">{c.planTitle}</h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-4">
+                      <h2 className="whitespace-nowrap text-base font-bold text-[#0F172A]">{c.planTitle}</h2>
                       <span
-                        className={`rounded-full px-3 py-1 text-xs font-bold ${tier === 'wholesale'
+                        className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold ${tier === 'wholesale'
                           ? 'bg-[#0F172A] text-white'
                           : tier === 'pro'
                             ? 'bg-[#3B6E9C] text-white'
@@ -2924,7 +2929,7 @@ export function AdminDashboard({
 
       {confirmPaidInvoice && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
@@ -2934,7 +2939,7 @@ export function AdminDashboard({
           }}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xl"
+            className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -3033,7 +3038,7 @@ export function AdminDashboard({
 
       {statusModalInvoice && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
@@ -3043,7 +3048,7 @@ export function AdminDashboard({
           }}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xl"
+            className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -3164,7 +3169,7 @@ export function AdminDashboard({
 
       {deletingInvoice && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
           onClick={() => {
@@ -3172,7 +3177,7 @@ export function AdminDashboard({
           }}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xl"
+            className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
