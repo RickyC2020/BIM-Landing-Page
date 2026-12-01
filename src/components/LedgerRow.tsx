@@ -1,0 +1,450 @@
+import { Fragment, memo } from 'react';
+import { ChevronDown, Eye, Pencil, Trash2, X } from 'lucide-react';
+import type { Language } from '../i18n/translations';
+import { convertCurrency } from '../services/currencyService';
+import {
+  formatDisplayDate,
+  normalizePaymentRef,
+  type InvoiceRecord,
+} from '../services/portalService';
+import {
+  buildSupplierItemHistoryMap,
+  getItemNormKey,
+  getItemPriceHikePercent,
+  getLineItemCheckDetails,
+} from '../utils/priceCheck';
+import { CheckPriceBadge } from './CheckPriceBadge';
+
+export interface LedgerRowProps {
+  inv: InvoiceRecord;
+  allInvoices?: InvoiceRecord[];
+  isExpanded: boolean;
+  isToggling: boolean;
+  isDuplicate: boolean;
+  isRemovingDup: boolean;
+  rowAlerts?: {
+    priceHikeCount: number;
+    maxHikePercent: number;
+    priceCheckCount: number;
+  };
+  displayCurrency: string;
+  usdRates: Record<string, number>;
+  lang: Language;
+  statusLabels: Record<'paid' | 'due' | 'overdue', string>;
+  markPaidBtnLabel: string;
+  editBtnLabel: string;
+  viewInvoiceBtnLabel: string;
+  itemsCountLabel: string;
+  noLineItemsLabel: string;
+  colDescriptionLabel: string;
+  colQtyLabel: string;
+  colUnitPriceLabel: string;
+  colLineTotalLabel: string;
+  onOpenDetail: (inv: InvoiceRecord) => void;
+  onOpenEdit: (inv: InvoiceRecord) => void;
+  onOpenStatus: (inv: InvoiceRecord) => void;
+  onOpenConfirmPaid: (inv: InvoiceRecord) => void;
+  onRequestDelete: (inv: InvoiceRecord) => void;
+  onToggleExpand: (id: string) => void;
+  onDismissAlert: (inv: InvoiceRecord, alertType: 'priceHike' | 'priceCheck') => void;
+  onRemoveDuplicate: (inv: InvoiceRecord) => void;
+}
+
+export const LedgerRow = memo(function LedgerRow({
+  inv,
+  allInvoices,
+  isExpanded,
+  isToggling,
+  isDuplicate,
+  isRemovingDup,
+  rowAlerts,
+  displayCurrency,
+  usdRates,
+  lang,
+  statusLabels,
+  markPaidBtnLabel,
+  editBtnLabel,
+  viewInvoiceBtnLabel,
+  itemsCountLabel,
+  noLineItemsLabel,
+  colDescriptionLabel,
+  colQtyLabel,
+  colUnitPriceLabel,
+  colLineTotalLabel,
+  onOpenDetail,
+  onOpenEdit,
+  onOpenStatus,
+  onOpenConfirmPaid,
+  onRequestDelete,
+  onToggleExpand,
+  onDismissAlert,
+  onRemoveDuplicate,
+}: LedgerRowProps) {
+  return (
+    <Fragment>
+      <tr
+        onClick={() => onOpenDetail(inv)}
+        className={`cursor-pointer transition-colors ${
+          isDuplicate
+            ? 'bg-amber-50/60 hover:bg-amber-50'
+            : 'hover:bg-[#F8FAFC]'
+        }`}
+      >
+        <td className="py-2.5 pl-3 pr-2 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
+          {formatDisplayDate(inv.date)}
+        </td>
+        <td className="py-2.5 px-2 text-left font-semibold text-[#0F172A]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span>{inv.supplier}</span>
+            {isDuplicate && (
+              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                {lang === 'zh' ? '重复' : 'Duplicate'}
+              </span>
+            )}
+            {(inv.hasCreditNote || (inv.creditAmount ?? 0) > 0) && (
+              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700 tabular-nums">
+                {lang === 'zh' ? '贷项通知单' : 'Credit Note'}
+                {(inv.creditAmount ?? 0) > 0
+                  ? ` · -${displayCurrency} ${convertCurrency(
+                      inv.creditAmount || 0,
+                      inv.currency,
+                      displayCurrency,
+                      usdRates,
+                    ).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}`
+                  : ''}
+              </span>
+            )}
+            {rowAlerts && rowAlerts.priceHikeCount > 0 && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 tabular-nums">
+                <span>
+                  ▲ +{rowAlerts.maxHikePercent}%
+                  {rowAlerts.priceHikeCount > 1
+                    ? ` (${rowAlerts.priceHikeCount})`
+                    : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDismissAlert(inv, 'priceHike');
+                  }}
+                  title={
+                    lang === 'zh' ? '忽略涨价提醒' : 'Dismiss price hike alert'
+                  }
+                  aria-label="Dismiss price hike alert"
+                  className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-rose-600 transition-colors hover:bg-rose-200/70 hover:text-rose-900 cursor-pointer"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            )}
+            {rowAlerts && rowAlerts.priceCheckCount > 0 && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums">
+                <span>
+                  {lang === 'zh' ? '⚠️ 核对单价' : '⚠️ Check price'}
+                  {rowAlerts.priceCheckCount > 1
+                    ? ` (${rowAlerts.priceCheckCount})`
+                    : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDismissAlert(inv, 'priceCheck');
+                  }}
+                  title={
+                    lang === 'zh'
+                      ? '忽略核对提醒'
+                      : 'Dismiss price check alert'
+                  }
+                  aria-label="Dismiss price check alert"
+                  className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-amber-700 transition-colors hover:bg-amber-200/70 hover:text-amber-950 cursor-pointer"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            )}
+            {isDuplicate && (
+              <button
+                type="button"
+                disabled={isRemovingDup}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemoveDuplicate(inv);
+                }}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-bold text-rose-700 transition-colors hover:bg-rose-50 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="h-2.5 w-2.5 shrink-0" />
+                <span>
+                  {isRemovingDup
+                    ? lang === 'zh'
+                      ? '删除中...'
+                      : 'Removing...'
+                    : lang === 'zh'
+                      ? '删除重复'
+                      : 'Remove Duplicate'}
+                </span>
+              </button>
+            )}
+          </div>
+        </td>
+        <td className="py-2.5 px-2 text-left font-mono text-[#475569]">
+          <span>{inv.invoiceNumber}</span>
+          {inv.isDuplicate && (
+            <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+              {lang === 'zh' ? '重复' : 'Duplicate'}
+            </span>
+          )}
+        </td>
+        <td className="py-2.5 px-2 text-left">
+          <div className="flex items-center gap-1.5">
+            {inv.status === 'paid' ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenStatus(inv);
+                }}
+                title="Click to update payment status or Payment Ref#"
+                className="inline-flex min-w-[58px] items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-center text-[10px] font-bold text-emerald-700 transition-colors hover:border-emerald-300 hover:bg-emerald-100 cursor-pointer"
+              >
+                {statusLabels[inv.status]}
+              </button>
+            ) : (
+              <>
+                <span
+                  className={`inline-flex min-w-[58px] items-center justify-center rounded-full border px-2 py-0.5 text-center text-[10px] font-bold ${
+                    inv.status === 'due'
+                      ? 'border-amber-200 bg-amber-50 text-amber-700'
+                      : 'border-rose-200 bg-rose-50 text-rose-700'
+                  }`}
+                >
+                  {statusLabels[inv.status]}
+                </span>
+                <button
+                  type="button"
+                  disabled={isToggling}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenConfirmPaid(inv);
+                  }}
+                  className="inline-flex h-6.5 items-center justify-center rounded-md border border-emerald-200 bg-white px-2 text-[10px] font-semibold whitespace-nowrap text-emerald-700 transition-colors hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
+                >
+                  {markPaidBtnLabel}
+                </button>
+              </>
+            )}
+          </div>
+        </td>
+        <td className="py-2.5 px-2 text-left font-mono text-[#475569] tabular-nums whitespace-nowrap">
+          <span className="inline-block max-w-[96px] truncate align-bottom">
+            {normalizePaymentRef(inv.paymentConfirmationNumber) || '—'}
+          </span>
+        </td>
+        <td className="py-2.5 px-2 text-left text-[11px] font-medium text-[#475569] whitespace-nowrap">
+          <span className="inline-block max-w-[110px] truncate align-bottom">
+            {inv.scannedByActor?.trim() || '—'}
+          </span>
+        </td>
+        <td className="py-2.5 px-2 text-left font-mono font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
+          {displayCurrency}{' '}
+          {convertCurrency(
+            inv.total,
+            inv.currency,
+            displayCurrency,
+            usdRates,
+          ).toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}
+        </td>
+        <td className="py-2.5 px-1.5 text-left whitespace-nowrap">
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenEdit(inv);
+              }}
+              aria-label={editBtnLabel}
+              title={editBtnLabel}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] transition-colors hover:border-[#0F172A] hover:text-[#0F172A] cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5 shrink-0" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRequestDelete(inv);
+              }}
+              aria-label={lang === 'zh' ? '删除发票' : 'Delete invoice'}
+              title={lang === 'zh' ? '删除发票' : 'Delete invoice'}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#64748B] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+            </button>
+          </div>
+        </td>
+        <td className="py-2.5 px-1.5 text-left whitespace-nowrap">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenDetail(inv);
+            }}
+            className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 text-[11px] font-semibold text-[#3B6E9C] whitespace-nowrap transition-colors hover:border-[#3B6E9C] hover:bg-[#F0F9FF] cursor-pointer"
+          >
+            <Eye className="h-3 w-3 shrink-0" />
+            <span>{viewInvoiceBtnLabel}</span>
+          </button>
+        </td>
+        <td className="py-2.5 pl-1.5 pr-3 text-left whitespace-nowrap">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleExpand(inv.id);
+            }}
+            aria-expanded={isExpanded}
+            aria-label={`${itemsCountLabel} (${inv.items.length})`}
+            className={`inline-flex h-7 min-w-[46px] shrink-0 items-center justify-between gap-1 rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              isExpanded
+                ? 'border-[#3B6E9C] bg-[#F0F9FF] text-[#3B6E9C]'
+                : 'border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#3B6E9C] hover:text-[#3B6E9C]'
+            }`}
+          >
+            <span className="font-mono tabular-nums">{inv.items.length}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                isExpanded ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        </td>
+      </tr>
+
+      {isExpanded && (
+        <tr className="bg-[#F8FAFC]/80">
+          <td colSpan={10} className="px-4 py-3">
+            {inv.items.length === 0 ? (
+              <p className="py-2 text-center text-xs text-[#64748B]">
+                {noLineItemsLabel}
+              </p>
+            ) : (
+              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F8FAFC] text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
+                    <tr className="border-b border-[#E2E8F0]">
+                      <th className="px-3 py-2 text-left">
+                        {colDescriptionLabel}
+                      </th>
+                      <th className="px-3 py-2 text-left">{colQtyLabel}</th>
+                      <th className="px-3 py-2 text-left">
+                        {colUnitPriceLabel}
+                      </th>
+                      <th className="px-3 py-2 text-left">
+                        {colLineTotalLabel}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F5F9]">
+                    {(() => {
+                      const itemHistoryByKey = buildSupplierItemHistoryMap(
+                        inv,
+                        allInvoices,
+                      );
+                      return inv.items.map((item, idx) => {
+                        const primaryName =
+                          lang === 'zh'
+                            ? item.nameZh || item.nameEn
+                            : item.nameEn || item.nameZh;
+                        const normKey = getItemNormKey(item);
+                        const historyEntry = normKey
+                          ? itemHistoryByKey.get(normKey)
+                          : undefined;
+                        const checkDetails = getLineItemCheckDetails({
+                          item,
+                          currency: inv.currency,
+                          historyEntry,
+                          lang,
+                        });
+                        const hikePct = getItemPriceHikePercent(
+                          item,
+                          historyEntry,
+                        );
+                        const showCheck =
+                          !inv.priceCheckDismissed && checkDetails.flagged;
+                        const showHike = !inv.priceHikeDismissed && hikePct > 0;
+                        return (
+                          <tr
+                            key={`${inv.id}-item-${idx}`}
+                            className={
+                              showCheck || showHike ? 'bg-amber-50/50' : undefined
+                            }
+                          >
+                            <td className="px-3 py-2 font-medium text-[#0F172A]">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span>{primaryName}</span>
+                                {item.itemCode && (
+                                  <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#64748B]">
+                                    {item.itemCode}
+                                  </span>
+                                )}
+                                {showHike && (
+                                  <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-700">
+                                    ▲ +{hikePct}%
+                                  </span>
+                                )}
+                                {showCheck && (
+                                  <CheckPriceBadge
+                                    reasons={checkDetails.reasons}
+                                    lang={lang}
+                                  />
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono text-[#64748B] tabular-nums">
+                              {item.quantity}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono text-[#64748B] tabular-nums">
+                              {displayCurrency}{' '}
+                              {convertCurrency(
+                                item.unitPrice,
+                                inv.currency,
+                                displayCurrency,
+                                usdRates,
+                              ).toLocaleString('en-US', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-bold text-[#0F172A] tabular-nums">
+                              {displayCurrency}{' '}
+                              {convertCurrency(
+                                item.totalPrice,
+                                inv.currency,
+                                displayCurrency,
+                                usdRates,
+                              ).toLocaleString('en-US', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                            </td>
+                          </tr>
+                        );
+                      });
+                    })()}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </td>
+        </tr>
+      )}
+    </Fragment>
+  );
+});
