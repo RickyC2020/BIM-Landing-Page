@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronDown,
@@ -13,11 +14,11 @@ import {
   LogOut,
   Plus,
   RefreshCw,
-  Save,
   Search,
   ShieldAlert,
   Store,
   Trash2,
+  TrendingUp,
   Upload,
   X,
 } from 'lucide-react';
@@ -35,15 +36,14 @@ import {
   getCachedUsdRates,
 } from '../services/currencyService';
 import {
-  DEFAULT_MIN_MARKUP_PCT,
   TIER_LIMITS,
   buildSupplierTermsMap,
-  cleanupLegacyImageDataUrls,
   deleteInvoiceRecord,
   dismissInvoicePriceAlert,
   downloadPdfStatement,
   exportInvoicesCsv,
   exportQuickBooksCsv,
+  fetchAllStoreReceiptsForAlerts,
   fetchOlderReceiptsPage,
   fetchOpenUnpaidReceipts,
   fetchReceiptDetails,
@@ -134,8 +134,8 @@ const portalCopy = {
     currencyLabel: 'Default Currency',
     taxRateLabel: 'Local Tax Rate (%)',
     languageLabel: 'Default Language',
-    saveSettingsBtn: 'Save Settings',
-    savedBadge: 'Saved to Cloud ✓',
+    saveSettingsBtn: 'Save',
+    savedBadge: 'Store profile saved',
     planTitle: 'Plan & Usage',
     tierNames: {
       starter: 'Starter',
@@ -159,7 +159,7 @@ const portalCopy = {
     statusRevoked: 'Revoked',
     ledgerTitle: 'Ledger & Accountant Exports',
     searchPlaceholder: 'Search supplier or invoice #…',
-    filters: ['All', 'Paid', 'Due', 'Overdue'],
+    filters: ['All', 'Overdue', 'Due', 'Paid'],
     pdfBtn: 'Download PDF Statement',
     csvBtn: 'Export CSV',
     csvWholesaleOnly: 'Wholesale Tier',
@@ -207,8 +207,8 @@ const portalCopy = {
     currencyLabel: '默认货币',
     taxRateLabel: '本地税率 (%)',
     languageLabel: '默认语言',
-    saveSettingsBtn: '保存设置',
-    savedBadge: '已同步至云端 ✓',
+    saveSettingsBtn: '保存',
+    savedBadge: '门店资料已保存',
     planTitle: '套餐与用量',
     tierNames: {
       starter: '入门免费版',
@@ -232,7 +232,7 @@ const portalCopy = {
     statusRevoked: '已撤销',
     ledgerTitle: '发票账本与会计导出',
     searchPlaceholder: '搜索供应商或发票号…',
-    filters: ['全部', '已付', '待付', '已逾期'],
+    filters: ['全部', '已逾期', '待付', '已付'],
     pdfBtn: '下载 PDF 对账单',
     csvBtn: '导出 CSV / Excel',
     csvWholesaleOnly: '批发版专属',
@@ -279,12 +279,46 @@ export function AdminDashboard({
     businessEmail: user.email || '',
     currency: 'JMD',
     defaultTaxRate: '15',
-    defaultMinMarkupPercent: String(DEFAULT_MIN_MARKUP_PCT),
+    defaultMinMarkupPercent: '25',
     language: lang,
   });
-  const savedMinMarkupRef = useRef<number>(DEFAULT_MIN_MARKUP_PCT);
+  const resolvedStoreNameRef = useRef<string>(user.displayName?.trim() || '');
+  const hasEditedStoreNameRef = useRef(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const settingsSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (profileModalOpen) {
+      hasEditedStoreNameRef.current = false;
+      setSettingsSaved(false);
+      setSettingsError(null);
+      if (resolvedStoreNameRef.current) {
+        setSettingsForm((prev) =>
+          prev.businessName.trim()
+            ? prev
+            : { ...prev, businessName: resolvedStoreNameRef.current },
+        );
+      }
+    }
+  }, [profileModalOpen]);
+
+  const updateSettingsField = <K extends keyof StoreSettings>(
+    field: K,
+    value: StoreSettings[K],
+  ) => {
+    if (field === 'businessName') {
+      hasEditedStoreNameRef.current = true;
+    }
+    if (settingsSavedTimerRef.current) {
+      clearTimeout(settingsSavedTimerRef.current);
+      settingsSavedTimerRef.current = null;
+    }
+    setSettingsSaved(false);
+    setSettingsError(null);
+    setSettingsForm((p) => ({ ...p, [field]: value }));
+  };
 
   const [isUpdatingStaffCodes, setIsUpdatingStaffCodes] = useState(false);
   const [staffCodeError, setStaffCodeError] = useState<string | null>(null);
@@ -331,6 +365,7 @@ export function AdminDashboard({
     return () => clearTimeout(timer);
   }, [searchQuery]);
   const [olderInvoices, setOlderInvoices] = useState<InvoiceRecord[]>([]);
+  const [allAlertInvoices, setAllAlertInvoices] = useState<InvoiceRecord[]>([]);
   const olderInvoicesRef = useRef<InvoiceRecord[]>([]);
   olderInvoicesRef.current = olderInvoices;
   const [openUnpaidInvoices, setOpenUnpaidInvoices] = useState<InvoiceRecord[]>([]);
@@ -342,7 +377,7 @@ export function AdminDashboard({
   const [loadingOlderInvoices, setLoadingOlderInvoices] = useState(false);
   const lastVisibleDocRef = useRef<QueryDocumentSnapshot | null>(null);
   const [statusFilter, setStatusFilter] = useState<
-    'all' | 'paid' | 'due' | 'overdue' | 'duplicates'
+    'all' | 'overdue' | 'due' | 'paid' | 'priceHike' | 'priceCheck'
   >('all');
   const [removingDuplicateIds, setRemovingDuplicateIds] = useState<Record<string, boolean>>({});
   const [sortField, setSortField] = useState<'date' | 'dateAdded' | 'supplier'>('date');
@@ -361,8 +396,6 @@ export function AdminDashboard({
   const [savingStatusModal, setSavingStatusModal] = useState(false);
   const [deletingInvoice, setDeletingInvoice] = useState<InvoiceRecord | null>(null);
   const [deletingInvoiceSaving, setDeletingInvoiceSaving] = useState(false);
-  const [cleaningLegacyImages, setCleaningLegacyImages] = useState(false);
-  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -614,14 +647,19 @@ export function AdminDashboard({
       } catch {
         // Ignore storage errors
       }
-      setSettingsForm(res.settings);
-      const loadedMarkup = Number(res.settings.defaultMinMarkupPercent);
-      savedMinMarkupRef.current =
-        Number.isFinite(loadedMarkup) && loadedMarkup >= 0
-          ? loadedMarkup
-          : DEFAULT_MIN_MARKUP_PCT;
-      if (res.settings.businessName && onStoreNameLoaded) {
-        onStoreNameLoaded(res.settings.businessName);
+      const resolvedName =
+        res.settings.businessName.trim() || user.displayName?.trim() || '';
+      if (resolvedName) {
+        resolvedStoreNameRef.current = resolvedName;
+      }
+      setSettingsForm((prev) => ({
+        ...res.settings,
+        businessName: hasEditedStoreNameRef.current
+          ? prev.businessName
+          : resolvedName || prev.businessName,
+      }));
+      if (resolvedName && onStoreNameLoaded) {
+        onStoreNameLoaded(resolvedName);
       }
     } catch {
       // Ensure skeleton loader clears even if initial fetch fails
@@ -696,23 +734,19 @@ export function AdminDashboard({
                 if (!isPortalSigningOut()) setFallbackSavedCount(cnt);
               })
               .catch(() => { });
-            const pct = Number(settingsForm.defaultMinMarkupPercent);
-            void recalculateStoreStats(
-              user.uid,
-              Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
-            ).catch(() => { });
+            void recalculateStoreStats(user.uid).catch(() => { });
           } else if (stats) {
             autoBackfilledStatsRef.current = user.uid;
             void fetchStoreReceiptsCountFallback(user.uid)
               .then((serverCount) => {
                 if (isPortalSigningOut()) return;
                 setFallbackSavedCount(serverCount);
-                if (serverCount > stats.totalInvoicesCount) {
-                  const pct = Number(settingsForm.defaultMinMarkupPercent);
-                  void recalculateStoreStats(
-                    user.uid,
-                    Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
-                  ).catch(() => { });
+                if (serverCount > stats.totalInvoicesCount || stats.needsBackfill) {
+                  void recalculateStoreStats(user.uid)
+                    .then((updated) => {
+                      if (!isPortalSigningOut()) setStoreStats(updated);
+                    })
+                    .catch(() => { });
                 }
               })
               .catch(() => { });
@@ -744,6 +778,13 @@ export function AdminDashboard({
     }).then((unpaid) => {
       if (!disposed && !isPortalSigningOut()) {
         setOpenUnpaidInvoices(unpaid);
+      }
+    });
+    fetchAllStoreReceiptsForAlerts(user.uid, {
+      defaultCurrency: currencyRef.current,
+    }).then((allForAlerts) => {
+      if (!disposed && !isPortalSigningOut()) {
+        setAllAlertInvoices(allForAlerts);
       }
     });
     const unsubscribePaused = subscribeToPausedRestockItems(user.uid, (items) => {
@@ -916,25 +957,32 @@ export function AdminDashboard({
   ]);
 
   const handleSaveSettings = async () => {
+    if (savingSettings) return;
+    if (settingsSavedTimerRef.current) {
+      clearTimeout(settingsSavedTimerRef.current);
+      settingsSavedTimerRef.current = null;
+    }
     setSavingSettings(true);
     setSettingsSaved(false);
+    setSettingsError(null);
     try {
-      const parsedMarkup = Number(settingsForm.defaultMinMarkupPercent);
-      const nextMarkupPct =
-        Number.isFinite(parsedMarkup) && parsedMarkup >= 0
-          ? parsedMarkup
-          : DEFAULT_MIN_MARKUP_PCT;
+      const safeBusinessName =
+        settingsForm.businessName.trim() ||
+        (!hasEditedStoreNameRef.current ? resolvedStoreNameRef.current : '');
       const normalizedSettings: StoreSettings = {
         ...settingsForm,
-        defaultMinMarkupPercent: String(nextMarkupPct),
+        businessName: safeBusinessName,
       };
-      setSettingsForm(normalizedSettings);
-      await saveStoreSettings(user.uid, normalizedSettings);
-      if (nextMarkupPct !== savedMinMarkupRef.current) {
-        savedMinMarkupRef.current = nextMarkupPct;
-        const updated = await recalculateStoreStats(user.uid, nextMarkupPct);
-        setStoreStats(updated);
+      if (safeBusinessName) {
+        resolvedStoreNameRef.current = safeBusinessName;
       }
+      setSettingsForm(normalizedSettings);
+
+      await Promise.all([
+        saveStoreSettings(user.uid, normalizedSettings),
+        new Promise((resolve) => setTimeout(resolve, 400)),
+      ]);
+
       if (settingsForm.businessName && onStoreNameLoaded) {
         onStoreNameLoaded(settingsForm.businessName);
       }
@@ -942,7 +990,19 @@ export function AdminDashboard({
         onToggleLang(settingsForm.language);
       }
       setSettingsSaved(true);
-      setTimeout(() => setSettingsSaved(false), 2600);
+      settingsSavedTimerRef.current = setTimeout(() => {
+        setSettingsSaved(false);
+        settingsSavedTimerRef.current = null;
+      }, 3500);
+    } catch (err) {
+      console.error('[Settings] Failed to save store settings:', err);
+      setSettingsError(
+        err instanceof Error
+          ? err.message
+          : lang === 'zh'
+            ? '保存设置失败，请重试。'
+            : 'Failed to save settings. Please try again.',
+      );
     } finally {
       setSavingSettings(false);
     }
@@ -1298,6 +1358,41 @@ export function AdminDashboard({
     }
   };
 
+  const allInvoicesForAlerts = useMemo(() => {
+    const now = new Date();
+    const todayStartMs = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+    ).getTime();
+    const byId = new Map<string, InvoiceRecord>();
+    for (const inv of allAlertInvoices) {
+      byId.set(inv.id, {
+        ...inv,
+        scannedByActor: resolveInvoiceScannedByDisplay(inv, staffCodeLabels),
+        status: resolveEffectiveInvoiceStatus(inv, supplierTermsByKey, todayStartMs),
+      });
+    }
+    for (const inv of resolvedInvoices) {
+      byId.set(inv.id, inv);
+    }
+    return Array.from(byId.values());
+  }, [allAlertInvoices, resolvedInvoices, staffCodeLabels, supplierTermsByKey]);
+
+  const priceAlertsByInvoiceId = useMemo(() => {
+    return buildAllInvoicesPriceAlertMap(allInvoicesForAlerts, lang);
+  }, [allInvoicesForAlerts, lang]);
+
+  const { totalPriceHikeAlerts, totalPriceCheckAlerts } = useMemo(() => {
+    let priceHike = 0;
+    let priceCheck = 0;
+    priceAlertsByInvoiceId.forEach((summary) => {
+      priceHike += summary.priceHikeCount;
+      priceCheck += summary.priceCheckCount;
+    });
+    return { totalPriceHikeAlerts: priceHike, totalPriceCheckAlerts: priceCheck };
+  }, [priceAlertsByInvoiceId]);
+
   const filteredInvoices = useMemo(() => {
     if (!data?.invoices) return [];
     const q = debouncedSearchQuery.trim().toLowerCase();
@@ -1307,13 +1402,21 @@ export function AdminDashboard({
       return Number.isNaN(parsed) ? 0 : parsed;
     };
 
-    const filtered = resolvedInvoices.filter((inv) => {
+    const sourceList =
+      statusFilter === 'priceHike' || statusFilter === 'priceCheck'
+        ? allInvoicesForAlerts
+        : resolvedInvoices;
+
+    const filtered = sourceList.filter((inv) => {
       const normalizedStatus = getNormalizedInvoiceStatus(inv);
+      const alertSummary = priceAlertsByInvoiceId.get(inv.id);
       const matchesStatus =
         statusFilter === 'all' ||
-        (statusFilter === 'duplicates'
-          ? duplicateInvoiceIds.has(inv.id)
-          : normalizedStatus === statusFilter);
+        (statusFilter === 'priceHike'
+          ? (alertSummary?.priceHikeCount ?? 0) > 0
+          : statusFilter === 'priceCheck'
+            ? (alertSummary?.priceCheckCount ?? 0) > 0
+            : normalizedStatus === statusFilter);
       if (!matchesStatus) return false;
       if (!q) return true;
       return (
@@ -1362,11 +1465,7 @@ export function AdminDashboard({
     });
 
     return sorted;
-  }, [data?.invoices, resolvedInvoices, duplicateInvoiceIds, debouncedSearchQuery, statusFilter, sortField, sortDirection]);
-
-  const priceAlertsByInvoiceId = useMemo(() => {
-    return buildAllInvoicesPriceAlertMap(data?.invoices, lang);
-  }, [data?.invoices, lang]);
+  }, [data?.invoices, resolvedInvoices, allInvoicesForAlerts, priceAlertsByInvoiceId, debouncedSearchQuery, statusFilter, sortField, sortDirection]);
 
   const handleDismissInvoiceAlert = useCallback(
     async (inv: InvoiceRecord, alertType: 'priceHike' | 'priceCheck') => {
@@ -1383,6 +1482,9 @@ export function AdminDashboard({
               ),
             }
           : prev,
+      );
+      setAllAlertInvoices((prev) =>
+        prev.map((item) => (item.id === inv.id ? { ...item, ...patch } : item)),
       );
       try {
         await dismissInvoicePriceAlert(inv.id, alertType);
@@ -1417,7 +1519,6 @@ export function AdminDashboard({
     let dueSoonAmount = 0;
     let dueSoonCount = 0;
     let unpaidCount = 0;
-    let estimatedMinGrossProfit = 0;
 
     for (const inv of allInvoices) {
       const normalizedStatus = getNormalizedInvoiceStatus(inv);
@@ -1440,14 +1541,6 @@ export function AdminDashboard({
       if (normalizedStatus !== 'paid') {
         unpaidCount += 1;
       }
-
-      const subtotalVal = convertCurrency(
-        Number(inv.subtotal ?? Math.max(0, (Number(inv.total) || 0) - (Number(inv.taxAmount) || 0))) || 0,
-        inv.currency,
-        settingsForm.currency,
-        usdRates,
-      );
-      estimatedMinGrossProfit += subtotalVal * (DEFAULT_MIN_MARKUP_PCT / 100);
     }
 
     if (storeStats) {
@@ -1458,8 +1551,6 @@ export function AdminDashboard({
         overdueCount: storeStats.overdueCount,
         dueSoonAmount: storeStats.dueWithin7DaysTotal,
         dueSoonCount: storeStats.dueWithin7DaysCount,
-        estimatedMinGrossProfit: storeStats.estimatedMinGrossProfit,
-        minMarkupPct: storeStats.minMarkupPct || DEFAULT_MIN_MARKUP_PCT,
       };
     }
 
@@ -1470,8 +1561,6 @@ export function AdminDashboard({
       overdueCount,
       dueSoonAmount,
       dueSoonCount,
-      estimatedMinGrossProfit,
-      minMarkupPct: DEFAULT_MIN_MARKUP_PCT,
     };
   }, [kpiInvoices, storeStats, fallbackSavedCount, supplierTermsByKey, settingsForm.currency, usdRates]);
 
@@ -1486,29 +1575,20 @@ export function AdminDashboard({
     }
     if (resolvedInvoices.length > storeStats.totalInvoicesCount) {
       autoBackfilledStatsRef.current = user.uid;
-      const pct = Number(settingsForm.defaultMinMarkupPercent);
-      void recalculateStoreStats(
-        user.uid,
-        Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
-      ).catch(() => { });
+      void recalculateStoreStats(user.uid).catch(() => { });
     }
   }, [
     user?.uid,
     storeStats,
     resolvedInvoices.length,
     recalculatingKpis,
-    settingsForm.defaultMinMarkupPercent,
   ]);
 
   const handleRecalculateKpis = async () => {
     if (!user?.uid || recalculatingKpis) return;
     setRecalculatingKpis(true);
     try {
-      const pct = Number(settingsForm.defaultMinMarkupPercent);
-      const updated = await recalculateStoreStats(
-        user.uid,
-        Number.isFinite(pct) && pct >= 0 ? pct : DEFAULT_MIN_MARKUP_PCT,
-      );
+      const updated = await recalculateStoreStats(user.uid);
       setStoreStats(updated);
     } catch (err) {
       setLedgerError(
@@ -2029,7 +2109,7 @@ export function AdminDashboard({
                         : 'Recalculate KPIs'}
                   </button>
                 </div>
-                <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -2121,24 +2201,6 @@ export function AdminDashboard({
                       })}
                     </p>
                   </button>
-
-                  <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-3 text-left">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-semibold text-emerald-800">
-                        {lang === 'zh' ? '预计最低毛利' : 'Est. Min Gross Profit'}
-                      </p>
-                      <span className="whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 tabular-nums">
-                        {ledgerMetrics.minMarkupPct}% {lang === 'zh' ? '加价率' : 'markup'}
-                      </span>
-                    </div>
-                    <p className="mt-1 whitespace-nowrap font-mono text-base font-extrabold text-emerald-950 tabular-nums">
-                      {settingsForm.currency}{' '}
-                      {ledgerMetrics.estimatedMinGrossProfit.toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </p>
-                  </div>
                 </div>
 
                 {ledgerError && (
@@ -2161,13 +2223,13 @@ export function AdminDashboard({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex flex-wrap gap-1.5">
-                      {(['all', 'paid', 'due', 'overdue'] as const).map((status, idx) => (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(['all', 'overdue', 'due', 'paid'] as const).map((status, idx) => (
                         <button
                           key={status}
                           type="button"
                           onClick={() => setStatusFilter(status)}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${statusFilter === status
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === status
                             ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
                             : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A]'
                             }`}
@@ -2177,28 +2239,51 @@ export function AdminDashboard({
                       ))}
                       <button
                         type="button"
-                        onClick={() => {
-                          setSearchQuery('');
-                          setStatusFilter('duplicates');
-                        }}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${statusFilter === 'duplicates'
-                          ? 'border-amber-500 bg-amber-500 text-white'
-                          : duplicateInvoiceIds.size > 0
-                            ? 'border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100'
-                            : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A]'
+                        onClick={() =>
+                          setStatusFilter((prev) =>
+                            prev === 'priceHike' ? 'all' : 'priceHike',
+                          )
+                        }
+                        title={lang === 'zh' ? '涨价提醒' : 'Price Hike Alerts'}
+                        aria-label={lang === 'zh' ? '涨价提醒' : 'Price Hike Alerts'}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === 'priceHike'
+                          ? 'border-red-600 bg-red-600 text-white'
+                          : 'border-red-200 bg-red-100 text-red-700 hover:bg-red-200/70'
                           }`}
                       >
-                        <span>{lang === 'zh' ? '重复发票' : 'Duplicates'}</span>
-                        {duplicateInvoiceIds.size > 0 && (
-                          <span
-                            className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] tabular-nums ${statusFilter === 'duplicates'
-                              ? 'bg-white/25 text-white'
-                              : 'bg-amber-200/80 text-amber-900'
-                              }`}
-                          >
-                            {duplicateInvoiceIds.size}
-                          </span>
-                        )}
+                        <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${statusFilter === 'priceHike'
+                            ? 'bg-white/25 text-white'
+                            : 'bg-red-200/80 text-red-800'
+                            }`}
+                        >
+                          {totalPriceHikeAlerts}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStatusFilter((prev) =>
+                            prev === 'priceCheck' ? 'all' : 'priceCheck',
+                          )
+                        }
+                        title={lang === 'zh' ? '核对单价提醒' : 'Check Price Alerts'}
+                        aria-label={lang === 'zh' ? '核对单价提醒' : 'Check Price Alerts'}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === 'priceCheck'
+                          ? 'border-amber-600 bg-amber-600 text-white'
+                          : 'border-amber-200 bg-amber-100 text-amber-800 hover:bg-amber-200/70'
+                          }`}
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${statusFilter === 'priceCheck'
+                            ? 'bg-white/25 text-white'
+                            : 'bg-amber-200/80 text-amber-900'
+                            }`}
+                        >
+                          {totalPriceCheckAlerts}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -2221,15 +2306,19 @@ export function AdminDashboard({
                         <p className="text-xs text-[#64748B]">
                           {(() => {
                             const filterLabel =
-                              statusFilter === 'duplicates'
+                              statusFilter === 'priceHike'
                                 ? lang === 'zh'
-                                  ? '重复发票'
-                                  : 'Duplicates'
-                                : c.filters[
-                                (['all', 'paid', 'due', 'overdue'] as const).indexOf(
-                                  statusFilter,
-                                )
-                                ];
+                                  ? '涨价提醒'
+                                  : 'Price Hike Alerts'
+                                : statusFilter === 'priceCheck'
+                                  ? lang === 'zh'
+                                    ? '核对单价'
+                                    : 'Check Price Alerts'
+                                  : c.filters[
+                                      (['all', 'overdue', 'due', 'paid'] as const).indexOf(
+                                        statusFilter,
+                                      )
+                                    ];
                             return lang === 'zh'
                               ? `状态：${filterLabel}${searchQuery.trim() ? ` · 搜索：“${searchQuery.trim()}”` : ''}`
                               : `Filter: ${filterLabel}${searchQuery.trim() ? ` · Search: "${searchQuery.trim()}"` : ''}`;
@@ -2397,7 +2486,7 @@ export function AdminDashboard({
                           <LedgerRow
                             key={inv.id}
                             inv={inv}
-                            allInvoices={data?.invoices}
+                            allInvoices={allInvoicesForAlerts}
                             isExpanded={Boolean(expandedInvoiceIds[inv.id])}
                             isToggling={Boolean(togglingPaidIds[inv.id])}
                             isDuplicate={duplicateInvoiceIds.has(inv.id)}
@@ -2412,6 +2501,7 @@ export function AdminDashboard({
                             viewInvoiceBtnLabel={c.viewInvoiceBtn}
                             itemsCountLabel={l.itemsCountLabel}
                             noLineItemsLabel={l.noLineItems}
+                            colSkuLabel={l.colSku}
                             colDescriptionLabel={l.colDescription}
                             colQtyLabel={l.colQty}
                             colUnitPriceLabel={l.colUnitPrice}
@@ -2480,7 +2570,10 @@ export function AdminDashboard({
                   <Store className="h-5 w-5 shrink-0 text-[#3B6E9C]" />
                   <div className="min-w-0 flex-1">
                     <h3 id="profile-modal-title" className="truncate text-base font-bold text-[#0F172A]">
-                      {settingsForm.businessName || c.profileModalTitle}
+                      {settingsForm.businessName.trim() ||
+                        resolvedStoreNameRef.current ||
+                        user.displayName?.trim() ||
+                        c.profileModalTitle}
                     </h3>
                     <p className="truncate text-xs text-[#64748B]">{settingsForm.businessEmail || user.email}</p>
                   </div>
@@ -2530,7 +2623,7 @@ export function AdminDashboard({
                         type="text"
                         value={settingsForm.businessName}
                         onChange={(e) =>
-                          setSettingsForm((p) => ({ ...p, businessName: e.target.value }))
+                          updateSettingsField('businessName', e.target.value)
                         }
                         className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                       />
@@ -2544,7 +2637,7 @@ export function AdminDashboard({
                         type="email"
                         value={settingsForm.businessEmail}
                         onChange={(e) =>
-                          setSettingsForm((p) => ({ ...p, businessEmail: e.target.value }))
+                          updateSettingsField('businessEmail', e.target.value)
                         }
                         className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                       />
@@ -2558,7 +2651,7 @@ export function AdminDashboard({
                         <select
                           value={settingsForm.currency}
                           onChange={(e) =>
-                            setSettingsForm((p) => ({ ...p, currency: e.target.value }))
+                            updateSettingsField('currency', e.target.value)
                           }
                           className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                         >
@@ -2578,10 +2671,7 @@ export function AdminDashboard({
                           type="text"
                           value={settingsForm.defaultTaxRate}
                           onChange={(e) =>
-                            setSettingsForm((p) => ({
-                              ...p,
-                              defaultTaxRate: e.target.value,
-                            }))
+                            updateSettingsField('defaultTaxRate', e.target.value)
                           }
                           className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                         />
@@ -2594,10 +2684,10 @@ export function AdminDashboard({
                         <select
                           value={settingsForm.language}
                           onChange={(e) =>
-                            setSettingsForm((p) => ({
-                              ...p,
-                              language: e.target.value === 'zh' ? 'zh' : 'en',
-                            }))
+                            updateSettingsField(
+                              'language',
+                              e.target.value === 'zh' ? 'zh' : 'en',
+                            )
                           }
                           className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                         >
@@ -2606,57 +2696,29 @@ export function AdminDashboard({
                         </select>
                       </div>
                     </div>
-
-                    <div className="sm:col-span-2 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3.5">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <label className="block text-xs font-semibold text-[#0F172A]">
-                            {lang === 'zh'
-                              ? '默认最低加价率 (%)'
-                              : 'Default Minimum Markup (%)'}
-                          </label>
-                          <p className="mt-0.5 text-[11px] text-[#475569]">
-                            {(() => {
-                              const pct = Math.max(
-                                0,
-                                Number(settingsForm.defaultMinMarkupPercent) || 0,
-                              );
-                              const projected = Math.round(10000 * (pct / 100));
-                              return lang === 'zh'
-                                ? `按 ${pct}% 加价率计算，每张 ${settingsForm.currency} 10,000 税前发票预计产生 ${settingsForm.currency} ${projected.toLocaleString('en-US')} 最低毛利。`
-                                : `At ${pct}% markup, a ${settingsForm.currency} 10,000 pre-tax invoice projects ${settingsForm.currency} ${projected.toLocaleString('en-US')} minimum gross profit.`;
-                            })()}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.5"
-                            value={settingsForm.defaultMinMarkupPercent}
-                            onChange={(e) =>
-                              setSettingsForm((p) => ({
-                                ...p,
-                                defaultMinMarkupPercent: e.target.value,
-                              }))
-                            }
-                            className="h-9 w-24 rounded-lg border border-emerald-300 bg-white px-2.5 text-right font-mono text-sm font-bold text-[#0F172A] focus:border-emerald-500 focus:outline-none"
-                          />
-                          <span className="text-xs font-bold text-emerald-800">%</span>
-                        </div>
-                      </div>
-                    </div>
                   </div>
+
+                  {settingsError && (
+                    <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+                      {settingsError}
+                    </div>
+                  )}
 
                   <div className="mt-5 flex justify-end">
                     <button
                       type="button"
                       onClick={handleSaveSettings}
                       disabled={savingSettings}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[#3B6E9C] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer"
+                      className="inline-flex min-w-[84px] items-center justify-center gap-2 rounded-xl bg-[#3B6E9C] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#2F5A82] disabled:opacity-60 cursor-pointer"
                     >
-                      <Save className="h-3.5 w-3.5" />
-                      <span>{c.saveSettingsBtn}</span>
+                      {savingSettings ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>{lang === 'zh' ? '保存中…' : 'Saving…'}</span>
+                        </>
+                      ) : (
+                        <span>{c.saveSettingsBtn}</span>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -2692,48 +2754,6 @@ export function AdminDashboard({
                           className="h-full rounded-full bg-[#3B6E9C] transition-[width] duration-300"
                           style={{ width: `${scanPct}%` }}
                         />
-                      </div>
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          disabled={cleaningLegacyImages}
-                          onClick={async () => {
-                            if (cleaningLegacyImages) return;
-                            setCleaningLegacyImages(true);
-                            setCleanupNotice(null);
-                            try {
-                              const res = await cleanupLegacyImageDataUrls(user.uid);
-                              setCleanupNotice(
-                                lang === 'zh'
-                                  ? `已检查 ${res.scanned} 条记录，清理 ${res.cleaned} 条冗余图片数据。`
-                                  : `Scanned ${res.scanned} receipts, cleared ${res.cleaned} legacy base64 payloads.`,
-                              );
-                            } catch {
-                              setCleanupNotice(
-                                lang === 'zh'
-                                  ? '清理失败，请稍后重试。'
-                                  : 'Cleanup failed. Please try again.',
-                              );
-                            } finally {
-                              setCleaningLegacyImages(false);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer disabled:opacity-50"
-                        >
-                          {cleaningLegacyImages && (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          )}
-                          <span>
-                            {lang === 'zh'
-                              ? '优化已同步发票存储'
-                              : 'Optimize Synced Receipts'}
-                          </span>
-                        </button>
-                        {cleanupNotice && (
-                          <span className="text-[11px] font-medium text-emerald-700">
-                            {cleanupNotice}
-                          </span>
-                        )}
                       </div>
                     </div>
 
@@ -3235,9 +3255,6 @@ export function AdminDashboard({
           allInvoices={resolvedInvoices}
           lang={lang}
           displayCurrency={settingsForm.currency}
-          defaultMinMarkupPercent={
-            Number(settingsForm.defaultMinMarkupPercent) || DEFAULT_MIN_MARKUP_PCT
-          }
           usdRates={usdRates}
           onClose={() => setSelectedInvoice(null)}
         />
@@ -3247,9 +3264,6 @@ export function AdminDashboard({
           allInvoices={resolvedInvoices}
           ownerUid={user.uid}
           mode={invoiceModalMode}
-          defaultMinMarkupPercent={
-            Number(settingsForm.defaultMinMarkupPercent) || DEFAULT_MIN_MARKUP_PCT
-          }
           lang={lang}
           onClose={() => {
             setEditingInvoice(null);
@@ -3271,9 +3285,6 @@ export function AdminDashboard({
           file={uploadFile}
           ownerUid={user.uid}
           defaultCurrency={settingsForm.currency}
-          defaultMinMarkupPercent={
-            Number(settingsForm.defaultMinMarkupPercent) || DEFAULT_MIN_MARKUP_PCT
-          }
           existingSuppliers={data?.suppliers ?? []}
           allInvoices={resolvedInvoices}
           lang={lang}

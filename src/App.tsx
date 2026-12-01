@@ -336,6 +336,7 @@ export function App() {
           defaultAuthMode={selectedAuthMode}
           appStoreUrl={APP_STORE_URL}
           googlePlayUrl={GOOGLE_PLAY_URL}
+          currentUser={authUser}
           onAuthSuccess={() => setShowDashboard(true)}
         />
       </Suspense>

@@ -197,11 +197,18 @@ export function InvoiceEditModal({
 
   const handleItemChange = (
     idx: number,
-    field: 'nameEn' | 'quantity' | 'unitPrice' | 'totalPrice',
+    field: 'nameEn' | 'itemCode' | 'quantity' | 'unitPrice' | 'totalPrice',
     rawValue: string,
   ) => {
     const next = items.map((it, i) => {
       if (i !== idx) return it;
+      if (field === 'itemCode') {
+        return {
+          ...it,
+          itemCode: rawValue,
+          sku: rawValue,
+        };
+      }
       if (field === 'nameEn') {
         return {
           ...it,
@@ -794,13 +801,21 @@ export function InvoiceEditModal({
                             : 'border-[#E2E8F0] bg-white'
                         }`}
                       >
-                        <div className="grid grid-cols-12 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_5rem_6.5rem_6.5rem_2rem] sm:gap-2.5">
+                        <div className="grid grid-cols-12 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_5rem_6.5rem_6.5rem_2rem] sm:gap-2.5">
                           <input
                             type="text"
                             value={lang === 'zh' ? it.nameZh || it.nameEn : it.nameEn}
                             onChange={(e) => handleItemChange(idx, 'nameEn', e.target.value)}
                             placeholder={l.itemDescPlaceholder}
                             className="col-span-12 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
+                          />
+                          <input
+                            type="text"
+                            value={it.sku ?? it.itemCode ?? ''}
+                            onChange={(e) => handleItemChange(idx, 'itemCode', e.target.value)}
+                            placeholder={lang === 'zh' ? 'SKU 编码' : 'SKU'}
+                            aria-label="SKU"
+                            className="col-span-4 h-9 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 font-mono text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
                           />
                           <input
                             type="number"
@@ -976,6 +991,11 @@ export function InvoiceEditModal({
                       </div>
                     );
                   })}
+                  <p className="pt-1 text-[11px] leading-relaxed text-[#64748B]">
+                    {lang === 'zh'
+                      ? '提示：添加 SKU 编码可确保即使供应商更改商品名称缩写，系统也能准确追踪涨价。'
+                      : 'Adding a SKU code ensures accurate price-hike tracking even if a supplier changes how they abbreviate an item name.'}
+                  </p>
                 </div>
               )}
             </div>

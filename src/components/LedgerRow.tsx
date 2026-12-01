@@ -4,14 +4,16 @@ import type { Language } from '../i18n/translations';
 import { convertCurrency } from '../services/currencyService';
 import {
   formatDisplayDate,
+  normalizeInvoiceNumberDisplay,
   normalizePaymentRef,
   type InvoiceRecord,
 } from '../services/portalService';
 import {
   buildSupplierItemHistoryMap,
-  getItemNormKey,
   getItemPriceHikePercent,
   getLineItemCheckDetails,
+  isItemAlertDismissed,
+  lookupItemPriceHistory,
 } from '../utils/priceCheck';
 import { CheckPriceBadge } from './CheckPriceBadge';
 
@@ -36,6 +38,7 @@ export interface LedgerRowProps {
   viewInvoiceBtnLabel: string;
   itemsCountLabel: string;
   noLineItemsLabel: string;
+  colSkuLabel: string;
   colDescriptionLabel: string;
   colQtyLabel: string;
   colUnitPriceLabel: string;
@@ -67,6 +70,7 @@ export const LedgerRow = memo(function LedgerRow({
   viewInvoiceBtnLabel,
   itemsCountLabel,
   noLineItemsLabel,
+  colSkuLabel,
   colDescriptionLabel,
   colQtyLabel,
   colUnitPriceLabel,
@@ -192,7 +196,7 @@ export const LedgerRow = memo(function LedgerRow({
           </div>
         </td>
         <td className="py-2.5 px-1.5 xl:px-2 text-left font-mono text-[#475569]">
-          <span>{inv.invoiceNumber}</span>
+          <span>{normalizeInvoiceNumberDisplay(inv.invoiceNumber)}</span>
           {inv.isDuplicate && (
             <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
               {lang === 'zh' ? '重复' : 'Duplicate'}
@@ -335,111 +339,112 @@ export const LedgerRow = memo(function LedgerRow({
                 {noLineItemsLabel}
               </p>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-[#F8FAFC] text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
-                    <tr className="border-b border-[#E2E8F0]">
-                      <th className="px-3 py-2 text-left">
-                        {colDescriptionLabel}
-                      </th>
-                      <th className="px-3 py-2 text-left">{colQtyLabel}</th>
-                      <th className="px-3 py-2 text-left">
-                        {colUnitPriceLabel}
-                      </th>
-                      <th className="px-3 py-2 text-left">
-                        {colLineTotalLabel}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F1F5F9]">
-                    {(() => {
-                      const itemHistoryByKey = buildSupplierItemHistoryMap(
-                        inv,
-                        allInvoices,
+              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white text-xs">
+                <div className="grid grid-cols-[115px_minmax(0,1fr)_80px_140px_140px] items-center gap-4 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
+                  <div className="text-left">{colSkuLabel}</div>
+                  <div className="text-left">{colDescriptionLabel}</div>
+                  <div className="text-center">{colQtyLabel}</div>
+                  <div className="text-right">{colUnitPriceLabel}</div>
+                  <div className="text-right">{colLineTotalLabel}</div>
+                </div>
+                <div className="divide-y divide-[#F1F5F9]">
+                  {(() => {
+                    const itemHistoryByKey = buildSupplierItemHistoryMap(
+                      inv,
+                      allInvoices,
+                    );
+                    return inv.items.map((item, idx) => {
+                      const primaryName =
+                        lang === 'zh'
+                          ? item.nameZh || item.nameEn
+                          : item.nameEn || item.nameZh;
+                      const resolvedSku = item.sku || item.itemCode || '';
+                      const historyEntry = lookupItemPriceHistory(
+                        item,
+                        itemHistoryByKey,
                       );
-                      return inv.items.map((item, idx) => {
-                        const primaryName =
-                          lang === 'zh'
-                            ? item.nameZh || item.nameEn
-                            : item.nameEn || item.nameZh;
-                        const normKey = getItemNormKey(item);
-                        const historyEntry = normKey
-                          ? itemHistoryByKey.get(normKey)
-                          : undefined;
-                        const checkDetails = getLineItemCheckDetails({
-                          item,
-                          currency: inv.currency,
-                          historyEntry,
-                          lang,
-                        });
-                        const hikePct = getItemPriceHikePercent(
-                          item,
-                          historyEntry,
-                        );
-                        const showCheck =
-                          !inv.priceCheckDismissed && checkDetails.flagged;
-                        const showHike = !inv.priceHikeDismissed && hikePct > 0;
-                        return (
-                          <tr
-                            key={`${inv.id}-item-${idx}`}
-                            className={
-                              showCheck || showHike ? 'bg-amber-50/50' : undefined
-                            }
-                          >
-                            <td className="px-3 py-2 font-medium text-[#0F172A]">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span>{primaryName}</span>
-                                {item.itemCode && (
-                                  <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#64748B]">
-                                    {item.itemCode}
-                                  </span>
-                                )}
-                                {showHike && (
-                                  <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-700">
-                                    ▲ +{hikePct}%
-                                  </span>
-                                )}
-                                {showCheck && (
-                                  <CheckPriceBadge
-                                    reasons={checkDetails.reasons}
-                                    lang={lang}
-                                  />
-                                )}
-                              </div>
-                            </td>
-                            <td className="px-3 py-2 text-right font-mono text-[#64748B] tabular-nums">
-                              {item.quantity}
-                            </td>
-                            <td className="px-3 py-2 text-right font-mono text-[#64748B] tabular-nums">
-                              {displayCurrency}{' '}
-                              {convertCurrency(
-                                item.unitPrice,
-                                inv.currency,
-                                displayCurrency,
-                                usdRates,
-                              ).toLocaleString('en-US', {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })}
-                            </td>
-                            <td className="px-3 py-2 text-right font-mono font-bold text-[#0F172A] tabular-nums">
-                              {displayCurrency}{' '}
-                              {convertCurrency(
-                                item.totalPrice,
-                                inv.currency,
-                                displayCurrency,
-                                usdRates,
-                              ).toLocaleString('en-US', {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })}
-                            </td>
-                          </tr>
-                        );
+                      const checkDetails = getLineItemCheckDetails({
+                        item,
+                        currency: inv.currency,
+                        historyEntry,
+                        lang,
                       });
-                    })()}
-                  </tbody>
-                </table>
+                      const hikePct = getItemPriceHikePercent(
+                        item,
+                        historyEntry,
+                      );
+                      const showCheck =
+                        !isItemAlertDismissed(inv, item, 'priceCheck') &&
+                        checkDetails.flagged;
+                      const showHike =
+                        !isItemAlertDismissed(inv, item, 'priceHike') &&
+                        hikePct > 0;
+                      return (
+                        <div
+                          key={`${inv.id}-item-${idx}`}
+                          className={`grid grid-cols-[115px_minmax(0,1fr)_80px_140px_140px] items-center gap-4 px-3 py-2 ${
+                            showCheck || showHike ? 'bg-amber-50/50' : ''
+                          }`}
+                        >
+                          <div className="min-w-0 text-left">
+                            {resolvedSku ? (
+                              <span className="inline-block max-w-full truncate rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#475569]">
+                                {resolvedSku}
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[11px] text-[#94A3B8]">
+                                —
+                              </span>
+                            )}
+                          </div>
+                          <div className="min-w-0 text-left font-medium text-[#0F172A]">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span>{primaryName}</span>
+                              {showHike && (
+                                <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-700">
+                                  ▲ +{hikePct}%
+                                </span>
+                              )}
+                              {showCheck && (
+                                <CheckPriceBadge
+                                  reasons={checkDetails.reasons}
+                                  lang={lang}
+                                />
+                              )}
+                            </div>
+                          </div>
+                          <div className="text-center font-mono text-[#64748B] tabular-nums">
+                            {item.quantity}
+                          </div>
+                          <div className="text-right font-mono text-[#64748B] tabular-nums">
+                            {displayCurrency}{' '}
+                            {convertCurrency(
+                              item.unitPrice,
+                              inv.currency,
+                              displayCurrency,
+                              usdRates,
+                            ).toLocaleString('en-US', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </div>
+                          <div className="text-right font-mono font-bold text-[#0F172A] tabular-nums">
+                            {displayCurrency}{' '}
+                            {convertCurrency(
+                              item.totalPrice,
+                              inv.currency,
+                              displayCurrency,
+                              usdRates,
+                            ).toLocaleString('en-US', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
               </div>
             )}
           </td>

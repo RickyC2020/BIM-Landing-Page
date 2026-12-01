@@ -65,6 +65,7 @@ export interface InvoiceLineItem {
   unitPrice: number;
   totalPrice: number;
   itemCode?: string;
+  sku?: string;
 }
 
 export interface InvoiceRecord {
@@ -101,6 +102,7 @@ export interface InvoiceRecord {
   markupPercent?: number | null;
   priceHikeDismissed?: boolean;
   priceCheckDismissed?: boolean;
+  dismissedAlertKeys?: string[];
   items: InvoiceLineItem[];
 }
 
@@ -233,7 +235,7 @@ function getCurrentPeriodKey(): string {
 
 export async function signInAdmin(email: string, password: string) {
   const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-  await setDoc(
+  void setDoc(
     doc(db, 'users', cred.user.uid),
     {
       role: 'administrator',
@@ -241,7 +243,9 @@ export async function signInAdmin(email: string, password: string) {
       updatedAt: serverTimestamp(),
     },
     { merge: true },
-  ).catch(() => { });
+  ).catch((err) => {
+    console.warn('[Auth] Post-login user profile sync warning:', err);
+  });
   return cred.user;
 }
 
@@ -256,30 +260,35 @@ export async function registerAdmin(
   const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
   const uid = cred.user.uid;
 
-  await setDoc(
-    doc(db, 'users', uid),
-    {
-      role: 'administrator',
-      adminUid: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  );
-
-  await setDoc(
-    doc(db, 'userSettings', uid),
-    {
-      businessName: cleanStore,
-      businessEmail: cleanEmail,
-      currency: 'JMD',
-      defaultTaxRate: '15',
-      defaultMinMarkupPercent: '25',
-      language,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  );
+  void Promise.all([
+    setDoc(
+      doc(db, 'users', uid),
+      {
+        role: 'administrator',
+        adminUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+    setDoc(
+      doc(db, 'userSettings', uid),
+      {
+        businessName: cleanStore,
+        businessEmail: cleanEmail,
+        currency: 'JMD',
+        defaultTaxRate: '15',
+        defaultMinMarkupPercent: DEFAULT_MIN_MARKUP_PCT,
+        defaultMinMarkup: DEFAULT_MIN_MARKUP_PCT,
+        minMarkupPercent: DEFAULT_MIN_MARKUP_PCT,
+        language,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  ]).catch((err) => {
+    console.warn('[Auth] Post-registration Firestore setup warning:', err);
+  });
 
   return cred.user;
 }
@@ -572,6 +581,104 @@ export function isExcludedReceiptRecord(
   return false;
 }
 
+const ITEM_SKU_PLACEHOLDER_RE = /^(n\/?a|null|undefined|none|-+|—)$/i;
+
+function resolveNormalizedSku(it: Record<string, unknown>): string {
+  const candidates = [
+    it.sku,
+    it.skuCode,
+    it.itemCode,
+    it.code,
+    it.productCode,
+  ];
+  for (const raw of candidates) {
+    const clean = String(raw ?? '').trim();
+    if (clean && !ITEM_SKU_PLACEHOLDER_RE.test(clean)) {
+      return clean;
+    }
+  }
+  return '';
+}
+
+function normalizeLineItem(raw: unknown): InvoiceLineItem {
+  const it = (raw && typeof raw === 'object' ? raw : {}) as Record<
+    string,
+    unknown
+  >;
+  const qtyNum = Number(it.qty ?? it.quantity ?? it.count ?? 1);
+  const qty = Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1;
+  const totalNum = Number(it.totalPrice ?? it.total ?? it.lineTotal ?? it.price ?? 0);
+  const totalPrice = Number.isFinite(totalNum) && totalNum >= 0 ? totalNum : 0;
+  const rawUnitPrice =
+    it.unitPrice ?? it.price ?? it.unit_price ?? it.rate;
+  const parsedUnitPrice = Number(rawUnitPrice);
+  let unitPrice =
+    rawUnitPrice !== undefined &&
+    rawUnitPrice !== null &&
+    rawUnitPrice !== '' &&
+    Number.isFinite(parsedUnitPrice) &&
+    parsedUnitPrice >= 0
+      ? parsedUnitPrice
+      : qty > 0
+        ? totalPrice / qty
+        : totalPrice;
+  if (qty > 0 && totalPrice > 0) {
+    const derivedUnit = Math.round((totalPrice / qty) * 100) / 100;
+    if (
+      !unitPrice ||
+      unitPrice <= 0 ||
+      Math.abs(unitPrice - derivedUnit) > Math.max(1.0, derivedUnit * 0.05)
+    ) {
+      unitPrice = derivedUnit;
+    }
+  }
+  const nameEn = String(
+    it.nameEn || it.name || it.description || it.itemName || 'Item',
+  );
+  const nameZh = String(it.nameZh || nameEn);
+  const resolvedSku = resolveNormalizedSku(it);
+  return {
+    nameEn,
+    nameZh,
+    quantity: qty,
+    unitPrice,
+    totalPrice: totalPrice || unitPrice * qty,
+    ...(resolvedSku ? { itemCode: resolvedSku, sku: resolvedSku } : {}),
+  };
+}
+
+const INVOICE_NO_PLACEHOLDER_RE = /^(n\/?a|null|undefined|none|-+|—)$/i;
+
+export function normalizeInvoiceNumberDisplay(value: unknown): string {
+  const clean = String(value ?? '').trim();
+  if (!clean || INVOICE_NO_PLACEHOLDER_RE.test(clean)) return '—';
+  return clean;
+}
+
+function extractDismissedAlertKeys(data: Record<string, unknown>): string[] {
+  const keys = new Set<string>();
+  const collect = (raw: unknown) => {
+    if (Array.isArray(raw)) {
+      for (const entry of raw) {
+        const clean = String(entry ?? '').trim();
+        if (clean) keys.add(clean);
+      }
+      return;
+    }
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (v) {
+          const clean = String(k).trim();
+          if (clean) keys.add(clean);
+        }
+      }
+    }
+  };
+  collect(data.dismissedPriceAlerts);
+  collect(data.dismissedAlerts);
+  return Array.from(keys);
+}
+
 function hydrateSummaryReceiptRecord(
   docId: string,
   rawData: Record<string, unknown>,
@@ -609,26 +716,7 @@ function hydrateSummaryReceiptRecord(
     : Array.isArray(data.lineItems)
       ? data.lineItems
       : [];
-  const items: InvoiceLineItem[] = rawItems.map((raw) => {
-    const it = (raw || {}) as Record<string, unknown>;
-    const qty = Number(it.quantity ?? it.qty ?? 1) || 1;
-    const totalPrice = Number(it.totalPrice ?? it.total ?? it.price ?? 0) || 0;
-    const unitPrice =
-      Number(it.unitPrice ?? (qty > 0 ? totalPrice / qty : totalPrice)) || 0;
-    const nameEn = String(
-      it.nameEn || it.name || it.description || it.itemName || 'Item',
-    );
-    const nameZh = String(it.nameZh || nameEn);
-    const itemCode = String(it.itemCode ?? it.sku ?? it.code ?? '').trim();
-    return {
-      nameEn,
-      nameZh,
-      quantity: qty,
-      unitPrice,
-      totalPrice: totalPrice || unitPrice * qty,
-      ...(itemCode ? { itemCode } : {}),
-    };
-  });
+  const items: InvoiceLineItem[] = rawItems.map(normalizeLineItem);
 
   const toMs = (val: unknown): number => {
     if (!val) return 0;
@@ -671,7 +759,7 @@ function hydrateSummaryReceiptRecord(
     record: {
       id: docId,
       supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
-      invoiceNumber: String(data.invoiceNumber || '—'),
+      invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
       date: formatDocDate(data.invoiceDate || data.createdAt),
       dueDate: formatDocDate(data.dueDate),
       status: parseInvoiceStatus(data),
@@ -710,6 +798,7 @@ function hydrateSummaryReceiptRecord(
           : null,
       priceHikeDismissed: Boolean(data.priceHikeDismissed),
       priceCheckDismissed: Boolean(data.priceCheckDismissed),
+      dismissedAlertKeys: extractDismissedAlertKeys(data),
       items,
     },
   };
@@ -793,6 +882,50 @@ export async function fetchOlderReceiptsPage(
     nextCursorMs: lastMs && lastMs > 0 ? lastMs : null,
     hasMore: snap.size >= pageSize,
   };
+}
+
+export async function fetchAllStoreReceiptsForAlerts(
+  ownerUid: string,
+  options: { defaultCurrency?: string } = {},
+): Promise<InvoiceRecord[]> {
+  const cleanUid = String(ownerUid || '').trim();
+  if (!cleanUid) return [];
+
+  const defaultCurrency = options.defaultCurrency || 'JMD';
+  const primarySnap = await getDocs(
+    query(collection(db, 'receipts'), where('uid', '==', cleanUid)),
+  ).catch(() => null);
+
+  let docs = primarySnap?.docs ?? [];
+  if (docs.length === 0) {
+    const [ownerSnap, adminSnap] = await Promise.all([
+      getDocs(
+        query(collection(db, 'receipts'), where('ownerUid', '==', cleanUid)),
+      ).catch(() => null),
+      getDocs(
+        query(collection(db, 'receipts'), where('adminUid', '==', cleanUid)),
+      ).catch(() => null),
+    ]);
+    const byId = new Map<string, (typeof docs)[number]>();
+    for (const d of ownerSnap?.docs ?? []) byId.set(d.id, d);
+    for (const d of adminSnap?.docs ?? []) byId.set(d.id, d);
+    docs = Array.from(byId.values());
+  }
+
+  const hydrated: Array<{ sortMs: number; record: InvoiceRecord }> = [];
+  const seenClientIds = new Set<string>();
+  for (const d of docs) {
+    const raw = (d.data() || {}) as Record<string, unknown>;
+    if (isExcludedReceiptRecord(raw)) continue;
+    const rawClientId = raw.clientId ? String(raw.clientId).trim() : '';
+    if (rawClientId) {
+      if (seenClientIds.has(rawClientId)) continue;
+      seenClientIds.add(rawClientId);
+    }
+    hydrated.push(hydrateSummaryReceiptRecord(d.id, raw, defaultCurrency));
+  }
+  hydrated.sort((a, b) => b.sortMs - a.sortMs);
+  return hydrated.map((h) => h.record);
 }
 
 export async function fetchOpenUnpaidReceipts(
@@ -1851,8 +1984,13 @@ export async function fetchStoreDashboardData(
   const limits = TIER_LIMITS[tier];
 
   const settingsData = settingsSnap?.exists() ? settingsSnap.data() || {} : {};
+  const resolvedBusinessName = resolveStoreNameFromProfile(
+    settingsData,
+    userData,
+    auth.currentUser?.displayName,
+  );
   const settings: StoreSettings = {
-    businessName: String(settingsData.businessName || ''),
+    businessName: resolvedBusinessName,
     businessEmail: String(settingsData.businessEmail || fallbackEmail || ''),
     currency: String(settingsData.currency || 'JMD'),
     defaultTaxRate: String(settingsData.defaultTaxRate ?? '15'),
@@ -2183,36 +2321,7 @@ export async function fetchStoreDashboardData(
       : Array.isArray(data.lineItems)
         ? data.lineItems
         : [];
-    const items: InvoiceLineItem[] = rawItems.map((raw) => {
-      const it = (raw || {}) as Record<string, unknown>;
-      const qty = Number(it.quantity ?? it.qty ?? 1) || 1;
-      const totalPrice = Number(it.totalPrice ?? it.total ?? it.price ?? 0) || 0;
-      let unitPrice =
-        Number(it.unitPrice ?? (qty > 0 ? totalPrice / qty : totalPrice)) || 0;
-      if (qty > 0 && totalPrice > 0) {
-        const derivedUnit = Math.round((totalPrice / qty) * 100) / 100;
-        if (
-          !unitPrice ||
-          unitPrice <= 0 ||
-          Math.abs(unitPrice - derivedUnit) > Math.max(1.0, derivedUnit * 0.05)
-        ) {
-          unitPrice = derivedUnit;
-        }
-      }
-      const nameEn = String(
-        it.nameEn || it.name || it.description || it.itemName || 'Item',
-      );
-      const nameZh = String(it.nameZh || nameEn);
-      const itemCode = String(it.itemCode ?? it.sku ?? it.code ?? '').trim();
-      return {
-        nameEn,
-        nameZh,
-        quantity: qty,
-        unitPrice,
-        totalPrice: totalPrice || unitPrice * qty,
-        ...(itemCode ? { itemCode } : {}),
-      };
-    });
+    const items: InvoiceLineItem[] = rawItems.map(normalizeLineItem);
 
     const isStaff =
       data.scannedByRole === 'staff' || data.createdByRole === 'staff';
@@ -2256,7 +2365,7 @@ export async function fetchStoreDashboardData(
       record: {
         id: docId,
         supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
-        invoiceNumber: String(data.invoiceNumber || '—'),
+        invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
         date: formatDocDate(data.invoiceDate || data.createdAt),
         dueDate: formatDocDate(data.dueDate),
         status: parseInvoiceStatus(data),
@@ -2296,6 +2405,7 @@ export async function fetchStoreDashboardData(
             : null,
         priceHikeDismissed: Boolean(data.priceHikeDismissed),
         priceCheckDismissed: Boolean(data.priceCheckDismissed),
+        dismissedAlertKeys: extractDismissedAlertKeys(data),
         items,
       },
     });
@@ -3304,36 +3414,7 @@ export function subscribeToStoreReceipts(
         : Array.isArray(data.lineItems)
           ? data.lineItems
           : [];
-      const items: InvoiceLineItem[] = rawItems.map((raw) => {
-        const it = (raw || {}) as Record<string, unknown>;
-        const qty = Number(it.quantity ?? it.qty ?? 1) || 1;
-        const totalPrice = Number(it.totalPrice ?? it.total ?? it.price ?? 0) || 0;
-        let unitPrice =
-          Number(it.unitPrice ?? (qty > 0 ? totalPrice / qty : totalPrice)) || 0;
-        if (qty > 0 && totalPrice > 0) {
-          const derivedUnit = Math.round((totalPrice / qty) * 100) / 100;
-          if (
-            !unitPrice ||
-            unitPrice <= 0 ||
-            Math.abs(unitPrice - derivedUnit) > Math.max(1.0, derivedUnit * 0.05)
-          ) {
-            unitPrice = derivedUnit;
-          }
-        }
-        const nameEn = String(
-          it.nameEn || it.name || it.description || it.itemName || 'Item',
-        );
-        const nameZh = String(it.nameZh || nameEn);
-        const itemCode = String(it.itemCode ?? it.sku ?? it.code ?? '').trim();
-        return {
-          nameEn,
-          nameZh,
-          quantity: qty,
-          unitPrice,
-          totalPrice: totalPrice || unitPrice * qty,
-          ...(itemCode ? { itemCode } : {}),
-        };
-      });
+      const items: InvoiceLineItem[] = rawItems.map(normalizeLineItem);
 
       const isStaff =
         data.scannedByRole === 'staff' || data.createdByRole === 'staff';
@@ -3359,7 +3440,7 @@ export function subscribeToStoreReceipts(
         record: {
           id: docId,
           supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
-          invoiceNumber: String(data.invoiceNumber || '—'),
+          invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
           date: formatDocDate(data.invoiceDate || data.createdAt),
           dueDate: formatDocDate(data.dueDate),
           status: parseInvoiceStatus(data),
@@ -3396,6 +3477,7 @@ export function subscribeToStoreReceipts(
               : null,
           priceHikeDismissed: Boolean(data.priceHikeDismissed),
           priceCheckDismissed: Boolean(data.priceCheckDismissed),
+          dismissedAlertKeys: extractDismissedAlertKeys(data),
           items,
         },
       });
@@ -3727,6 +3809,29 @@ export async function updateInvoiceRecord(
   }
 }
 
+export function resolveStoreNameFromProfile(
+  settingsData?: Record<string, unknown> | null,
+  userData?: Record<string, unknown> | null,
+  displayName?: string | null,
+): string {
+  const candidates = [
+    settingsData?.businessName,
+    settingsData?.storeName,
+    settingsData?.companyName,
+    settingsData?.shopName,
+    userData?.businessName,
+    userData?.storeName,
+    userData?.companyName,
+    userData?.shopName,
+    displayName,
+  ];
+  for (const val of candidates) {
+    const clean = String(val ?? '').trim();
+    if (clean) return clean;
+  }
+  return '';
+}
+
 export async function saveStoreSettings(uid: string, settings: StoreSettings) {
   const targetUid = auth.currentUser?.uid || String(uid || '').trim();
   if (!targetUid) {
@@ -3738,8 +3843,11 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
       ? parsedMarkup
       : DEFAULT_MIN_MARKUP_PCT,
   );
-  const payload = {
-    businessName: settings.businessName.trim(),
+  const cleanBusinessName = settings.businessName.trim();
+  const payload: Record<string, unknown> = {
+    ...(cleanBusinessName
+      ? { businessName: cleanBusinessName, storeName: cleanBusinessName }
+      : {}),
     businessEmail: settings.businessEmail.trim(),
     currency: settings.currency,
     defaultTaxRate: String(settings.defaultTaxRate ?? '15'),
@@ -3761,6 +3869,20 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
       message: e?.message ?? String(err),
     });
     throw err;
+  }
+
+  if (cleanBusinessName) {
+    void setDoc(
+      doc(db, 'users', targetUid),
+      {
+        businessName: cleanBusinessName,
+        storeName: cleanBusinessName,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ).catch((err) => {
+      console.warn('[Settings] Non-blocking users storeName sync warning:', err);
+    });
   }
 }
 

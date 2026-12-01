@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { User } from 'firebase/auth';
 import { CheckCircle2, Eye, EyeOff, Loader2, Smartphone, X } from 'lucide-react';
 import type { Language, TranslationContent } from '../i18n/translations';
 import { StoreBadges, type StorePlatform } from './StoreBadges';
@@ -19,6 +20,7 @@ interface EarlyAccessModalProps {
   defaultAuthMode?: AuthMode;
   appStoreUrl?: string;
   googlePlayUrl?: string;
+  currentUser?: User | null;
   onAuthSuccess?: () => void;
 }
 
@@ -44,6 +46,12 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
     if (code.includes('invalid-email')) {
       return '请输入有效的邮箱地址。';
     }
+    if (code.includes('too-many-requests')) {
+      return '尝试次数过多，请稍后再试。';
+    }
+    if (code.includes('network-request-failed')) {
+      return '网络连接失败，请检查网络后重试。';
+    }
     return '操作失败，请稍后重试。';
   }
   if (
@@ -62,6 +70,12 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
   if (code.includes('invalid-email')) {
     return 'Please enter a valid email address.';
   }
+  if (code.includes('too-many-requests')) {
+    return 'Too many failed attempts. Please wait a moment and try again.';
+  }
+  if (code.includes('network-request-failed')) {
+    return 'Network error while signing in. Check your connection and try again.';
+  }
   return 'Authentication failed. Please try again.';
 }
 
@@ -73,6 +87,7 @@ export function EarlyAccessModal({
   defaultAuthMode = 'signin',
   appStoreUrl = '#',
   googlePlayUrl = '#',
+  currentUser = null,
   onAuthSuccess,
 }: EarlyAccessModalProps) {
   const [storeName, setStoreName] = useState('');
@@ -95,7 +110,7 @@ export function EarlyAccessModal({
     setRegistrationComplete(false);
   }, [defaultAuthMode, isOpen]);
 
-  const handleResetAndClose = () => {
+  const handleResetAndClose = useCallback(() => {
     setErrorMsg('');
     setResetSent(false);
     setRegistrationComplete(false);
@@ -104,7 +119,16 @@ export function EarlyAccessModal({
     setPassword('');
     setConfirmPassword('');
     onClose();
-  };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (isOpen && currentUser && authMode === 'signin' && !registrationComplete) {
+      setErrorMsg('');
+      setIsSubmitting(false);
+      handleResetAndClose();
+      onAuthSuccess?.();
+    }
+  }, [isOpen, currentUser, authMode, registrationComplete, handleResetAndClose, onAuthSuccess]);
 
   const handleContinueToPortal = () => {
     handleResetAndClose();
@@ -158,6 +182,7 @@ export function EarlyAccessModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg('');
     if (!email.trim() || !password.trim()) return;
     if (isRegistering) {

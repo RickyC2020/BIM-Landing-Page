@@ -12,7 +12,6 @@ import {
   PlayCircle,
   Plus,
   Search,
-  TrendingUp,
   X,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
@@ -183,7 +182,7 @@ export function SuppliersTab({
 }: SuppliersTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [balanceFilter, setBalanceFilter] = useState<
-    'all' | 'owing' | 'overdue' | 'hikes' | 'settled'
+    'all' | 'owing' | 'overdue' | 'settled'
   >('all');
   const [sortField, setSortField] = useState<
     'owing' | 'total' | 'invoices' | 'name'
@@ -588,7 +587,6 @@ export function SuppliersTab({
     const list = mergedSuppliers.filter((sup) => {
       if (balanceFilter === 'owing' && sup.unpaidBalance <= 0) return false;
       if (balanceFilter === 'overdue' && sup.overdueCount === 0) return false;
-      if (balanceFilter === 'hikes' && sup.priceHikeCount === 0) return false;
       if (balanceFilter === 'settled' && sup.unpaidBalance > 0) return false;
       if (!q) return true;
       return (
@@ -897,7 +895,7 @@ export function SuppliersTab({
       </div>
 
       {/* Summary Metrics */}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
           <p className="text-[11px] font-semibold text-[#64748B]">
             {s.totalSuppliersLabel}
@@ -978,14 +976,6 @@ export function SuppliersTab({
             )}
           </p>
         </button>
-        <div className="rounded-xl border border-rose-200/80 bg-rose-50/50 px-4 py-3">
-          <p className="text-[11px] font-semibold text-rose-700">
-            {s.priceHikeAlertsLabel}
-          </p>
-          <p className="mt-0.5 font-mono text-base font-extrabold text-rose-800 tabular-nums">
-            {summaryMetrics.totalPriceHikes}
-          </p>
-        </div>
       </div>
 
       {/* Due Products / Re-order Forecast Strip */}
@@ -1070,7 +1060,7 @@ export function SuppliersTab({
 
         <div className="flex w-full flex-wrap items-center justify-between gap-2 lg:w-auto lg:justify-end">
           <div className="flex flex-wrap items-center gap-1.5">
-            {(['all', 'owing', 'overdue', 'hikes', 'settled'] as const).map(
+            {(['all', 'owing', 'overdue', 'settled'] as const).map(
               (filterKey, idx) => (
                 <button
                   key={filterKey}
@@ -1250,14 +1240,6 @@ export function SuppliersTab({
                         {sup.accountCode && (
                           <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#475569]">
                             {sup.accountCode}
-                          </span>
-                        )}
-                        {sup.priceHikeCount > 0 && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                            <TrendingUp className="h-3 w-3" />
-                            <span>
-                              {sup.priceHikeCount} {s.priceHikeBadge}
-                            </span>
                           </span>
                         )}
                       </div>

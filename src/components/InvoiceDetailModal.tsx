@@ -24,8 +24,8 @@ import {
 import { useReceiptImage } from '../hooks/useReceiptImage';
 import {
   buildSupplierItemHistoryMap,
-  getItemNormKey,
   getLineItemCheckDetails,
+  lookupItemPriceHistory,
 } from '../utils/priceCheck';
 import { CheckPriceBadge } from './CheckPriceBadge';
 import { buildStandaloneScanViewerUrl } from './StandaloneImageViewer';
@@ -637,10 +637,10 @@ export function InvoiceDetailModal({
                     </thead>
                     <tbody className="divide-y divide-[#F1F5F9]">
                       {invoice.items.map((it, idx) => {
-                        const normKey = getItemNormKey(it);
-                        const historyEntry = normKey
-                          ? itemHistoryByKey.get(normKey)
-                          : undefined;
+                        const historyEntry = lookupItemPriceHistory(
+                          it,
+                          itemHistoryByKey,
+                        );
                         const checkDetails = getLineItemCheckDetails({
                           item: it,
                           currency: invoice.currency,
@@ -655,7 +655,14 @@ export function InvoiceDetailModal({
                           >
                             <td className="px-3 py-2 font-medium text-[#0F172A]">
                               <div className="flex flex-col gap-1">
-                                <span>{lang === 'zh' ? it.nameZh : it.nameEn}</span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span>{lang === 'zh' ? it.nameZh : it.nameEn}</span>
+                                  {(it.sku || it.itemCode) && (
+                                    <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#64748B]">
+                                      {it.sku || it.itemCode}
+                                    </span>
+                                  )}
+                                </div>
                                 {checkDetails.flagged && (
                                   <CheckPriceBadge
                                     reasons={checkDetails.reasons}

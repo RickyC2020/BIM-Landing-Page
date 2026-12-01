@@ -215,6 +215,7 @@ export interface TranslationContent {
     allSettledSub: string;
     unpaidInvoicesSub: string;
     itemsCountLabel: string;
+    colSku: string;
     colDescription: string;
     colQty: string;
     colUnitPrice: string;
@@ -280,7 +281,7 @@ export interface TranslationContent {
     subtitle: string;
     addSupplierBtn: string;
     searchPlaceholder: string;
-    filters: readonly [string, string, string, string, string];
+    filters: readonly [string, string, string, string];
     sortOwing: string;
     sortTotal: string;
     sortInvoices: string;
@@ -751,6 +752,7 @@ export const translations: Record<Language, TranslationContent> = {
       allSettledSub: 'All settled',
       unpaidInvoicesSub: '{count} unpaid',
       itemsCountLabel: 'Items',
+      colSku: 'SKU',
       colDescription: 'Description',
       colQty: 'Qty',
       colUnitPrice: 'Unit Price',
@@ -816,7 +818,7 @@ export const translations: Record<Language, TranslationContent> = {
       subtitle: 'Track balances owed, credit terms, contacts, and purchased items per supplier.',
       addSupplierBtn: 'Add Supplier',
       searchPlaceholder: 'Search supplier, category, phone, or code…',
-      filters: ['All', 'Has Balance', 'Overdue', 'Price Hikes', 'Settled'],
+      filters: ['All', 'Has Balance', 'Overdue', 'Settled'],
       sortOwing: 'Amount Owing',
       sortTotal: 'Total Invoiced',
       sortInvoices: 'Invoice Count',
@@ -1286,6 +1288,7 @@ export const translations: Record<Language, TranslationContent> = {
       allSettledSub: '全部已结清',
       unpaidInvoicesSub: '{count} 张未付',
       itemsCountLabel: '商品明细',
+      colSku: 'SKU',
       colDescription: '商品描述',
       colQty: '数量',
       colUnitPrice: '单价',
@@ -1351,7 +1354,7 @@ export const translations: Record<Language, TranslationContent> = {
       subtitle: '按供应商汇总应付余额、账期条款、联系方式及采购商品明细。',
       addSupplierBtn: '添加供应商',
       searchPlaceholder: '搜索供应商、类别、电话或编号…',
-      filters: ['全部', '有欠款', '已逾期', '涨价提醒', '已结清'],
+      filters: ['全部', '有欠款', '已逾期', '已结清'],
       sortOwing: '应付余额',
       sortTotal: '开票总额',
       sortInvoices: '发票数量',
