@@ -651,3 +651,182 @@ export function buildAllInvoicesPriceAlertMap(
 
   return result;
 }
+
+export interface PreSavePriceCheckIssue {
+  itemIndex: number;
+  itemName: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  lineTotalAsUnitPrice: boolean;
+  mathMismatch: boolean;
+  priceSpike: boolean;
+  spikePercent: number;
+  prevPrice: number;
+  suggestedUnitPrice: number | null;
+  suggestedTotalPrice: number | null;
+  reasons: string[];
+}
+
+export interface PreSavePriceCheckResult {
+  hasIssues: boolean;
+  issues: PreSavePriceCheckIssue[];
+  subtotalWarning: string | null;
+}
+
+export function evaluatePreSavePriceChecks({
+  supplier,
+  currency = 'JMD',
+  items,
+  invoiceTotal = 0,
+  taxAmount = 0,
+  existingInvoices,
+  lang = 'en',
+}: {
+  supplier: string;
+  currency?: string;
+  items: InvoiceLineItem[];
+  invoiceTotal?: number;
+  taxAmount?: number;
+  existingInvoices?: InvoiceRecord[];
+  lang?: Language;
+}): PreSavePriceCheckResult {
+  const issues: PreSavePriceCheckIssue[] = [];
+  const safeItems = Array.isArray(items) ? items : [];
+  const curr = currencyPrefix(currency);
+
+  const syntheticInvoice: InvoiceRecord = {
+    id: '__presave__',
+    supplier: String(supplier || '').trim(),
+    invoiceNumber: '',
+    date: new Date().toISOString().slice(0, 10),
+    dueDate: '',
+    status: 'due',
+    subtotal: 0,
+    total: Number(invoiceTotal) || 0,
+    taxAmount: Number(taxAmount) || 0,
+    currency,
+    imageUrl: '',
+    storagePath: '',
+    scannedByActor: '',
+    items: safeItems,
+  };
+  const historyMap = buildSupplierItemHistoryMap(syntheticInvoice, existingInvoices);
+
+  let itemsSum = 0;
+  for (let idx = 0; idx < safeItems.length; idx += 1) {
+    const it = safeItems[idx];
+    const qty = Number(it.quantity) || 0;
+    const unitPrice = Number(it.unitPrice) || 0;
+    const lineTotal = Number(it.totalPrice) || 0;
+    itemsSum += lineTotal;
+
+    if (isNonProductLine(it) || qty <= 0) continue;
+
+    const reasons: string[] = [];
+    const historyEntry = lookupItemPriceHistory(it, historyMap);
+    const prevPrice = historyEntry?.prevPrice ?? historyEntry?.median ?? 0;
+
+    const lineTotalAsUnitPrice =
+      qty > 1 &&
+      unitPrice > 0 &&
+      ((lineTotal > 0 && Math.abs(unitPrice - lineTotal) < 0.01) ||
+        (invoiceTotal > 0 &&
+          qty * unitPrice > invoiceTotal * 1.15 &&
+          unitPrice <= invoiceTotal * 1.05));
+
+    if (lineTotalAsUnitPrice) {
+      reasons.push(
+        lang === 'zh'
+          ? `单价可能误填为行总价：数量 ${qty}，单价 ${curr}${fmtMoney(unitPrice)} 与总价相近`
+          : `Line total may be recorded as unit price (qty ${qty}, unit ${curr}${fmtMoney(unitPrice)})`,
+      );
+    }
+
+    const mathMismatch =
+      qty > 0 &&
+      unitPrice > 0 &&
+      lineTotal > 0 &&
+      Math.abs(qty * unitPrice - lineTotal) > 0.02;
+
+    if (mathMismatch) {
+      reasons.push(
+        lang === 'zh'
+          ? `金额不符：${qty} × ${curr}${fmtMoney(unitPrice)} = ${curr}${fmtMoney(qty * unitPrice)}（行总价 ${curr}${fmtMoney(lineTotal)}）`
+          : `Math mismatch: ${qty} × ${curr}${fmtMoney(unitPrice)} = ${curr}${fmtMoney(qty * unitPrice)} (line shows ${curr}${fmtMoney(lineTotal)})`,
+      );
+    }
+
+    const rawSpikePct =
+      prevPrice > 0 && unitPrice > 0
+        ? ((unitPrice - prevPrice) / prevPrice) * 100
+        : 0;
+    const priceSpike =
+      prevPrice > 0 &&
+      unitPrice > 0 &&
+      Math.abs(unitPrice - prevPrice) >= 0.01 &&
+      ((unitPrice - prevPrice) / prevPrice >= 0.25 || unitPrice >= prevPrice * 2);
+
+    if (priceSpike) {
+      const pct = Math.round(rawSpikePct);
+      reasons.push(
+        lang === 'zh'
+          ? `单价大幅上涨 +${pct}%：上次 ${curr}${fmtMoney(prevPrice)} → 本次 ${curr}${fmtMoney(unitPrice)}`
+          : `Supplier price spike (+${pct}%): prev ${curr}${fmtMoney(prevPrice)} → ${curr}${fmtMoney(unitPrice)}`,
+      );
+    }
+
+    if (reasons.length > 0) {
+      const canDivideByQty =
+        qty > 1 &&
+        (lineTotalAsUnitPrice ||
+          mathMismatch ||
+          (priceSpike && unitPrice > prevPrice * 1.5));
+      const baseForDivide = lineTotal > 0 ? lineTotal : unitPrice;
+      const suggestedUnitPrice = canDivideByQty
+        ? Math.round((baseForDivide / qty) * 100) / 100
+        : null;
+      const suggestedTotalPrice = mathMismatch
+        ? Math.round(qty * unitPrice * 100) / 100
+        : null;
+
+      issues.push({
+        itemIndex: idx,
+        itemName: String(it.nameEn || it.nameZh || `Item #${idx + 1}`).trim(),
+        quantity: qty,
+        unitPrice,
+        totalPrice: lineTotal,
+        lineTotalAsUnitPrice,
+        mathMismatch,
+        priceSpike,
+        spikePercent: priceSpike ? Math.round(rawSpikePct) : 0,
+        prevPrice,
+        suggestedUnitPrice,
+        suggestedTotalPrice,
+        reasons,
+      });
+    }
+  }
+
+  let subtotalWarning: string | null = null;
+  if (safeItems.length > 0 && invoiceTotal > 0 && itemsSum > 0) {
+    const expectedSubtotal = Math.max(0, invoiceTotal - (Number(taxAmount) || 0));
+    const diffSub = Math.abs(itemsSum - expectedSubtotal);
+    const diffTot = Math.abs(itemsSum - invoiceTotal);
+    if (
+      diffSub > Math.max(1.0, invoiceTotal * 0.02) &&
+      diffTot > Math.max(1.0, invoiceTotal * 0.02)
+    ) {
+      subtotalWarning =
+        lang === 'zh'
+          ? `明细合计（${curr}${fmtMoney(itemsSum)}）与发票小计/总额（${curr}${fmtMoney(invoiceTotal)}）不一致`
+          : `Sum of line items (${curr}${fmtMoney(itemsSum)}) differs from invoice total (${curr}${fmtMoney(invoiceTotal)})`;
+    }
+  }
+
+  return {
+    hasIssues: issues.length > 0 || Boolean(subtotalWarning),
+    issues,
+    subtotalWarning,
+  };
+}

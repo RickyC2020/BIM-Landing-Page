@@ -35,6 +35,10 @@ import {
   type InvoiceRecord,
   type SupplierProfileRecord,
 } from '../services/portalService';
+import {
+  evaluatePreSavePriceChecks,
+  type PreSavePriceCheckResult,
+} from '../utils/priceCheck';
 
 interface InvoiceUploadModalProps {
   file: File | null;
@@ -103,6 +107,8 @@ export function InvoiceUploadModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicateMatch, setDuplicateMatch] = useState<InvoiceRecord | null>(null);
+  const [priceCheckPrompt, setPriceCheckPrompt] =
+    useState<PreSavePriceCheckResult | null>(null);
 
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const dueDateInputRef = useRef<HTMLInputElement | null>(null);
@@ -341,7 +347,7 @@ export function InvoiceUploadModal({
     );
   };
 
-  const executeSave = async (allowDuplicate = false) => {
+  const executeSave = async (allowDuplicate = false, skipPriceCheck = false) => {
     if (saving) return;
     const cleanSupplier = supplier.trim() || 'Unknown Supplier';
     const cleanInvoiceNo = invoiceNumber.trim() || '—';
@@ -378,6 +384,23 @@ export function InvoiceUploadModal({
 
     const parsedTax = Number(taxAmount) || 0;
     const parsedTotal = Number(total) || 0;
+
+    if (!skipPriceCheck) {
+      const checkRes = evaluatePreSavePriceChecks({
+        supplier: cleanSupplier,
+        currency: currency.trim().toUpperCase() || defaultCurrency || 'JMD',
+        items: cleanItems,
+        invoiceTotal: parsedTotal,
+        taxAmount: parsedTax,
+        existingInvoices: allInvoices,
+        lang,
+      });
+      if (checkRes.hasIssues) {
+        setDuplicateMatch(null);
+        setPriceCheckPrompt(checkRes);
+        return;
+      }
+    }
     const itemsSum = cleanItems.reduce((s, it) => s + it.totalPrice, 0);
     const computedSubtotal =
       cleanItems.length > 0 ? itemsSum : Math.max(0, parsedTotal - parsedTax);
@@ -1116,6 +1139,174 @@ export function InvoiceUploadModal({
                 type="button"
                 disabled={saving}
                 onClick={() => void executeSave(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#1E293B] cursor-pointer disabled:opacity-60"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>{lang === 'zh' ? '仍然保存' : 'Save Anyway'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {priceCheckPrompt && (
+        <div
+          className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/65 p-4"
+          role="alertdialog"
+          aria-modal="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget && !saving) {
+              setPriceCheckPrompt(null);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[#0F172A]">
+                  {lang === 'zh' ? '保存前价格核对提醒' : 'Pre-Save Price Check Alert'}
+                </h3>
+                <p className="text-xs text-[#64748B]">
+                  {lang === 'zh'
+                    ? '以下项目存在单价或金额异常，请一键修正或确认继续保存。'
+                    : 'Review flagged unit prices or math discrepancies before saving.'}
+                </p>
+              </div>
+            </div>
+
+            {priceCheckPrompt.subtotalWarning && (
+              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                {priceCheckPrompt.subtotalWarning}
+              </div>
+            )}
+
+            <div className="mt-3 max-h-64 space-y-2.5 overflow-y-auto pr-1">
+              {priceCheckPrompt.issues.map((issue) => (
+                <div
+                  key={issue.itemIndex}
+                  className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-bold text-[#0F172A]">
+                      {issue.itemName}
+                    </p>
+                    <span className="shrink-0 text-[11px] font-medium text-[#64748B] tabular-nums">
+                      {issue.quantity} × {issue.unitPrice.toFixed(2)} ={' '}
+                      {issue.totalPrice.toFixed(2)}
+                    </span>
+                  </div>
+                  <ul className="mt-1.5 space-y-1 text-[11px] text-amber-800">
+                    {issue.reasons.map((r, rIdx) => (
+                      <li key={rIdx}>• {r}</li>
+                    ))}
+                  </ul>
+                  {(issue.suggestedUnitPrice !== null ||
+                    issue.suggestedTotalPrice !== null) && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {issue.suggestedUnitPrice !== null && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = items.map((it, idx) => {
+                              if (idx !== issue.itemIndex) return it;
+                              const nextTotal =
+                                Number(it.totalPrice) > 0
+                                  ? Number(it.totalPrice)
+                                  : Math.round(
+                                      (issue.suggestedUnitPrice || 0) *
+                                        issue.quantity *
+                                        100,
+                                    ) / 100;
+                              return {
+                                ...it,
+                                unitPrice: issue.suggestedUnitPrice || 0,
+                                totalPrice: nextTotal,
+                              };
+                            });
+                            setItems(next);
+                            recalculateTotals(next);
+                            const recheck = evaluatePreSavePriceChecks({
+                              supplier: supplier.trim() || 'Unknown Supplier',
+                              currency:
+                                currency.trim().toUpperCase() ||
+                                defaultCurrency ||
+                                'JMD',
+                              items: next,
+                              invoiceTotal: Number(total) || 0,
+                              taxAmount: Number(taxAmount) || 0,
+                              existingInvoices: allInvoices,
+                              lang,
+                            });
+                            setPriceCheckPrompt(recheck.hasIssues ? recheck : null);
+                          }}
+                          className="rounded-lg border border-[#3B6E9C] bg-white px-2.5 py-1 text-[11px] font-bold text-[#3B6E9C] transition hover:bg-[#EFF6FF] cursor-pointer"
+                        >
+                          {lang === 'zh'
+                            ? `按数量拆分单价 (${issue.suggestedUnitPrice.toFixed(2)})`
+                            : `Divide by Qty (${issue.suggestedUnitPrice.toFixed(2)})`}
+                        </button>
+                      )}
+                      {issue.suggestedTotalPrice !== null && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = items.map((it, idx) =>
+                              idx === issue.itemIndex
+                                ? { ...it, totalPrice: issue.suggestedTotalPrice || 0 }
+                                : it,
+                            );
+                            setItems(next);
+                            recalculateTotals(next);
+                            const recheck = evaluatePreSavePriceChecks({
+                              supplier: supplier.trim() || 'Unknown Supplier',
+                              currency:
+                                currency.trim().toUpperCase() ||
+                                defaultCurrency ||
+                                'JMD',
+                              items: next,
+                              invoiceTotal: Number(total) || 0,
+                              taxAmount: Number(taxAmount) || 0,
+                              existingInvoices: allInvoices,
+                              lang,
+                            });
+                            setPriceCheckPrompt(recheck.hasIssues ? recheck : null);
+                          }}
+                          className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-bold text-[#334155] transition hover:bg-[#F1F5F9] cursor-pointer"
+                        >
+                          {lang === 'zh'
+                            ? `重算行总价 (${issue.suggestedTotalPrice.toFixed(2)})`
+                            : `Recalculate Total (${issue.suggestedTotalPrice.toFixed(2)})`}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setPriceCheckPrompt(null)}
+                className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#475569] transition hover:bg-[#F1F5F9] cursor-pointer disabled:opacity-50"
+              >
+                {lang === 'zh' ? '返回修改' : 'Review Invoice'}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setPriceCheckPrompt(null);
+                  void executeSave(Boolean(duplicateMatch), true);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#1E293B] cursor-pointer disabled:opacity-60"
               >
                 <AlertTriangle className="h-3.5 w-3.5" />
