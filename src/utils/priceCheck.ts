@@ -342,6 +342,7 @@ export function resolveItemHistoryMatch(
   const rawSkuClean = skuKey.replace(/^sku:/, '');
   const rawSku = String(item.sku || item.itemCode || '').trim();
   const rawName = String(item.nameEn || item.nameZh || '').trim();
+  const rawPackSize = extractPackSizeToken(rawName);
 
   // Tier 1: Exact SKU or supplier.skuAliases[rawSku] match
   if (rawSkuClean && supplierSkuAliases) {
@@ -388,6 +389,8 @@ export function resolveItemHistoryMatch(
         rawSkuClean.startsWith(candSkuClean) ||
         rawSkuClean.endsWith(candSkuClean);
       if (!isPartial) return;
+      const candPack = entry.packSize || extractPackSizeToken(entry.nameNorm || '');
+      if (rawPackSize && candPack && rawPackSize !== candPack) return;
       const sim = computeNameTokenSimilarity(rawName, entry.nameNorm || '');
       if (sim >= 0.8 && (!bestMatch || sim > bestMatch.sim)) {
         bestMatch = {
@@ -417,20 +420,25 @@ export function resolveItemHistoryMatch(
   const nameKey = normalizeOcrProductName(rawName);
   if (nameKey && historyMap.has(nameKey)) {
     const entry = historyMap.get(nameKey)!;
-    const canonicalSku = entry.canonicalSku || '';
-    return {
-      entry,
-      tier: 3,
-      confidence: 1.0,
-      canonicalSku,
-      autoLinkedSku: !rawSkuClean && canonicalSku ? canonicalSku : null,
-    };
+    const candPack = entry.packSize || extractPackSizeToken(entry.nameNorm || '');
+    if (!(rawPackSize && candPack && rawPackSize !== candPack)) {
+      const canonicalSku = entry.canonicalSku || '';
+      return {
+        entry,
+        tier: 3,
+        confidence: 1.0,
+        canonicalSku,
+        autoLinkedSku: !rawSkuClean && canonicalSku ? canonicalSku : null,
+      };
+    }
   }
   if (rawName) {
     let bestNameMatch: { entry: ItemPriceHistoryEntry; sim: number } | null =
       null;
     historyMap.forEach((entry, mapKey) => {
       if (!mapKey.startsWith('name:')) return;
+      const candPack = entry.packSize || extractPackSizeToken(entry.nameNorm || '');
+      if (rawPackSize && candPack && rawPackSize !== candPack) return;
       const sim = computeNameTokenSimilarity(rawName, entry.nameNorm || '');
       if (sim >= 0.88 && (!bestNameMatch || sim > bestNameMatch.sim)) {
         bestNameMatch = { entry, sim };

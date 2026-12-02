@@ -132,6 +132,18 @@ export function InvoiceUploadModal({
     setActiveFile(file);
   }, [file]);
 
+  useEffect(() => {
+    if (!priceCheckPrompt) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        e.stopPropagation();
+        setPriceCheckPrompt(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [priceCheckPrompt, saving]);
+
   const resetFormDefaults = () => {
     setSupplier('');
     setInvoiceNumber('');
@@ -1267,32 +1279,44 @@ export function InvoiceUploadModal({
           }}
         >
           <div
-            className="w-full max-w-lg rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
+            className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
-                <AlertTriangle className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-[#0F172A]">
-                  {lang === 'zh' ? '保存前价格核对提醒' : 'Pre-Save Price Check Alert'}
-                </h3>
-                <p className="text-xs text-[#64748B]">
-                  {lang === 'zh'
-                    ? '以下项目存在单价或金额异常，请一键修正或确认继续保存。'
-                    : 'Review flagged unit prices or math discrepancies before saving.'}
-                </p>
+            <div className="shrink-0 border-b border-[#F1F5F9] px-6 pt-5 pb-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                    <AlertTriangle className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-[#0F172A]">
+                      {lang === 'zh' ? '保存前价格核对提醒' : 'Pre-Save Price Check Alert'}
+                    </h3>
+                    <p className="text-xs text-[#64748B]">
+                      {lang === 'zh'
+                        ? '以下项目存在单价或金额异常，请一键修正或确认继续保存。'
+                        : 'Review flagged unit prices or math discrepancies before saving.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setPriceCheckPrompt(null)}
+                  aria-label="Close price check alert"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] transition hover:bg-[#E2E8F0] cursor-pointer disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
             </div>
 
-            {priceCheckPrompt.subtotalWarning && (
-              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-                {priceCheckPrompt.subtotalWarning}
-              </div>
-            )}
-
-            <div className="mt-3 max-h-64 space-y-2.5 overflow-y-auto pr-1">
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-6 py-4">
+              {priceCheckPrompt.subtotalWarning && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                  {priceCheckPrompt.subtotalWarning}
+                </div>
+              )}
               {priceCheckPrompt.issues.map((issue) => (
                 <div
                   key={issue.itemIndex}
@@ -1449,7 +1473,7 @@ export function InvoiceUploadModal({
               ))}
             </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2.5">
+            <div className="shrink-0 flex items-center justify-end gap-2.5 border-t border-[#F1F5F9] bg-white px-6 py-4">
               <button
                 type="button"
                 disabled={saving}
