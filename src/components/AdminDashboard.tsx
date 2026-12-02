@@ -56,6 +56,7 @@ import {
   normalizePlanTier,
   normalizeStaffCodesForTier,
   recalculateStoreStats,
+  normalizeSupplierLookupKey,
   resolveEffectiveDueDateMs,
   resolveEffectiveInvoiceStatus,
   resolveInvoiceScannedByDisplay,
@@ -65,6 +66,7 @@ import {
   subscribeToStaffCodes,
   subscribeToStoreReceipts,
   subscribeToStoreStats,
+  subscribeToStoreSuppliers,
   subscribeToUserPlanTier,
   updateInvoicePaidStatus,
   updateStaffCodeLabel,
@@ -755,9 +757,32 @@ export function AdminDashboard({
         }
       },
     );
+    const unsubSuppliers = subscribeToStoreSuppliers(
+      user.uid,
+      ({ suppliers, deletedSuppliers }) => {
+        if (isPortalSigningOut()) return;
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                suppliers,
+                deletedSuppliers: Array.from(
+                  new Set([
+                    ...(prev.deletedSuppliers ?? []).map((k) =>
+                      normalizeSupplierLookupKey(k),
+                    ),
+                    ...deletedSuppliers,
+                  ].filter(Boolean)),
+                ),
+              }
+            : prev,
+        );
+      },
+    );
     return () => {
       unsubReceipts();
       unsubStats();
+      unsubSuppliers();
     };
   }, [user?.uid]);
 
@@ -1932,12 +1957,18 @@ export function AdminDashboard({
                     lang={lang}
                     invoices={resolvedInvoices}
                     savedSuppliers={data?.suppliers ?? []}
+                    deletedSuppliers={data?.deletedSuppliers ?? []}
                     pausedRestockItems={data?.pausedRestockItems ?? {}}
                     dismissedPriceHikes={data?.dismissedPriceHikes ?? {}}
                     togglingPaidIds={togglingPaidIds}
                     onSuppliersChange={(nextSuppliers: SupplierProfileRecord[]) =>
                       setData((prev) =>
                         prev ? { ...prev, suppliers: nextSuppliers } : prev,
+                      )
+                    }
+                    onDeletedSuppliersChange={(nextDeleted: string[]) =>
+                      setData((prev) =>
+                        prev ? { ...prev, deletedSuppliers: nextDeleted } : prev,
                       )
                     }
                     onPausedRestockChange={(nextPaused: Record<string, number>) =>

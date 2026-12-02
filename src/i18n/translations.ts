@@ -852,7 +852,7 @@ export const translations: Record<Language, TranslationContent> = {
       fieldCategory: 'Category',
       fieldPhone: 'Phone Number',
       fieldWhatsapp: 'WhatsApp Number',
-      fieldAccountCode: 'Account Code',
+      fieldAccountCode: 'Account#',
       fieldCreditTerms: 'Credit Terms',
       fieldNotes: 'Notes',
       notesPlaceholder: 'Delivery schedule, rep name, bank details…',

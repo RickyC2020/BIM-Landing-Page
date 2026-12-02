@@ -9,6 +9,7 @@ import {
   type QueryDocumentSnapshot,
   addDoc,
   arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
   deleteField,
@@ -71,6 +72,7 @@ export interface InvoiceLineItem {
 export interface InvoiceRecord {
   id: string;
   supplier: string;
+  supplierId?: string | null;
   invoiceNumber: string;
   date: string;
   dueDate: string;
@@ -129,6 +131,7 @@ export interface StoreDashboardData {
   staffCodes: StaffCodeRecord[];
   invoices: InvoiceRecord[];
   suppliers: SupplierProfileRecord[];
+  deletedSuppliers: string[];
   pausedRestockItems: Record<string, number>;
   dismissedPriceHikes: Record<string, number>;
 }
@@ -359,11 +362,23 @@ export function parseLocalCalendarDateMs(raw: unknown): number | null {
   return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
 }
 
+const SUPPLIER_SUFFIX_RE =
+  /\b(limited|ltd|incorporated|inc|corporation|corp|company|co|llc|plc)\b/gi;
+
 export function normalizeSupplierLookupKey(name: string): string {
-  return String(name || '')
+  const raw = String(name || '')
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return '';
+  const stripped = raw
+    .replace(SUPPLIER_SUFFIX_RE, ' ')
+    .replace(/\s+/g, '')
+    .trim();
+  return stripped || raw.replace(/\s+/g, '');
 }
 
 export function resolveCreditDays(terms?: string): number | null {
@@ -404,7 +419,7 @@ export function isImmediatePaymentTerms(terms?: string): boolean {
 
 export function resolveEffectiveDueDateMs(
   inv: Pick<InvoiceRecord, 'date' | 'dueDate' | 'creditTerms' | 'supplier'> & {
-    supplierId?: string;
+    supplierId?: string | null;
   },
   supplierTermsByKey?: Map<string, string>,
 ): number | null {
@@ -428,7 +443,7 @@ export function resolveEffectiveDueDateMs(
 
 export function resolveEffectiveInvoiceStatus(
   inv: Pick<InvoiceRecord, 'status' | 'date' | 'dueDate' | 'creditTerms' | 'supplier'> & {
-    supplierId?: string;
+    supplierId?: string | null;
   },
   supplierTermsByKey?: Map<string, string>,
   todayStartMs?: number,
@@ -759,6 +774,7 @@ function hydrateSummaryReceiptRecord(
     record: {
       id: docId,
       supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
+      supplierId: data.supplierId ? String(data.supplierId).trim() : null,
       invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
       date: formatDocDate(data.invoiceDate || data.createdAt),
       dueDate: formatDocDate(data.dueDate),
@@ -2365,6 +2381,7 @@ export async function fetchStoreDashboardData(
       record: {
         id: docId,
         supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
+        supplierId: data.supplierId ? String(data.supplierId).trim() : null,
         invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
         date: formatDocDate(data.invoiceDate || data.createdAt),
         dueDate: formatDocDate(data.dueDate),
@@ -2412,9 +2429,23 @@ export async function fetchStoreDashboardData(
   });
 
   const suppliers: SupplierProfileRecord[] = [];
+  const deletedSuppliersSet = new Set<string>();
+  const addDeletedSupplierKeys = (raw: unknown) => {
+    if (!Array.isArray(raw)) return;
+    for (const entry of raw) {
+      const k = normalizeSupplierLookupKey(String(entry || ''));
+      if (k) deletedSuppliersSet.add(k);
+    }
+  };
+  addDeletedSupplierKeys(settingsData.deletedSuppliers);
+  addDeletedSupplierKeys(settingsData.hiddenSuppliers);
   let pausedRestockItems: Record<string, number> = {};
   let dismissedPriceHikes: Record<string, number> = {};
   try {
+    const localDeletedRaw = localStorage.getItem('bim_deleted_suppliers_v1');
+    if (localDeletedRaw) {
+      addDeletedSupplierKeys(JSON.parse(localDeletedRaw));
+    }
     const localRaw = localStorage.getItem('bim_paused_restock_items_v1');
     if (localRaw) {
       const parsed = JSON.parse(localRaw);
@@ -2465,6 +2496,12 @@ export async function fetchStoreDashboardData(
       }
       return;
     }
+    if (d.id === '__deleted_suppliers__') {
+      addDeletedSupplierKeys(data.keys);
+      addDeletedSupplierKeys(data.deletedSuppliers);
+      addDeletedSupplierKeys(data.hiddenSuppliers);
+      return;
+    }
     const name = String(data.name || '').trim();
     if (!name) return;
     suppliers.push({
@@ -2473,7 +2510,7 @@ export async function fetchStoreDashboardData(
       category: String(data.category || ''),
       phone: String(data.phone || ''),
       whatsapp: String(data.whatsapp || ''),
-      accountCode: String(data.accountCode || data.accountNumber || ''),
+      accountCode: String(data.accountCode || data.accountNumber || data.code || ''),
       creditTerms: String(data.creditTerms || ''),
       notes: String(data.notes || ''),
       logoUrl: String(data.logoUrl || data.avatarUrl || ''),
@@ -2508,6 +2545,39 @@ export async function fetchStoreDashboardData(
     totalAfterFilter: invoices.length,
   });
 
+  const filteredSuppliersMap = new Map<string, SupplierProfileRecord>();
+  for (const sup of suppliers) {
+    const key = normalizeSupplierLookupKey(sup.name);
+    if (!key || deletedSuppliersSet.has(key)) continue;
+    const existing = filteredSuppliersMap.get(key);
+    if (!existing) {
+      filteredSuppliersMap.set(key, sup);
+    } else {
+      filteredSuppliersMap.set(key, {
+        ...existing,
+        ...sup,
+        creditTerms: sup.creditTerms || existing.creditTerms || '',
+        phone: sup.phone || existing.phone || '',
+        whatsapp: sup.whatsapp || existing.whatsapp || '',
+        category: sup.category || existing.category || '',
+        accountCode: sup.accountCode || existing.accountCode || '',
+        notes: sup.notes || existing.notes || '',
+        logoUrl: sup.logoUrl || existing.logoUrl || '',
+        colorCode: sup.colorCode || existing.colorCode || '',
+      });
+    }
+  }
+  const mergedSuppliers = Array.from(filteredSuppliersMap.values());
+  const deletedSuppliers = Array.from(deletedSuppliersSet);
+  try {
+    localStorage.setItem(
+      'bim_deleted_suppliers_v1',
+      JSON.stringify(deletedSuppliers),
+    );
+  } catch {
+    // Ignore storage errors
+  }
+
   return {
     tier,
     scanCount,
@@ -2517,7 +2587,8 @@ export async function fetchStoreDashboardData(
     settings,
     staffCodes: normalizeStaffCodesForTier(staffCodes, limits.maxStaffCodes),
     invoices,
-    suppliers,
+    suppliers: mergedSuppliers,
+    deletedSuppliers,
     pausedRestockItems,
     dismissedPriceHikes,
   };
@@ -2858,11 +2929,52 @@ export async function saveSupplierProfile(
     doc(db, 'users', uid, 'suppliers', id),
     {
       ...clean,
+      accountNumber: clean.accountCode,
       ...(clean.logoUrl ? {} : { avatarUrl: '' }),
       updatedAt: serverTimestamp(),
     },
     { merge: true },
   );
+
+  const savedKey = normalizeSupplierLookupKey(clean.name);
+  if (savedKey) {
+    void setDoc(
+      doc(db, 'users', uid, 'suppliers', '__deleted_suppliers__'),
+      {
+        keys: arrayRemove(savedKey),
+        deletedSuppliers: arrayRemove(savedKey),
+        hiddenSuppliers: arrayRemove(savedKey),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ).catch(() => undefined);
+    void setDoc(
+      doc(db, 'userSettings', uid),
+      {
+        deletedSuppliers: arrayRemove(savedKey),
+        hiddenSuppliers: arrayRemove(savedKey),
+      },
+      { merge: true },
+    ).catch(() => undefined);
+    try {
+      const raw = localStorage.getItem('bim_deleted_suppliers_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          localStorage.setItem(
+            'bim_deleted_suppliers_v1',
+            JSON.stringify(
+              parsed.filter(
+                (entry) => normalizeSupplierLookupKey(String(entry || '')) !== savedKey,
+              ),
+            ),
+          );
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   return clean;
 }
@@ -2870,9 +2982,81 @@ export async function saveSupplierProfile(
 export async function deleteSupplierProfile(
   uid: string,
   supplierId: string,
+  supplierName?: string,
 ): Promise<void> {
-  if (!supplierId) return;
-  await deleteDoc(doc(db, 'users', uid, 'suppliers', supplierId));
+  const safeUid = String(uid || '').trim();
+  if (!safeUid) return;
+  if (supplierId && !String(supplierId).startsWith('sup-auto-')) {
+    await deleteDoc(doc(db, 'users', safeUid, 'suppliers', supplierId));
+  }
+  const deletedKey = normalizeSupplierLookupKey(supplierName || '');
+  if (!deletedKey) return;
+
+  try {
+    const snap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
+    const matchingDeletes: Array<Promise<void>> = [];
+    snap.forEach((d) => {
+      if (
+        d.id === '__deleted_suppliers__' ||
+        d.id === 'paused_restock' ||
+        d.id === '__dismissed_price_hikes__' ||
+        d.id === supplierId
+      ) {
+        return;
+      }
+      const docKey = normalizeSupplierLookupKey(String(d.data()?.name || ''));
+      if (docKey && docKey === deletedKey) {
+        matchingDeletes.push(
+          deleteDoc(doc(db, 'users', safeUid, 'suppliers', d.id)),
+        );
+      }
+    });
+    if (matchingDeletes.length > 0) {
+      await Promise.all(matchingDeletes);
+    }
+  } catch {
+    // Ignore secondary cleanup errors
+  }
+
+  await Promise.all([
+    setDoc(
+      doc(db, 'users', safeUid, 'suppliers', '__deleted_suppliers__'),
+      {
+        keys: arrayUnion(deletedKey),
+        deletedSuppliers: arrayUnion(deletedKey),
+        hiddenSuppliers: arrayUnion(deletedKey),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+    setDoc(
+      doc(db, 'userSettings', safeUid),
+      {
+        deletedSuppliers: arrayUnion(deletedKey),
+        hiddenSuppliers: arrayUnion(deletedKey),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  ]);
+
+  try {
+    const raw = localStorage.getItem('bim_deleted_suppliers_v1');
+    const existing = raw ? JSON.parse(raw) : [];
+    const next = Array.isArray(existing)
+      ? Array.from(
+          new Set([
+            ...existing
+              .map((entry) => normalizeSupplierLookupKey(String(entry || '')))
+              .filter(Boolean),
+            deletedKey,
+          ]),
+        )
+      : [deletedKey];
+    localStorage.setItem('bim_deleted_suppliers_v1', JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function appendCacheBust(url: string, cacheBust?: number): string {
@@ -3440,6 +3624,7 @@ export function subscribeToStoreReceipts(
         record: {
           id: docId,
           supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
+          supplierId: data.supplierId ? String(data.supplierId).trim() : null,
           invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
           date: formatDocDate(data.invoiceDate || data.createdAt),
           dueDate: formatDocDate(data.dueDate),
@@ -3646,6 +3831,137 @@ export function subscribeToStoreReceipts(
     unsubs.forEach((unsub) => unsub());
     fallbackUnsubs.forEach((unsub) => unsub());
   };
+}
+
+export function subscribeToStoreSuppliers(
+  uid: string,
+  onUpdate: (payload: {
+    suppliers: SupplierProfileRecord[];
+    deletedSuppliers: string[];
+  }) => void,
+): () => void {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) {
+    return () => { };
+  }
+
+  return onSnapshot(
+    collection(db, 'users', cleanUid, 'suppliers'),
+    (snap) => {
+      const deletedSet = new Set<string>();
+      const byNameKey = new Map<
+        string,
+        SupplierProfileRecord & { _updatedMs: number }
+      >();
+
+      try {
+        const localDeletedRaw = localStorage.getItem('bim_deleted_suppliers_v1');
+        if (localDeletedRaw) {
+          const parsed = JSON.parse(localDeletedRaw);
+          if (Array.isArray(parsed)) {
+            for (const entry of parsed) {
+              const k = normalizeSupplierLookupKey(String(entry || ''));
+              if (k) deletedSet.add(k);
+            }
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      snap.forEach((d) => {
+        const data = (d.data() || {}) as Record<string, unknown>;
+        if (d.id === '__deleted_suppliers__') {
+          const lists = [data.keys, data.deletedSuppliers, data.hiddenSuppliers];
+          for (const rawList of lists) {
+            if (!Array.isArray(rawList)) continue;
+            for (const entry of rawList) {
+              const k = normalizeSupplierLookupKey(String(entry || ''));
+              if (k) deletedSet.add(k);
+            }
+          }
+          return;
+        }
+        if (d.id === 'paused_restock' || d.id === '__dismissed_price_hikes__') {
+          return;
+        }
+        const name = String(data.name || '').trim();
+        if (!name) return;
+        const key = normalizeSupplierLookupKey(name);
+        if (!key) return;
+        const rawUpdated = data.updatedAt as
+          | { toMillis?: () => number; seconds?: number }
+          | number
+          | string
+          | undefined;
+        const updatedMs =
+          rawUpdated && typeof (rawUpdated as { toMillis?: () => number }).toMillis === 'function'
+            ? (rawUpdated as { toMillis: () => number }).toMillis()
+            : rawUpdated && typeof (rawUpdated as { seconds?: number }).seconds === 'number'
+              ? (rawUpdated as { seconds: number }).seconds * 1000
+              : Number(new Date((rawUpdated as string | number) || 0).getTime()) || 0;
+
+        const mapped: SupplierProfileRecord & { _updatedMs: number } = {
+          id: d.id,
+          name,
+          category: String(data.category || ''),
+          phone: String(data.phone || ''),
+          whatsapp: String(data.whatsapp || ''),
+          accountCode: String(data.accountCode || data.accountNumber || data.code || ''),
+          creditTerms: String(data.creditTerms || ''),
+          notes: String(data.notes || ''),
+          logoUrl: String(data.logoUrl || data.avatarUrl || ''),
+          colorCode: String(data.colorCode || data.logoColor || ''),
+          _updatedMs: updatedMs,
+        };
+
+        const existing = byNameKey.get(key);
+        if (!existing) {
+          byNameKey.set(key, mapped);
+        } else {
+          const preferNew =
+            mapped._updatedMs > existing._updatedMs ||
+            (existing.id.startsWith('sup-auto-') && !mapped.id.startsWith('sup-auto-'));
+          const primary = preferNew ? mapped : existing;
+          const secondary = preferNew ? existing : mapped;
+          byNameKey.set(key, {
+            ...secondary,
+            ...primary,
+            creditTerms: primary.creditTerms || secondary.creditTerms || '',
+            phone: primary.phone || secondary.phone || '',
+            whatsapp: primary.whatsapp || secondary.whatsapp || '',
+            category: primary.category || secondary.category || '',
+            accountCode: primary.accountCode || secondary.accountCode || '',
+            notes: primary.notes || secondary.notes || '',
+            logoUrl: primary.logoUrl || secondary.logoUrl || '',
+            colorCode: primary.colorCode || secondary.colorCode || '',
+          });
+        }
+      });
+
+      const suppliers = Array.from(byNameKey.values())
+        .filter((sup) => {
+          const key = normalizeSupplierLookupKey(sup.name);
+          return key && !deletedSet.has(key);
+        })
+        .map(({ _updatedMs: _ignored, ...rest }) => rest);
+
+      const deletedSuppliers = Array.from(deletedSet);
+      try {
+        localStorage.setItem(
+          'bim_deleted_suppliers_v1',
+          JSON.stringify(deletedSuppliers),
+        );
+      } catch {
+        // Ignore storage errors
+      }
+
+      onUpdate({ suppliers, deletedSuppliers });
+    },
+    () => {
+      // Ignore transient listener errors; initial fetch already populated suppliers
+    },
+  );
 }
 
 export async function updateInvoicePaidStatus(

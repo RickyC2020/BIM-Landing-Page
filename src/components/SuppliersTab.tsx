@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Building2,
   ChevronDown,
+  ClipboardCheck,
   Eye,
   MessageCircle,
   PauseCircle,
@@ -12,6 +13,7 @@ import {
   PlayCircle,
   Plus,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
@@ -25,7 +27,9 @@ import {
 } from '../services/reorderForecast';
 import {
   deleteSupplierLogoFile,
+  deleteSupplierProfile,
   formatDisplayDate,
+  normalizeSupplierLookupKey,
   parseLocalCalendarDateMs,
   saveDismissedPriceHikes,
   savePausedRestockItems,
@@ -48,10 +52,12 @@ interface SuppliersTabProps {
   lang: Language;
   invoices: InvoiceRecord[];
   savedSuppliers: SupplierProfileRecord[];
+  deletedSuppliers?: string[];
   pausedRestockItems: Record<string, number>;
   dismissedPriceHikes: Record<string, number>;
   togglingPaidIds: Record<string, boolean>;
   onSuppliersChange: (next: SupplierProfileRecord[]) => void;
+  onDeletedSuppliersChange?: (next: string[]) => void;
   onPausedRestockChange: (next: Record<string, number>) => void;
   onDismissedPriceHikesChange: (next: Record<string, number>) => void;
   onTogglePaidStatus: (inv: InvoiceRecord) => void;
@@ -113,11 +119,7 @@ interface MergedSupplier {
   items: AggregatedItem[];
 }
 
-const normalizeSupplierKey = (name: string) =>
-  String(name || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
+const normalizeSupplierKey = normalizeSupplierLookupKey;
 
 const normalizeMatchKey = (value: string) =>
   String(value || '')
@@ -170,10 +172,12 @@ export function SuppliersTab({
   lang,
   invoices,
   savedSuppliers,
+  deletedSuppliers = [],
   pausedRestockItems,
   dismissedPriceHikes,
   togglingPaidIds,
   onSuppliersChange,
+  onDeletedSuppliersChange,
   onPausedRestockChange,
   onDismissedPriceHikesChange,
   onTogglePaidStatus,
@@ -206,6 +210,9 @@ export function SuppliersTab({
   const [pausedSyncError, setPausedSyncError] = useState<string | null>(null);
   const [dueProductsExpanded, setDueProductsExpanded] = useState(true);
   const [uploadingLogoKey, setUploadingLogoKey] = useState<string | null>(null);
+  const [deletingSupplierKey, setDeletingSupplierKey] = useState<string | null>(
+    null,
+  );
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const pendingLogoSupplierRef = useRef<MergedSupplier | null>(null);
   const pendingRetryMapRef = useRef<{
@@ -229,10 +236,20 @@ export function SuppliersTab({
     let forecastCount = 0;
     let forecastMsTotal = 0;
     const byKey = new Map<string, MergedSupplier>();
+    const byId = new Map<string, MergedSupplier>();
+    const savedEntries: Array<{
+      key: string;
+      upperName: string;
+      entry: MergedSupplier;
+    }> = [];
+    const deletedSet = new Set(
+      deletedSuppliers.map((k) => normalizeSupplierKey(k)).filter(Boolean),
+    );
 
     savedSuppliers.forEach((sup) => {
       const key = normalizeSupplierKey(sup.name) || sup.id;
-      byKey.set(key, {
+      if (deletedSet.has(key)) return;
+      const entry: MergedSupplier = {
         id: sup.id,
         key,
         name: sup.name,
@@ -255,13 +272,38 @@ export function SuppliersTab({
         lastInvoiceDate: '—',
         invoices: [],
         items: [],
-      });
+      };
+      byKey.set(key, entry);
+      if (sup.id) {
+        byId.set(sup.id, entry);
+      }
+      if (key) {
+        savedEntries.push({
+          key,
+          upperName: sup.name.trim().toUpperCase(),
+          entry,
+        });
+      }
     });
 
     invoices.forEach((inv) => {
-      const displayName = inv.supplier || 'Unknown Supplier';
-      const key = normalizeSupplierKey(displayName) || `inv-${inv.id}`;
-      let entry = byKey.get(key);
+      const displayName = String(inv.supplier || '').trim();
+      if (!displayName || displayName === 'Unknown Supplier') return;
+      const key = normalizeSupplierKey(displayName);
+      if (!key || deletedSet.has(key)) return;
+      const matchedById = inv.supplierId ? byId.get(inv.supplierId) : undefined;
+      const matchedByName = byKey.get(key);
+      let entry = matchedById || matchedByName;
+      if (!entry) {
+        const upperPrefix = `${displayName.toUpperCase()} `;
+        const wordPrefixMatches = savedEntries.filter(
+          (se) =>
+            se.upperName.startsWith(upperPrefix) && !deletedSet.has(se.key),
+        );
+        if (wordPrefixMatches.length === 1) {
+          entry = wordPrefixMatches[0].entry;
+        }
+      }
       if (!entry) {
         entry = {
           id: `sup-auto-${key}`,
@@ -478,7 +520,7 @@ export function SuppliersTab({
       forecastCount,
     });
     return result;
-  }, [invoices, savedSuppliers, currency, usdRates, dismissedPriceHikes]);
+  }, [invoices, savedSuppliers, deletedSuppliers, currency, usdRates, dismissedPriceHikes]);
 
   const summaryMetrics = useMemo(() => {
     let suppliersWithBalance = 0;
@@ -793,10 +835,52 @@ export function SuppliersTab({
     } else {
       onSuppliersChange([saved, ...savedSuppliers]);
     }
+    const savedKey = normalizeSupplierKey(saved.name);
+    if (
+      savedKey &&
+      onDeletedSuppliersChange &&
+      deletedSuppliers.some((k) => normalizeSupplierKey(k) === savedKey)
+    ) {
+      onDeletedSuppliersChange(
+        deletedSuppliers.filter((k) => normalizeSupplierKey(k) !== savedKey),
+      );
+    }
   };
 
-  const handleDeletedSupplier = (deletedId: string) => {
-    onSuppliersChange(savedSuppliers.filter((item) => item.id !== deletedId));
+  const handleDeletedSupplier = (deletedId: string, deletedName?: string) => {
+    const deletedKey = normalizeSupplierKey(deletedName || '');
+    onSuppliersChange(
+      savedSuppliers.filter(
+        (item) =>
+          item.id !== deletedId &&
+          (!deletedKey || normalizeSupplierKey(item.name) !== deletedKey),
+      ),
+    );
+    if (deletedKey && onDeletedSuppliersChange) {
+      const next = Array.from(
+        new Set([
+          ...deletedSuppliers.map((k) => normalizeSupplierKey(k)).filter(Boolean),
+          deletedKey,
+        ]),
+      );
+      onDeletedSuppliersChange(next);
+    }
+  };
+
+  const handleDeleteSupplierRow = async (sup: MergedSupplier) => {
+    if (deletingSupplierKey || !window.confirm(s.confirmDelete)) return;
+    setDeletingSupplierKey(sup.key);
+    try {
+      await deleteSupplierProfile(uid, sup.id, sup.name);
+      if (sup.logoUrl) {
+        void deleteSupplierLogoFile(sup.logoUrl);
+      }
+      handleDeletedSupplier(sup.id, sup.name);
+    } catch {
+      // Keep UI state intact if delete fails
+    } finally {
+      setDeletingSupplierKey(null);
+    }
   };
 
   const handleOpenRowLogoPicker = (sup: MergedSupplier) => {
@@ -1138,15 +1222,19 @@ export function SuppliersTab({
         </div>
       )}
       {filteredSuppliers.length > 0 && (
-        <div className="mt-4 hidden lg:grid lg:grid-cols-[minmax(0,1fr)_340px_185px] lg:items-center lg:gap-4 px-4 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-          <span>{s.sortName}</span>
-          <div className="grid grid-cols-3 gap-3">
-            <span>{s.amountOwingLabel}</span>
-            <span>{s.unpaidInvoicesLabel}</span>
-            <span>{s.creditTermsFullLabel}</span>
+        <div className="mt-4 hidden lg:grid lg:grid-cols-[minmax(0,1fr)_448px_72px_138px] lg:items-center lg:gap-4 px-4 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+          <div className="grid grid-cols-[82px_minmax(0,1fr)] items-center gap-2">
+            <span>{lang === 'zh' ? '账户#' : 'ACCOUNT#'}</span>
+            <span>{s.sortName}</span>
           </div>
+          <div className="grid grid-cols-[175px_125px_100px] gap-6">
+            <span className="whitespace-nowrap">{s.amountOwingLabel}</span>
+            <span className="whitespace-nowrap">{s.unpaidInvoicesLabel}</span>
+            <span className="whitespace-nowrap">{s.creditTermsFullLabel}</span>
+          </div>
+          <span aria-hidden="true" />
           <span className="text-right">
-            {lang === 'zh' ? '操作' : 'Actions'}
+            {lang === 'zh' ? '操作' : 'ACTIONS'}
           </span>
         </div>
       )}
@@ -1156,7 +1244,12 @@ export function SuppliersTab({
             {s.noSuppliers}
           </p>
         ) : (
-          filteredSuppliers.map((sup, supIdx) => {
+          filteredSuppliers.map((sup) => {
+            const rawAccountCode = String(sup.accountCode || '').trim();
+            const displayAccountCode =
+              rawAccountCode && rawAccountCode.toUpperCase() !== 'AUTO'
+                ? rawAccountCode
+                : '';
             const isExpanded = Boolean(expandedKeys[sup.key]);
             const activeSubTab = detailSubTab[sup.key] || 'items';
             const showHikesOnly = Boolean(showHikesOnlyBySupplier[sup.key]);
@@ -1212,54 +1305,60 @@ export function SuppliersTab({
                 key={sup.key}
                 className="overflow-visible rounded-2xl border border-[#E2E8F0] bg-white transition hover:border-[#CBD5E1]"
               >
-                <div className="flex flex-col gap-3 px-3.5 py-3 sm:px-4 sm:py-3.5 lg:grid lg:grid-cols-[minmax(0,1fr)_340px_185px] lg:items-center lg:gap-4">
-                  {/* Left: Supplier Identity & Quick Actions */}
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span className="flex h-8 w-5 shrink-0 items-center justify-end font-mono text-[11px] font-bold text-[#94A3B8] tabular-nums">
-                      {supIdx + 1}
-                    </span>
-                    <SupplierLogoBox
-                      name={sup.name}
-                      logoUrl={sup.logoUrl}
-                      colorCode={sup.colorCode}
-                      uploading={uploadingLogoKey === sup.key}
-                      uploadTitle={sup.logoUrl ? s.changeLogo : s.uploadLogo}
-                      deleteTitle={s.deleteLogo}
-                      onClick={() => handleOpenRowLogoPicker(sup)}
-                      onDelete={
-                        sup.logoUrl
-                          ? () => void handleDeleteRowLogo(sup)
-                          : undefined
-                      }
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="truncate text-sm font-bold text-[#0F172A]">
-                          {sup.name}
-                        </h3>
-                        {sup.accountCode && (
-                          <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#475569]">
-                            {sup.accountCode}
-                          </span>
+                <div className="flex flex-col gap-3 px-3.5 py-3 sm:px-4 sm:py-3.5 lg:grid lg:grid-cols-[minmax(0,1fr)_448px_72px_138px] lg:items-center lg:gap-4">
+                  {/* Left: Account# + Supplier Identity */}
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5 lg:grid lg:grid-cols-[82px_minmax(0,1fr)] lg:items-center lg:gap-2">
+                    <div className="hidden lg:block min-w-0">
+                      {displayAccountCode ? (
+                        <span className="inline-block max-w-full truncate rounded-md bg-[#F1F5F9] px-2 py-0.5 font-mono text-xs font-semibold text-[#475569] tabular-nums">
+                          {displayAccountCode}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <SupplierLogoBox
+                        name={sup.name}
+                        logoUrl={sup.logoUrl}
+                        colorCode={sup.colorCode}
+                        uploading={uploadingLogoKey === sup.key}
+                        uploadTitle={sup.logoUrl ? s.changeLogo : s.uploadLogo}
+                        deleteTitle={s.deleteLogo}
+                        onClick={() => handleOpenRowLogoPicker(sup)}
+                        onDelete={
+                          sup.logoUrl
+                            ? () => void handleDeleteRowLogo(sup)
+                            : undefined
+                        }
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="truncate text-sm font-bold text-[#0F172A]">
+                            {sup.name}
+                          </h3>
+                          {displayAccountCode && (
+                            <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#475569] lg:hidden">
+                              {displayAccountCode}
+                            </span>
+                          )}
+                        </div>
+
+                        {(sup.category || sup.notes) && (
+                          <p className="mt-0.5 truncate text-[11px] text-[#64748B]">
+                            {[sup.category, sup.notes].filter(Boolean).join(' · ')}
+                          </p>
                         )}
                       </div>
-
-                      {(sup.category || sup.notes) && (
-                        <p className="mt-0.5 truncate text-[11px] text-[#64748B]">
-                          {[sup.category, sup.notes].filter(Boolean).join(' · ')}
-                        </p>
-                      )}
                     </div>
                   </div>
 
                   {/* Middle: Metrics (Total Amount Owing, Unpaid Invoices, Credit Terms) */}
-                  <div className="grid grid-cols-3 gap-3">
-                    <div>
+                  <div className="grid grid-cols-3 gap-3 lg:grid-cols-[175px_125px_100px] lg:gap-6">
+                    <div className="min-w-0">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] lg:hidden">
                         {s.amountOwingLabel}
                       </p>
                       <p
-                        className={`font-mono text-[13px] font-extrabold tabular-nums ${sup.unpaidBalance > 0
+                        className={`whitespace-nowrap font-mono text-[13px] font-extrabold tabular-nums ${sup.unpaidBalance > 0
                           ? 'text-amber-700'
                           : 'text-emerald-700'
                           }`}
@@ -1285,16 +1384,31 @@ export function SuppliersTab({
                     </div>
                   </div>
 
-                  {/* Right: Actions */}
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 lg:justify-end">
+                  {/* Between Credit Terms and Actions: Edit & Delete Icon Controls */}
+                  <div className="flex shrink-0 items-center justify-start gap-1 lg:justify-center">
                     <button
                       type="button"
                       onClick={() => setEditingSupplier(sup)}
-                      className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11px] font-semibold text-[#475569] transition hover:border-[#0F172A] hover:text-[#0F172A] cursor-pointer"
+                      aria-label={s.editBtn}
+                      title={s.editBtn}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
                     >
-                      <Pencil className="h-3 w-3" />
-                      <span>{s.editBtn}</span>
+                      <Pencil className="h-3.5 w-3.5 shrink-0" />
                     </button>
+                    <button
+                      type="button"
+                      disabled={deletingSupplierKey === sup.key}
+                      onClick={() => handleDeleteSupplierRow(sup)}
+                      title={s.deleteBtn}
+                      aria-label={`${s.deleteBtn} ${sup.name}`}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-rose-50 hover:text-rose-600 cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    </button>
+                  </div>
+
+                  {/* Right: Actions (Check Stock) */}
+                  <div className="flex shrink-0 items-center lg:justify-end">
                     <button
                       type="button"
                       onClick={() =>
@@ -1303,16 +1417,17 @@ export function SuppliersTab({
                           [sup.key]: !isExpanded,
                         }))
                       }
-                      className={`relative inline-flex h-7 items-center gap-1.5 overflow-visible whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold transition cursor-pointer ${isExpanded
-                        ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
-                        : 'border-[#3B6E9C]/30 bg-[#F0F9FF] text-[#3B6E9C] hover:bg-[#3B6E9C] hover:text-white'
+                      className={`relative inline-flex h-7 items-center gap-1.5 overflow-visible whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold text-white transition cursor-pointer ${isExpanded
+                        ? 'border-[#0F1D2E] bg-[#0F1D2E] shadow-xs'
+                        : 'border-[#16283D] bg-[#16283D] hover:border-[#1E3A5F] hover:bg-[#1E3A5F]'
                         }`}
                     >
+                      <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         {isExpanded ? s.hideInvoicesBtn : s.checkStockBtn}
                       </span>
                       <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''
+                        className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''
                           }`}
                       />
                       {dueCount > 0 && (

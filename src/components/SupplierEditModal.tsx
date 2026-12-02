@@ -21,7 +21,7 @@ interface SupplierEditModalProps {
   lang: Language;
   onClose: () => void;
   onSaved: (saved: SupplierProfileRecord) => void;
-  onDeleted?: (deletedId: string) => void;
+  onDeleted?: (deletedId: string, deletedName?: string) => void;
 }
 
 export function SupplierEditModal({
@@ -275,7 +275,8 @@ export function SupplierEditModal({
                   type="text"
                   value={accountCode}
                   onChange={(e) => setAccountCode(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                  placeholder="e.g. 1003516"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -371,11 +372,11 @@ export function SupplierEditModal({
                     if (!supplier.id || !window.confirm(s.confirmDelete)) return;
                     setSaving(true);
                     try {
-                      await deleteSupplierProfile(uid, supplier.id);
+                      await deleteSupplierProfile(uid, supplier.id, supplier.name || name);
                       if (supplier.logoUrl) {
                         void deleteSupplierLogoFile(supplier.logoUrl);
                       }
-                      onDeleted?.(supplier.id);
+                      onDeleted?.(supplier.id, supplier.name || name);
                       onClose();
                     } catch {
                       setError(s.saveError);
