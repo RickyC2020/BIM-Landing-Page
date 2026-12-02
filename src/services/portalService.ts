@@ -11,11 +11,13 @@ import {
   arrayRemove,
   arrayUnion,
   collection,
+  collectionGroup,
   deleteDoc,
   deleteField,
   doc,
   getCountFromServer,
   getDoc,
+  getDocFromServer,
   getDocs,
   increment,
   limit,
@@ -1445,12 +1447,23 @@ export async function recalculateStoreStats(
     query(collection(db, 'receipts'), where('userId', '==', cleanStoreId)),
     query(collection(db, 'receipts'), where('adminUid', '==', cleanStoreId)),
   ];
-  const [suppliersSnap, ...snaps] = await Promise.all([
+  const [suppliersSnap, userSettingsSnap, ...snaps] = await Promise.all([
     getDocs(collection(db, 'users', cleanStoreId, 'suppliers')).catch(
       () => null,
     ),
+    getDoc(doc(db, 'userSettings', cleanStoreId)).catch(() => null),
     ...queries.map((q) => getDocs(q).catch(() => null)),
   ]);
+  const deletedIds = new Set<string>(deletedInvoiceIdsSet);
+  const remoteDeleted = userSettingsSnap?.exists()
+    ? (userSettingsSnap.data()?.deletedInvoiceIds as unknown)
+    : null;
+  if (Array.isArray(remoteDeleted)) {
+    remoteDeleted.forEach((id) => {
+      const clean = String(id || '').trim();
+      if (clean) deletedIds.add(clean);
+    });
+  }
   const supplierList: SupplierProfileRecord[] = [];
   if (suppliersSnap) {
     suppliersSnap.docs.forEach((d) => {
@@ -1491,7 +1504,21 @@ export async function recalculateStoreStats(
   let estimatedMinGrossProfit = 0;
   const supplierTotals: Record<string, StoreSupplierStat> = {};
 
-  byId.forEach((raw) => {
+  byId.forEach((raw, docId) => {
+    const rawId = String(raw.id || '').trim();
+    const rawClientId = String(raw.clientId || '').trim();
+    const rawReceiptId = String(raw.receiptId || '').trim();
+    if (
+      deletedIds.has(docId) ||
+      isInvoiceDeleted(docId) ||
+      (rawId && (deletedIds.has(rawId) || isInvoiceDeleted(rawId))) ||
+      (rawClientId &&
+        (deletedIds.has(rawClientId) || isInvoiceDeleted(rawClientId))) ||
+      (rawReceiptId &&
+        (deletedIds.has(rawReceiptId) || isInvoiceDeleted(rawReceiptId)))
+    ) {
+      return;
+    }
     if (isExcludedReceiptRecord(raw)) return;
     const c = computeReceiptStatsContribution(
       raw,
@@ -1609,19 +1636,277 @@ export async function fetchStoreReceiptsCountFallback(
   return Math.max(0, Math.round(Number(snap.data().count) || 0));
 }
 
+const DELETED_INVOICE_IDS_STORAGE_KEY = 'bim_deleted_invoice_ids_v1';
+const deletedInvoiceIdsSet = new Set<string>();
+const receiptIdToDocPaths = new Map<string, Set<string>>();
+const knownInvoiceDocPathsById = receiptIdToDocPaths;
+try {
+  const rawDeletedIds = localStorage.getItem(DELETED_INVOICE_IDS_STORAGE_KEY);
+  if (rawDeletedIds) {
+    const parsed = JSON.parse(rawDeletedIds);
+    if (Array.isArray(parsed)) {
+      parsed.forEach((id) => {
+        const clean = String(id || '').trim();
+        if (clean) deletedInvoiceIdsSet.add(clean);
+      });
+    }
+  }
+} catch {
+  // Ignore storage errors
+}
+
+export function isInvoiceDeleted(invoiceId?: string | null): boolean {
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanId) return false;
+  if (deletedInvoiceIdsSet.has(cleanId)) return true;
+  try {
+    const raw = localStorage.getItem(DELETED_INVOICE_IDS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.includes(cleanId)) {
+        deletedInvoiceIdsSet.add(cleanId);
+        return true;
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return false;
+}
+
+export const isInvoiceDeletedLocally = isInvoiceDeleted;
+
+function recordKnownInvoiceDocPaths(invoiceId: string, paths: string[]): string[] {
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanId) return paths;
+  const set = receiptIdToDocPaths.get(cleanId) || new Set<string>();
+  for (const p of paths) {
+    const cleanP = String(p || '').trim();
+    if (cleanP) set.add(cleanP);
+  }
+  receiptIdToDocPaths.set(cleanId, set);
+  return Array.from(set);
+}
+
+function registerReceiptDocPath(
+  docId: string,
+  raw: Record<string, unknown>,
+  refPath: string,
+): void {
+  const cleanPath = String(refPath || '').trim();
+  if (!cleanPath) return;
+  const candidateKeys = [
+    docId,
+    raw.id,
+    raw.clientId,
+    raw.receiptId,
+  ]
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean);
+  for (const k of candidateKeys) {
+    recordKnownInvoiceDocPaths(k, [cleanPath]);
+  }
+}
+
+function markInvoiceDeletedLocally(invoiceId: string): void {
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanId) return;
+  deletedInvoiceIdsSet.add(cleanId);
+  try {
+    localStorage.setItem(
+      DELETED_INVOICE_IDS_STORAGE_KEY,
+      JSON.stringify(Array.from(deletedInvoiceIdsSet).slice(-500)),
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function buildInvoiceCandidatePaths(
+  invoiceId: string,
+  ownerUid?: string,
+  docPaths?: string[],
+): string[] {
+  const cleanId = String(invoiceId || '').trim();
+  const cleanUid = String(ownerUid || '').trim();
+  const paths = new Set<string>();
+  if (Array.isArray(docPaths)) {
+    for (const p of docPaths) {
+      const cleanP = String(p || '').trim();
+      if (cleanP) paths.add(cleanP);
+    }
+  }
+  const known = knownInvoiceDocPathsById.get(cleanId);
+  if (known) {
+    known.forEach((p) => paths.add(p));
+  }
+  if (cleanId) {
+    paths.add(`receipts/${cleanId}`);
+    paths.add(`invoices/${cleanId}`);
+    if (cleanUid) {
+      paths.add(`users/${cleanUid}/receipts/${cleanId}`);
+      paths.add(`users/${cleanUid}/invoices/${cleanId}`);
+    }
+  }
+  return Array.from(paths);
+}
+
 export async function deleteInvoiceRecord(
   invoiceId: string,
   ownerUid?: string,
+  docPaths?: string[],
 ): Promise<void> {
   const cleanId = String(invoiceId || '').trim();
   if (!cleanId) return;
-  const receiptRef = doc(db, 'receipts', cleanId);
-  const existingSnap = await getDoc(receiptRef).catch(() => null);
-  const prevRaw = existingSnap?.exists()
-    ? (existingSnap.data() as Record<string, unknown>)
-    : null;
+  markInvoiceDeletedLocally(cleanId);
+  if (Array.isArray(docPaths)) {
+    docPaths.forEach((p) => {
+      const segId = String(p || '').trim().split('/').pop();
+      if (segId) markInvoiceDeletedLocally(segId);
+    });
+  }
 
-  await deleteDoc(receiptRef);
+  const effectiveDocPaths = buildInvoiceCandidatePaths(cleanId, ownerUid, docPaths);
+  const refsByPath = new Map<
+    string,
+    { refDoc: ReturnType<typeof doc>; snapData: Record<string, unknown> | null }
+  >();
+
+  for (const p of effectiveDocPaths) {
+    const segments = p.split('/').filter(Boolean);
+    if (segments.length % 2 !== 0) continue;
+    const refDoc = doc(db, segments[0], ...segments.slice(1));
+    refsByPath.set(refDoc.path, { refDoc, snapData: null });
+  }
+
+  // Try to read existing snapshot data for stats delta (never gate deleteDoc on getDoc)
+  const primaryRef = doc(db, 'receipts', cleanId);
+  const primarySnap = await getDoc(primaryRef).catch(() => null);
+  if (primarySnap && primarySnap.exists()) {
+    refsByPath.set(primaryRef.path, {
+      refDoc: primaryRef,
+      snapData: primarySnap.data() as Record<string, unknown>,
+    });
+  }
+
+  // Also query by `id` and `receiptId` fields across collections and collectionGroups in case doc.id is an auto-ID
+  const cleanUidGuess = String(ownerUid || '').trim();
+  const queryTargets = [
+    collection(db, 'receipts'),
+    collection(db, 'invoices'),
+    collectionGroup(db, 'receipts'),
+    collectionGroup(db, 'invoices'),
+    ...(cleanUidGuess
+      ? [
+          collection(db, 'users', cleanUidGuess, 'receipts'),
+          collection(db, 'users', cleanUidGuess, 'invoices'),
+        ]
+      : []),
+  ];
+
+  const queriedExplicitPaths = new Set<string>();
+  await Promise.all(
+    queryTargets.flatMap((colRef) =>
+      (['id', 'clientId', 'receiptId'] as const).map(async (fieldName) => {
+        try {
+          const qSnap = await getDocs(
+            query(colRef, where(fieldName, '==', cleanId)),
+          ).catch(() => null);
+          if (!qSnap) return;
+          qSnap.docs.forEach((d) => {
+            markInvoiceDeletedLocally(d.id);
+            queriedExplicitPaths.add(d.ref.path);
+            if (!refsByPath.has(d.ref.path)) {
+              refsByPath.set(d.ref.path, {
+                refDoc: d.ref,
+                snapData: (d.data() || {}) as Record<string, unknown>,
+              });
+            }
+          });
+        } catch {
+          // Ignore query permission/index issues on unused collections
+        }
+      }),
+    ),
+  );
+
+  const entriesToDelete = Array.from(refsByPath.entries());
+  const prevRaw =
+    entriesToDelete.find(([, v]) => v.snapData !== null)?.[1]?.snapData ?? null;
+  const deletedPaths: string[] = [];
+
+  if (entriesToDelete.length > 0) {
+    const tombstonePayload = {
+      deleted: true,
+      isDeleted: true,
+      deletedAt: new Date().toISOString(),
+    };
+    const explicitPaths = new Set<string>([
+      `receipts/${cleanId}`,
+      ...(Array.isArray(docPaths) ? docPaths : []),
+      ...(receiptIdToDocPaths.get(cleanId) ?? []),
+      ...Array.from(queriedExplicitPaths),
+    ]);
+    const results = await Promise.allSettled(
+      entriesToDelete.map(async ([p, { refDoc, snapData }]) => {
+        if (!explicitPaths.has(p) && snapData === null) {
+          const checkSnap = await getDoc(refDoc).catch(() => null);
+          if (!checkSnap || !checkSnap.exists()) {
+            return;
+          }
+        }
+        await deleteDoc(refDoc);
+        deletedPaths.push(p);
+      }),
+    );
+    const tombstoneOps: Array<Promise<void>> = [];
+    results.forEach((res, idx) => {
+      const [p, { refDoc }] = entriesToDelete[idx];
+      if (res.status === 'rejected') {
+        const errCode = String(
+          (res.reason as { code?: string } | undefined)?.code || '',
+        );
+        if (errCode === 'permission-denied') {
+          console.debug('[BIM Delete Fallback -> Tombstone]', p);
+        } else {
+          console.warn('[BIM Delete Error]', p, res.reason);
+        }
+      } else if (deletedPaths.includes(p)) {
+        const deletedId = p.split('/').pop();
+        if (deletedId) markInvoiceDeletedLocally(deletedId);
+      }
+      if (!explicitPaths.has(p) && res.status === 'fulfilled' && !deletedPaths.includes(p)) {
+        return;
+      }
+      tombstoneOps.push(
+        (async () => {
+          try {
+            const serverSnap = await getDocFromServer(refDoc);
+            if (serverSnap.exists()) {
+              await setDoc(refDoc, tombstonePayload, { merge: true });
+            }
+          } catch {
+            // If server read is blocked or doc is gone, write tombstone on rejection
+            if (res.status === 'rejected' && explicitPaths.has(p)) {
+              await setDoc(refDoc, tombstonePayload, { merge: true }).catch(
+                () => undefined,
+              );
+            }
+          }
+        })(),
+      );
+    });
+    if (tombstoneOps.length > 0) {
+      await Promise.allSettled(tombstoneOps);
+    }
+  }
+
+  console.log('[BIM Delete Invoice]', {
+    invoiceId: cleanId,
+    docPaths: effectiveDocPaths,
+    deletedPaths,
+  });
+
   const cleanUid = String(
     ownerUid ||
       prevRaw?.uid ||
@@ -1631,9 +1916,24 @@ export async function deleteInvoiceRecord(
       '',
   ).trim();
   if (cleanUid) {
-    void deleteDoc(doc(db, 'users', cleanUid, 'invoices', cleanId)).catch(
-      () => {},
+    const idsToSync = Array.from(
+      new Set(
+        [
+          cleanId,
+          ...deletedPaths.map((p) => p.split('/').pop() || '').filter(Boolean),
+        ].filter(Boolean),
+      ),
     );
+    if (idsToSync.length > 0) {
+      await setDoc(
+        doc(db, 'userSettings', cleanUid),
+        {
+          deletedInvoiceIds: arrayUnion(...idsToSync),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      ).catch(() => undefined);
+    }
     if (prevRaw) {
       void applyStoreStatsDelta(cleanUid, prevRaw, null).catch(() => {});
     }
@@ -2258,11 +2558,28 @@ export async function fetchStoreDashboardData(
     });
   }
 
+  if (Array.isArray(settingsData.deletedInvoiceIds)) {
+    settingsData.deletedInvoiceIds.forEach((id) => {
+      const clean = String(id || '').trim();
+      if (clean) markInvoiceDeletedLocally(clean);
+    });
+  }
+
   const mergedDocsById = new Map<string, Record<string, unknown>>();
   const collectSnap = (snap: Awaited<ReturnType<typeof getDocs>> | null) => {
     snap?.forEach((d) => {
+      const raw = (d.data() || {}) as Record<string, unknown>;
+      registerReceiptDocPath(d.id, raw, d.ref.path);
+      const rawFieldId = String(raw.id || '').trim();
+      if (
+        deletedInvoiceIdsSet.has(d.id) ||
+        (rawFieldId && deletedInvoiceIdsSet.has(rawFieldId)) ||
+        isExcludedReceiptRecord(raw)
+      ) {
+        return;
+      }
       if (!mergedDocsById.has(d.id)) {
-        mergedDocsById.set(d.id, (d.data() || {}) as Record<string, unknown>);
+        mergedDocsById.set(d.id, raw);
       }
     });
   };
@@ -3051,6 +3368,10 @@ export async function saveSupplierProfile(
   return clean;
 }
 
+const pendingDeletedSupplierKeys = new Set<string>();
+const pendingDeletedSupplierMeta = new Map<string, DeletedSupplierMeta>();
+const activeDeletedSupplierEmitters = new Set<() => void>();
+
 export async function deleteSupplierProfile(
   uid: string,
   supplierId: string,
@@ -3064,34 +3385,8 @@ export async function deleteSupplierProfile(
 ): Promise<void> {
   const safeUid = String(uid || '').trim();
   if (!safeUid) return;
-  if (supplierId && !String(supplierId).startsWith('sup-auto-')) {
-    try {
-      await deleteDoc(doc(db, 'users', safeUid, 'suppliers', supplierId));
-    } catch {
-      // Ignore if supplier doc does not exist
-    }
-  }
   const cleanName = String(supplierName || '').trim();
   const deletedKey = normalizeSupplierLookupKey(cleanName);
-  if (!deletedKey) return;
-
-  try {
-    const raw = localStorage.getItem('bim_deleted_suppliers_v1');
-    const existing = raw ? JSON.parse(raw) : [];
-    const next = Array.isArray(existing)
-      ? Array.from(
-          new Set([
-            ...existing
-              .map((entry) => normalizeSupplierLookupKey(String(entry || '')))
-              .filter(Boolean),
-            deletedKey,
-          ]),
-        )
-      : [deletedKey];
-    localStorage.setItem('bim_deleted_suppliers_v1', JSON.stringify(next));
-  } catch {
-    // Ignore storage errors
-  }
 
   const preservedMeta: DeletedSupplierMeta = {
     name: cleanName,
@@ -3104,6 +3399,41 @@ export async function deleteSupplierProfile(
       ? { migratedReceipts: supplierMeta.migratedReceipts }
       : {}),
   };
+
+  if (deletedKey) {
+    pendingDeletedSupplierKeys.add(deletedKey);
+    if (cleanName) {
+      pendingDeletedSupplierMeta.set(deletedKey, preservedMeta);
+    }
+    try {
+      const raw = localStorage.getItem('bim_deleted_suppliers_v1');
+      const existing = raw ? JSON.parse(raw) : [];
+      const next = Array.isArray(existing)
+        ? Array.from(
+            new Set([
+              ...existing
+                .map((entry) => normalizeSupplierLookupKey(String(entry || '')))
+                .filter(Boolean),
+              deletedKey,
+            ]),
+          )
+        : [deletedKey];
+      localStorage.setItem('bim_deleted_suppliers_v1', JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+    activeDeletedSupplierEmitters.forEach((emit) => emit());
+  }
+
+  try {
+    if (supplierId && !String(supplierId).startsWith('sup-auto-')) {
+      try {
+        await deleteDoc(doc(db, 'users', safeUid, 'suppliers', supplierId));
+      } catch {
+        // Ignore if supplier doc does not exist
+      }
+    }
+    if (!deletedKey) return;
 
   try {
     const snap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
@@ -3199,6 +3529,12 @@ export async function deleteSupplierProfile(
       { merge: true },
     ),
   ]);
+  } finally {
+    if (deletedKey) {
+      pendingDeletedSupplierKeys.delete(deletedKey);
+      pendingDeletedSupplierMeta.delete(deletedKey);
+    }
+  }
 }
 
 export async function restoreDeletedSupplier({
@@ -3227,6 +3563,9 @@ export async function restoreDeletedSupplier({
   if (!safeUid || !cleanKey) {
     return { cleanKey: '', revertedReceiptIds: [], revertedReceiptUpdates: [] };
   }
+
+  pendingDeletedSupplierKeys.delete(cleanKey);
+  pendingDeletedSupplierMeta.delete(cleanKey);
 
   try {
     const raw = localStorage.getItem('bim_deleted_suppliers_v1');
@@ -4427,8 +4766,13 @@ export function subscribeToStoreReceipts(
     const tEmitStart = performance.now();
     snapshotEmitCount += 1;
     const mergedDocsById = new Map<string, Record<string, unknown>>();
+    const docPathsById = new Map<string, Set<string>>();
     docsBySource.forEach((sourceMap) => {
       sourceMap.forEach((docData, docId) => {
+        const refPath = String(docData.__refPath || `receipts/${docId}`);
+        const pathSet = docPathsById.get(docId) || new Set<string>();
+        pathSet.add(refPath);
+        docPathsById.set(docId, pathSet);
         if (!mergedDocsById.has(docId)) {
           mergedDocsById.set(docId, docData);
         }
@@ -4438,7 +4782,18 @@ export function subscribeToStoreReceipts(
     const invoicesWithOrder: Array<{ sortMs: number; record: InvoiceRecord }> = [];
     const seenClientIdsLive = new Set<string>();
     mergedDocsById.forEach((data, docId) => {
-      if (isExcludedReceiptRecord(data)) return;
+      const docPaths = Array.from(
+        docPathsById.get(docId) || [`receipts/${docId}`],
+      );
+      const rawFieldId = String(data.id || '').trim();
+      const isLocallyDeleted =
+        deletedInvoiceIdsSet.has(docId) ||
+        (rawFieldId && deletedInvoiceIdsSet.has(rawFieldId)) ||
+        docPaths.some((p) => {
+          const segId = p.split('/').pop();
+          return Boolean(segId && deletedInvoiceIdsSet.has(segId));
+        });
+      if (isLocallyDeleted || isExcludedReceiptRecord(data)) return;
       const rawClientId = data.clientId ? String(data.clientId).trim() : '';
       if (rawClientId) {
         if (seenClientIdsLive.has(rawClientId)) return;
@@ -4568,7 +4923,7 @@ export function subscribeToStoreReceipts(
           mergedFromSupplierKey: data.mergedFromSupplierKey
             ? String(data.mergedFromSupplierKey).trim()
             : null,
-          _docPaths: [`receipts/${docId}`],
+          _docPaths: recordKnownInvoiceDocPaths(docId, docPaths),
           items,
         },
       });
@@ -4680,7 +5035,10 @@ export function subscribeToStoreReceipts(
           if (isExcludedReceiptRecord(raw)) return;
           logSampleReceiptFieldSizes(d.id, raw);
           void offloadEmbeddedBase64IfNeeded(d.id, cleanUid, raw);
-          map.set(d.id, stripHeavyFieldsFromReceipt(raw));
+          const stripped = stripHeavyFieldsFromReceipt(raw);
+          stripped.__refPath = d.ref.path;
+          registerReceiptDocPath(d.id, raw, d.ref.path);
+          map.set(d.id, stripped);
         });
         docsBySource.set(key, map);
         if (key === 'uid' && isOrdered) {
@@ -4731,11 +5089,35 @@ export function subscribeToStoreReceipts(
     subscribeSource(key, q, fallbackQ),
   );
 
+  const unsubDeletedInvoicesSettings = onSnapshot(
+    doc(db, 'userSettings', cleanUid),
+    (snap) => {
+      if (disposed || !snap.exists()) return;
+      const rawIds = (snap.data() as Record<string, unknown>)?.deletedInvoiceIds;
+      if (!Array.isArray(rawIds)) return;
+      let added = false;
+      for (const rawId of rawIds) {
+        const clean = String(rawId || '').trim();
+        if (clean && !deletedInvoiceIdsSet.has(clean)) {
+          markInvoiceDeletedLocally(clean);
+          added = true;
+        }
+      }
+      if (added) {
+        scheduleEmit();
+      }
+    },
+    () => {
+      // Ignore transient listener errors
+    },
+  );
+
   return () => {
     disposed = true;
     if (emitTimer) clearTimeout(emitTimer);
     unsubs.forEach((unsub) => unsub());
     fallbackUnsubs.forEach((unsub) => unsub());
+    unsubDeletedInvoicesSettings();
   };
 }
 
@@ -4947,9 +5329,25 @@ export function subscribeToDeletedSuppliers(
 
   const emitAuthoritative = () => {
     const authoritative = Array.from(
-      new Set([...deletedDocKeys, ...settingsDocKeys]),
+      new Set([
+        ...deletedDocKeys,
+        ...settingsDocKeys,
+        ...Array.from(pendingDeletedSupplierKeys),
+      ]),
     );
-    if (hasServerDeletedDoc || hasServerSettingsDoc) {
+    const mergedMeta: Record<string, DeletedSupplierMeta> = {
+      ...deletedDocMeta,
+    };
+    pendingDeletedSupplierMeta.forEach((metaVal, metaKey) => {
+      if (!mergedMeta[metaKey]) {
+        mergedMeta[metaKey] = metaVal;
+      }
+    });
+    if (
+      hasServerDeletedDoc ||
+      hasServerSettingsDoc ||
+      pendingDeletedSupplierKeys.size > 0
+    ) {
       try {
         localStorage.setItem(
           'bim_deleted_suppliers_v1',
@@ -4959,8 +5357,10 @@ export function subscribeToDeletedSuppliers(
         // Ignore storage errors
       }
     }
-    onUpdate(authoritative, deletedDocMeta);
+    onUpdate(authoritative, mergedMeta);
   };
+
+  activeDeletedSupplierEmitters.add(emitAuthoritative);
 
   const unsubDeletedDoc = onSnapshot(
     doc(db, 'users', safeUid, 'suppliers', '__deleted_suppliers__'),
@@ -4997,6 +5397,7 @@ export function subscribeToDeletedSuppliers(
   );
 
   return () => {
+    activeDeletedSupplierEmitters.delete(emitAuthoritative);
     unsubDeletedDoc();
     unsubSettingsDoc();
   };
@@ -5006,17 +5407,17 @@ export async function updateInvoicePaidStatus(
   invoiceId: string,
   paid: boolean,
   paymentConfirmationNumber?: string | null,
+  ownerUid?: string,
+  docPaths?: string[],
 ): Promise<void> {
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanId) return;
   const cleanConfirmation = normalizePaymentRef(paymentConfirmationNumber) || '';
   if (paid && !cleanConfirmation) {
     throw new Error('Payment confirmation number is required.');
   }
-  const receiptRef = doc(db, 'receipts', invoiceId);
-  const existingSnap = await getDoc(receiptRef).catch(() => null);
-  const prevRaw = existingSnap?.exists()
-    ? (existingSnap.data() as Record<string, unknown>)
-    : null;
 
+  const candidatePaths = buildInvoiceCandidatePaths(cleanId, ownerUid, docPaths);
   const patch = {
     isPaid: paid,
     paid,
@@ -5026,10 +5427,33 @@ export async function updateInvoicePaidStatus(
     paymentConfirmationNumber: paid ? cleanConfirmation : null,
     paymentRef: paid ? cleanConfirmation : null,
   };
-  await updateDoc(receiptRef, patch);
+
+  const primaryRef = doc(db, 'receipts', cleanId);
+  const existingSnap = await getDoc(primaryRef).catch(() => null);
+  const prevRaw =
+    existingSnap && existingSnap.exists()
+      ? (existingSnap.data() as Record<string, unknown>)
+      : null;
+
+  const updateResults = await Promise.allSettled(
+    candidatePaths.map(async (p) => {
+      const segments = p.split('/').filter(Boolean);
+      if (segments.length % 2 !== 0) {
+        throw new Error(`Invalid path: ${p}`);
+      }
+      const refDoc = doc(db, segments[0], ...segments.slice(1));
+      await updateDoc(refDoc, patch);
+    }),
+  );
+
+  const anyUpdated = updateResults.some((r) => r.status === 'fulfilled');
+  if (!anyUpdated) {
+    await setDoc(primaryRef, patch, { merge: true });
+  }
 
   const resolvedUid = String(
-    prevRaw?.uid ||
+    ownerUid ||
+      prevRaw?.uid ||
       prevRaw?.ownerUid ||
       prevRaw?.userId ||
       prevRaw?.adminUid ||

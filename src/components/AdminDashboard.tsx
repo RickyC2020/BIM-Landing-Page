@@ -51,6 +51,8 @@ import {
   fetchStoreReceiptsCountFallback,
   getDuplicateInvoiceIds,
   getMaxStaffCodesForTier,
+  isInvoiceDeleted,
+  isInvoiceDeletedLocally,
   isPortalSigningOut,
   normalizePaymentRef,
   normalizePlanTier,
@@ -1157,7 +1159,9 @@ export function AdminDashboard({
       now.getMonth(),
       now.getDate(),
     ).getTime();
-    return (data?.invoices ?? []).map((inv) => ({
+    return (data?.invoices ?? [])
+      .filter((inv) => !isInvoiceDeletedLocally(inv.id))
+      .map((inv) => ({
       ...inv,
       scannedByActor: resolveInvoiceScannedByDisplay(inv, staffCodeLabels),
       status: resolveEffectiveInvoiceStatus(inv, supplierTermsByKey, todayStartMs),
@@ -1169,28 +1173,52 @@ export function AdminDashboard({
     [resolvedInvoices],
   );
 
+  const deletingInProgressRef = useRef(false);
+
   const handleConfirmDeleteInvoice = async () => {
-    if (!deletingInvoice || deletingInvoiceSaving) return;
+    if (!deletingInvoice || deletingInvoiceSaving || deletingInProgressRef.current) {
+      return;
+    }
     const targetId = deletingInvoice.id;
+    const targetDocPaths = deletingInvoice._docPaths;
+    deletingInProgressRef.current = true;
     setLedgerError(null);
     setDeletingInvoiceSaving(true);
-    try {
-      await deleteInvoiceRecord(targetId, user.uid);
-      setOlderInvoices((prev) => prev.filter((item) => item.id !== targetId));
-      setData((prev) =>
-        prev
-          ? {
+    setDeletingInvoice(null);
+    if (liveInvoicesRef.current) {
+      liveInvoicesRef.current = liveInvoicesRef.current.filter(
+        (item) => item.id !== targetId,
+      );
+    }
+    if (olderInvoicesRef.current.length > 0) {
+      olderInvoicesRef.current = olderInvoicesRef.current.filter(
+        (item) => item.id !== targetId,
+      );
+    }
+    setOlderInvoices((prev) => prev.filter((item) => item.id !== targetId));
+    setAllAlertInvoices((prev) => prev.filter((item) => item.id !== targetId));
+    setOpenUnpaidInvoices((prev) => prev.filter((item) => item.id !== targetId));
+    setData((prev) =>
+      prev
+        ? {
             ...prev,
             invoices: prev.invoices.filter((item) => item.id !== targetId),
           }
-          : prev,
-      );
-      setSelectedInvoice((prev) => (prev?.id === targetId ? null : prev));
-      setEditingInvoice((prev) => (prev?.id === targetId ? null : prev));
-      setDeletingInvoice(null);
+        : prev,
+    );
+    setSelectedInvoice((prev) => (prev?.id === targetId ? null : prev));
+    setEditingInvoice((prev) => (prev?.id === targetId ? null : prev));
+    try {
+      await deleteInvoiceRecord(targetId, user.uid, targetDocPaths);
+      void recalculateStoreStats(user.uid)
+        .then((updated) => {
+          if (!isPortalSigningOut()) setStoreStats(updated);
+        })
+        .catch(() => {});
     } catch {
       setLedgerError(l.statusUpdateError);
     } finally {
+      deletingInProgressRef.current = false;
       setDeletingInvoiceSaving(false);
     }
   };
@@ -1203,8 +1231,10 @@ export function AdminDashboard({
         return { ...prev, [inv.id]: true };
       });
       try {
-        await deleteInvoiceRecord(inv.id, user.uid);
+        await deleteInvoiceRecord(inv.id, user.uid, inv._docPaths);
         setOlderInvoices((prev) => prev.filter((item) => item.id !== inv.id));
+        setAllAlertInvoices((prev) => prev.filter((item) => item.id !== inv.id));
+        setOpenUnpaidInvoices((prev) => prev.filter((item) => item.id !== inv.id));
         setData((prev) =>
           prev
             ? {
@@ -1215,6 +1245,11 @@ export function AdminDashboard({
         );
         setSelectedInvoice((prev) => (prev?.id === inv.id ? null : prev));
         setEditingInvoice((prev) => (prev?.id === inv.id ? null : prev));
+        void recalculateStoreStats(user.uid)
+          .then((updated) => {
+            if (!isPortalSigningOut()) setStoreStats(updated);
+          })
+          .catch(() => {});
       } catch {
         setLedgerError(l.statusUpdateError);
       } finally {
@@ -1382,6 +1417,7 @@ export function AdminDashboard({
     ).getTime();
     const byId = new Map<string, InvoiceRecord>();
     for (const inv of allAlertInvoices) {
+      if (isInvoiceDeleted(inv.id)) continue;
       byId.set(inv.id, {
         ...inv,
         scannedByActor: resolveInvoiceScannedByDisplay(inv, staffCodeLabels),
@@ -1389,6 +1425,7 @@ export function AdminDashboard({
       });
     }
     for (const inv of resolvedInvoices) {
+      if (isInvoiceDeleted(inv.id)) continue;
       byId.set(inv.id, inv);
     }
     return Array.from(byId.values());
@@ -1417,8 +1454,9 @@ export function AdminDashboard({
       return Number.isNaN(parsed) ? 0 : parsed;
     };
 
-    const sourceList =
-      allInvoicesForAlerts.length > 0 ? allInvoicesForAlerts : resolvedInvoices;
+    const sourceList = (
+      allInvoicesForAlerts.length > 0 ? allInvoicesForAlerts : resolvedInvoices
+    ).filter((inv) => !isInvoiceDeleted(inv.id));
 
     const filtered = sourceList.filter((inv) => {
       const normalizedStatus = getNormalizedInvoiceStatus(inv);
@@ -1527,9 +1565,13 @@ export function AdminDashboard({
 
   const kpiInvoices = useMemo(() => {
     const byId = new Map<string, InvoiceRecord>();
-    for (const inv of resolvedInvoices) byId.set(inv.id, inv);
+    for (const inv of resolvedInvoices) {
+      if (!isInvoiceDeleted(inv.id)) byId.set(inv.id, inv);
+    }
     for (const inv of openUnpaidInvoices) {
-      if (!byId.has(inv.id)) byId.set(inv.id, inv);
+      if (!isInvoiceDeleted(inv.id) && !byId.has(inv.id)) {
+        byId.set(inv.id, inv);
+      }
     }
     return Array.from(byId.values());
   }, [resolvedInvoices, openUnpaidInvoices]);
@@ -1573,7 +1615,12 @@ export function AdminDashboard({
       }
     }
 
-    if (storeStats) {
+    const hasCompleteClientWindow =
+      Boolean(data?.invoices) &&
+      allInvoices.length < 500 &&
+      (storeStats?.totalInvoicesCount ?? 0) < 500;
+
+    if (storeStats && !hasCompleteClientWindow && allInvoices.length > 0) {
       return {
         totalSavedCount: storeStats.totalInvoicesCount,
         unpaidCount: storeStats.unpaidCount,
@@ -1585,14 +1632,19 @@ export function AdminDashboard({
     }
 
     return {
-      totalSavedCount: fallbackSavedCount ?? allInvoices.length,
+      totalSavedCount:
+        allInvoices.length === 0
+          ? 0
+          : hasCompleteClientWindow
+            ? allInvoices.length
+            : (fallbackSavedCount ?? allInvoices.length),
       unpaidCount,
       overdueAmount,
       overdueCount,
       dueSoonAmount,
       dueSoonCount,
     };
-  }, [kpiInvoices, storeStats, fallbackSavedCount, supplierTermsByKey, settingsForm.currency, usdRates]);
+  }, [kpiInvoices, storeStats, fallbackSavedCount, supplierTermsByKey, settingsForm.currency, usdRates, data?.invoices]);
 
   useEffect(() => {
     if (
@@ -1652,7 +1704,13 @@ export function AdminDashboard({
     setSavingConfirmPaid(true);
     setConfirmPaidError(null);
     try {
-      await updateInvoicePaidStatus(target.id, true, trimmedRef);
+      await updateInvoicePaidStatus(
+        target.id,
+        true,
+        trimmedRef,
+        user.uid,
+        target._docPaths,
+      );
       setData((prev) =>
         prev
           ? {
@@ -1695,7 +1753,13 @@ export function AdminDashboard({
     setSavingStatusModal(true);
     setStatusModalError(null);
     try {
-      await updateInvoicePaidStatus(target.id, nextPaid, nextPaid ? trimmedRef : null);
+      await updateInvoicePaidStatus(
+        target.id,
+        nextPaid,
+        nextPaid ? trimmedRef : null,
+        user.uid,
+        target._docPaths,
+      );
       setData((prev) =>
         prev
           ? {
@@ -1755,7 +1819,13 @@ export function AdminDashboard({
     );
 
     try {
-      await updateInvoicePaidStatus(inv.id, false, null);
+      await updateInvoicePaidStatus(
+        inv.id,
+        false,
+        null,
+        user.uid,
+        inv._docPaths,
+      );
     } catch {
       setData((prev) =>
         prev

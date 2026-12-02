@@ -75,6 +75,11 @@ service cloud.firestore {
     // Ownership Fields:
     //   - uid, ownerUid, userId, adminUid (at least one must match request.auth.uid)
     //
+    // Collection: invoices
+    // Document ID: {invoiceId}
+    // Ownership Fields:
+    //   - uid, ownerUid, userId, adminUid (at least one must match request.auth.uid)
+    //
     // Collection: receiptDetails
     // Document ID: {docId}
     // Ownership Field: ownerUid
@@ -325,9 +330,12 @@ service cloud.firestore {
     function isReceiptOwnerData(data) {
       return isAuthenticated() && (
         ('uid' in data && data.uid == request.auth.uid) ||
-        ('ownerUid' in data && data.ownerUid == request.auth.uid) ||
         ('userId' in data && data.userId == request.auth.uid) ||
-        ('adminUid' in data && data.adminUid == request.auth.uid)
+        ('ownerUid' in data && data.ownerUid == request.auth.uid) ||
+        ('ownerId' in data && data.ownerId == request.auth.uid) ||
+        ('adminUid' in data && data.adminUid == request.auth.uid) ||
+        ('storeId' in data && data.storeId == request.auth.uid) ||
+        ('createdBy' in data && data.createdBy == request.auth.uid)
       );
     }
 
@@ -490,6 +498,10 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
+      match /receipts/{receiptId} {
+        allow read, write, delete: if isOwner(userId);
+      }
+
       match /devices/{deviceId} {
         allow read: if isOwner(userId);
         allow delete: if isOwner(userId);
@@ -498,6 +510,17 @@ service cloud.firestore {
 
     // 4. Receipts / Invoices (Owner-scoped via uid, ownerUid, userId, or adminUid)
     match /receipts/{receiptId} {
+      allow read: if isReceiptOwnerData(resource.data);
+      allow create: if isValidReceiptOwnerOnCreate(request.resource.data) &&
+        isValidReceiptDoc(request.resource.data);
+      allow update: if isReceiptOwnerData(resource.data) &&
+        receiptOwnerFieldsUnchanged() &&
+        areImmutableFieldsUnchanged(['createdAt']) &&
+        isValidReceiptDoc(request.resource.data);
+      allow delete: if isReceiptOwnerData(resource.data);
+    }
+
+    match /invoices/{invoiceId} {
       allow read: if isReceiptOwnerData(resource.data);
       allow create: if isValidReceiptOwnerOnCreate(request.resource.data) &&
         isValidReceiptDoc(request.resource.data);
