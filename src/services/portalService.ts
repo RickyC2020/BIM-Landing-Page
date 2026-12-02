@@ -4398,6 +4398,9 @@ export interface CreateInvoicePayload extends UpdateInvoicePayload {
   creditTerms?: string;
   scannedByActor?: string;
   isDuplicate?: boolean;
+  hasPriceSpike?: boolean;
+  priceSpikePercent?: number;
+  hasDiscrepancy?: boolean;
 }
 
 export async function createInvoiceRecord(
@@ -4643,6 +4646,9 @@ export async function saveScannedInvoiceWithImage(
       : {}),
     imageUrl: uploadedImageUrl,
     storagePath: uploadedStoragePath,
+    hasPriceSpike: Boolean(payload.hasPriceSpike),
+    priceSpikePercent: Number(payload.priceSpikePercent) || 0,
+    hasDiscrepancy: Boolean(payload.hasDiscrepancy),
     imageSynced: Boolean(uploadedImageUrl && uploadedImageUrl.startsWith('http')),
     isDuplicate: Boolean(payload.isDuplicate),
     scannedByRole: 'admin',

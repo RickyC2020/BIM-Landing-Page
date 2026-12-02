@@ -682,6 +682,7 @@ export function getInvoicePriceAlertSummary(
 export function buildAllInvoicesPriceAlertMap(
   allInvoices: InvoiceRecord[] | undefined,
   lang: Language,
+  skuAliasesBySupplier?: Map<string, Record<string, string>>,
 ): Map<string, InvoicePriceAlertSummary> {
   const result = new Map<string, InvoicePriceAlertSummary>();
   if (!Array.isArray(allInvoices) || allInvoices.length === 0) return result;
@@ -695,15 +696,32 @@ export function buildAllInvoicesPriceAlertMap(
     else bySupplier.set(supKey, [inv]);
   }
 
-  bySupplier.forEach((supInvoices) => {
+  bySupplier.forEach((supInvoices, supKey) => {
+    const supSkuAliases = skuAliasesBySupplier?.get(supKey);
+    supInvoices.sort((a, b) => {
+      const rawA = String(a.date || '').trim();
+      const rawB = String(b.date || '').trim();
+      const tsA = rawA && rawA !== '—' ? Date.parse(rawA) || 0 : 0;
+      const tsB = rawB && rawB !== '—' ? Date.parse(rawB) || 0 : 0;
+      if (tsA !== tsB) return tsA - tsB;
+      return (Number(a.createdAtMs) || 0) - (Number(b.createdAtMs) || 0);
+    });
     const entriesByItem = new Map<
       string,
-      Array<{ invoiceId: string; price: number; date: string; ts: number; skuKey: string }>
+      Array<{
+        invoiceId: string;
+        price: number;
+        date: string;
+        ts: number;
+        createdAtMs: number;
+        skuKey: string;
+      }>
     >();
 
     for (const inv of supInvoices) {
       const rawDate = String(inv.date || '').trim();
       const ts = rawDate && rawDate !== '—' ? Date.parse(rawDate) || 0 : 0;
+      const createdAtMs = Number(inv.createdAtMs) || 0;
       const cleanDate = rawDate && rawDate !== '—' ? rawDate : '';
       for (const it of inv.items) {
         if (isNonProductLine(it) || isMathMismatchedHistoryLine(it)) continue;
@@ -713,7 +731,14 @@ export function buildAllInvoicesPriceAlertMap(
         if (q <= 0 || up <= 0 || tp <= 0) continue;
         const skuKey = normSkuKey(it);
         const nameKey = normalizeOcrProductName(it.nameEn || it.nameZh);
-        const entry = { invoiceId: inv.id, price: up, date: cleanDate, ts, skuKey };
+        const entry = {
+          invoiceId: inv.id,
+          price: up,
+          date: cleanDate,
+          ts,
+          createdAtMs,
+          skuKey,
+        };
         if (skuKey) {
           const arr = entriesByItem.get(skuKey);
           if (arr) arr.push(entry);
@@ -729,7 +754,10 @@ export function buildAllInvoicesPriceAlertMap(
 
     // Pre-sort each item's entries descending by timestamp once
     entriesByItem.forEach((arr) => {
-      arr.sort((a, b) => b.ts - a.ts);
+      arr.sort((a, b) => {
+        if (b.ts !== a.ts) return b.ts - a.ts;
+        return b.createdAtMs - a.createdAtMs;
+      });
     });
 
     for (const inv of supInvoices) {
@@ -750,17 +778,46 @@ export function buildAllInvoicesPriceAlertMap(
       for (let idx = 0; idx < inv.items.length; idx += 1) {
         const item = inv.items[idx];
         if (isNonProductLine(item)) continue;
-        const skuKey = normSkuKey(item);
+        const rawSkuClean = normSkuKey(item).replace(/^sku:/, '');
+        const aliasedRaw =
+          rawSkuClean && supSkuAliases
+            ? supSkuAliases[rawSkuClean] ||
+              supSkuAliases[String(item.sku || item.itemCode || '').trim()] ||
+              ''
+            : '';
+        const aliasedClean = String(aliasedRaw)
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+        const skuKey = aliasedClean
+          ? `sku:${aliasedClean}`
+          : rawSkuClean
+            ? `sku:${rawSkuClean}`
+            : '';
         const nameKey = normalizeOcrProductName(item.nameEn || item.nameZh);
         const skuEntries = skuKey ? entriesByItem.get(skuKey) : undefined;
         const invRawDate = String(inv.date || '').trim();
         const invTs =
           invRawDate && invRawDate !== '—' ? Date.parse(invRawDate) || 0 : 0;
-        const hasPriorSkuEntry = Boolean(
-          skuEntries?.some(
-            (e) => e.invoiceId !== inv.id && !(invTs > 0 && e.ts > 0 && e.ts >= invTs),
-          ),
-        );
+        const invCreatedAtMs = Number(inv.createdAtMs) || 0;
+        const isPriorEntry = (e: {
+          invoiceId: string;
+          ts: number;
+          createdAtMs: number;
+        }) => {
+          if (e.invoiceId === inv.id) return false;
+          if (invTs > 0 && e.ts > 0) {
+            if (e.ts < invTs) return true;
+            if (e.ts > invTs) return false;
+            return (
+              e.createdAtMs > 0 &&
+              invCreatedAtMs > 0 &&
+              e.createdAtMs < invCreatedAtMs
+            );
+          }
+          return true;
+        };
+        const hasPriorSkuEntry = Boolean(skuEntries?.some(isPriorEntry));
         const allEntries = hasPriorSkuEntry
           ? skuEntries
           : nameKey
@@ -772,8 +829,7 @@ export function buildAllInvoicesPriceAlertMap(
           const otherPrices: number[] = [];
           let latestOther: { price: number; date: string } | undefined;
           for (const e of allEntries) {
-            if (e.invoiceId === inv.id) continue;
-            if (invTs > 0 && e.ts > 0 && e.ts >= invTs) continue;
+            if (!isPriorEntry(e)) continue;
             if (skuKey && e.skuKey && e.skuKey !== skuKey) continue;
             if (!latestOther) latestOther = { price: e.price, date: e.date };
             otherPrices.push(e.price);

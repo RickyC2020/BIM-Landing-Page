@@ -399,28 +399,29 @@ export function InvoiceUploadModal({
     const parsedTax = Number(taxAmount) || 0;
     const parsedTotal = Number(total) || 0;
 
+    const normCleanSup = cleanSupplier.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const matchedSup = existingSuppliers.find(
+      (s) =>
+        String(s.name || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '') === normCleanSup,
+    );
+    const saveTimeCheck = evaluatePreSavePriceChecks({
+      supplier: cleanSupplier,
+      currency: currency.trim().toUpperCase() || defaultCurrency || 'JMD',
+      items: cleanItems,
+      invoiceTotal: parsedTotal,
+      taxAmount: parsedTax,
+      existingInvoices: allInvoices,
+      supplierSkuAliases: matchedSup?.skuAliases,
+      lang,
+    });
+
     if (!skipPriceCheck) {
-      const normCleanSup = cleanSupplier.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const matchedSup = existingSuppliers.find(
-        (s) =>
-          String(s.name || '')
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, '') === normCleanSup,
-      );
-      const checkRes = evaluatePreSavePriceChecks({
-        supplier: cleanSupplier,
-        currency: currency.trim().toUpperCase() || defaultCurrency || 'JMD',
-        items: cleanItems,
-        invoiceTotal: parsedTotal,
-        taxAmount: parsedTax,
-        existingInvoices: allInvoices,
-        supplierSkuAliases: matchedSup?.skuAliases,
-        lang,
-      });
-      if (checkRes.hasIssues) {
+      if (saveTimeCheck.hasIssues) {
         setDuplicateMatch(null);
-        setPriceCheckPrompt(checkRes);
+        setPriceCheckPrompt(saveTimeCheck);
         return;
       }
       if (hadOpenItemInput) {
@@ -432,6 +433,16 @@ export function InvoiceUploadModal({
         return;
       }
     }
+
+    const hasPriceSpike = saveTimeCheck.issues.some((i) => i.priceSpike);
+    const priceSpikePercent = saveTimeCheck.issues.reduce(
+      (max, i) => Math.max(max, Number(i.spikePercent) || 0),
+      0,
+    );
+    const hasDiscrepancy =
+      saveTimeCheck.issues.some(
+        (i) => i.lineTotalAsUnitPrice || i.mathMismatch,
+      ) || Boolean(saveTimeCheck.subtotalWarning);
     const itemsSum = cleanItems.reduce((s, it) => s + it.totalPrice, 0);
     const computedSubtotal =
       cleanItems.length > 0 ? itemsSum : Math.max(0, parsedTotal - parsedTax);
@@ -472,6 +483,9 @@ export function InvoiceUploadModal({
           defaultMinMarkupPercent,
           scannedByActor: 'Admin',
           isDuplicate: allowDuplicate,
+          hasPriceSpike,
+          priceSpikePercent,
+          hasDiscrepancy,
         },
         prepared?.blob ?? null,
         existingSuppliers,

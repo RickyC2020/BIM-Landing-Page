@@ -1431,9 +1431,27 @@ export function AdminDashboard({
     return Array.from(byId.values());
   }, [allAlertInvoices, resolvedInvoices, staffCodeLabels, supplierTermsByKey]);
 
+  const skuAliasesBySupplier = useMemo(() => {
+    const map = new Map<string, Record<string, string>>();
+    for (const sup of data?.suppliers ?? []) {
+      const supKey = String(sup.name || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+      if (supKey && sup.skuAliases && Object.keys(sup.skuAliases).length > 0) {
+        map.set(supKey, sup.skuAliases);
+      }
+    }
+    return map;
+  }, [data?.suppliers]);
+
   const priceAlertsByInvoiceId = useMemo(() => {
-    return buildAllInvoicesPriceAlertMap(allInvoicesForAlerts, lang);
-  }, [allInvoicesForAlerts, lang]);
+    return buildAllInvoicesPriceAlertMap(
+      allInvoicesForAlerts,
+      lang,
+      skuAliasesBySupplier,
+    );
+  }, [allInvoicesForAlerts, lang, skuAliasesBySupplier]);
 
   const { totalPriceHikeAlerts, totalPriceCheckAlerts } = useMemo(() => {
     let priceHike = 0;
