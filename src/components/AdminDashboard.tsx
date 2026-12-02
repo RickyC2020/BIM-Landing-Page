@@ -56,12 +56,12 @@ import {
   normalizePlanTier,
   normalizeStaffCodesForTier,
   recalculateStoreStats,
-  normalizeSupplierLookupKey,
   resolveEffectiveDueDateMs,
   resolveEffectiveInvoiceStatus,
   resolveInvoiceScannedByDisplay,
   revokeStaffCode,
   saveStoreSettings,
+  subscribeToDeletedSuppliers,
   subscribeToPausedRestockItems,
   subscribeToStaffCodes,
   subscribeToStoreReceipts,
@@ -759,21 +759,28 @@ export function AdminDashboard({
     );
     const unsubSuppliers = subscribeToStoreSuppliers(
       user.uid,
-      ({ suppliers, deletedSuppliers }) => {
+      ({ suppliers }) => {
         if (isPortalSigningOut()) return;
         setData((prev) =>
           prev
             ? {
                 ...prev,
                 suppliers,
-                deletedSuppliers: Array.from(
-                  new Set([
-                    ...(prev.deletedSuppliers ?? []).map((k) =>
-                      normalizeSupplierLookupKey(k),
-                    ),
-                    ...deletedSuppliers,
-                  ].filter(Boolean)),
-                ),
+              }
+            : prev,
+        );
+      },
+    );
+    const unsubDeletedSuppliers = subscribeToDeletedSuppliers(
+      user.uid,
+      (deletedSuppliers, deletedSupplierMeta) => {
+        if (isPortalSigningOut()) return;
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                deletedSuppliers,
+                deletedSupplierMeta,
               }
             : prev,
         );
@@ -783,6 +790,7 @@ export function AdminDashboard({
       unsubReceipts();
       unsubStats();
       unsubSuppliers();
+      unsubDeletedSuppliers();
     };
   }, [user?.uid]);
 
@@ -1958,6 +1966,7 @@ export function AdminDashboard({
                     invoices={resolvedInvoices}
                     savedSuppliers={data?.suppliers ?? []}
                     deletedSuppliers={data?.deletedSuppliers ?? []}
+                    deletedSupplierMeta={data?.deletedSupplierMeta ?? {}}
                     pausedRestockItems={data?.pausedRestockItems ?? {}}
                     dismissedPriceHikes={data?.dismissedPriceHikes ?? {}}
                     togglingPaidIds={togglingPaidIds}
@@ -1971,6 +1980,101 @@ export function AdminDashboard({
                         prev ? { ...prev, deletedSuppliers: nextDeleted } : prev,
                       )
                     }
+                    onInvoicesMerged={(updatedIds, targetSupplier) => {
+                      if (updatedIds.length === 0) return;
+                      const updatedSet = new Set(updatedIds);
+                      setData((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              invoices: prev.invoices.map((inv) =>
+                                updatedSet.has(inv.id)
+                                  ? {
+                                      ...inv,
+                                      supplierId: targetSupplier.id,
+                                      supplier: targetSupplier.name,
+                                    }
+                                  : inv,
+                              ),
+                            }
+                          : prev,
+                      );
+                    }}
+                    onSupplierRestored={({
+                      cleanKey,
+                      revertedReceiptUpdates,
+                      restoredSupplier,
+                    }) => {
+                      const updateMap = new Map(
+                        revertedReceiptUpdates.map((u) => [u.id, u]),
+                      );
+                      const patchInvoice = (inv: InvoiceRecord): InvoiceRecord => {
+                        const u = updateMap.get(inv.id);
+                        return u
+                          ? {
+                              ...inv,
+                              supplier: u.supplier,
+                              supplierId: u.supplierId,
+                              mergedFromSupplierId: null,
+                              mergedFromSupplierName: null,
+                              mergedFromSupplierKey: null,
+                            }
+                          : inv;
+                      };
+                      if (updateMap.size > 0) {
+                        if (liveInvoicesRef.current) {
+                          liveInvoicesRef.current =
+                            liveInvoicesRef.current.map(patchInvoice);
+                        }
+                        if (olderInvoicesRef.current.length > 0) {
+                          olderInvoicesRef.current =
+                            olderInvoicesRef.current.map(patchInvoice);
+                        }
+                      }
+                      setData((prev) => {
+                        if (!prev) return prev;
+                        const nextInvoices =
+                          updateMap.size > 0
+                            ? prev.invoices.map(patchInvoice)
+                            : prev.invoices;
+                        const nextMeta = prev.deletedSupplierMeta
+                          ? { ...prev.deletedSupplierMeta }
+                          : undefined;
+                        if (nextMeta && cleanKey) {
+                          delete nextMeta[cleanKey];
+                        }
+                        const normClean = cleanKey.toLowerCase();
+                        let nextSuppliers: SupplierProfileRecord[] =
+                          prev.suppliers.map((sup) => ({
+                            ...sup,
+                            aliases: Array.isArray(sup.aliases)
+                              ? sup.aliases.filter(
+                                  (a) =>
+                                    String(a || '')
+                                      .trim()
+                                      .toLowerCase()
+                                      .replace(/[^a-z0-9]/g, '') !== normClean &&
+                                    a !== cleanKey,
+                                )
+                              : sup.aliases,
+                          }));
+                        if (
+                          restoredSupplier &&
+                          !nextSuppliers.some(
+                            (s) => s.id === restoredSupplier.id,
+                          )
+                        ) {
+                          nextSuppliers = [restoredSupplier, ...nextSuppliers];
+                        }
+                        return {
+                          ...prev,
+                          invoices: nextInvoices,
+                          suppliers: nextSuppliers,
+                          deletedSupplierMeta: nextMeta,
+                        };
+                      });
+                      void loadData();
+                    }}
                     onPausedRestockChange={(nextPaused: Record<string, number>) =>
                       setData((prev) =>
                         prev ? { ...prev, pausedRestockItems: nextPaused } : prev,

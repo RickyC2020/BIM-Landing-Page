@@ -372,7 +372,16 @@ export function SupplierEditModal({
                     if (!supplier.id || !window.confirm(s.confirmDelete)) return;
                     setSaving(true);
                     try {
-                      await deleteSupplierProfile(uid, supplier.id, supplier.name || name);
+                      await deleteSupplierProfile(
+                        uid,
+                        supplier.id,
+                        supplier.name || name,
+                        {
+                          accountNumber: accountCode,
+                          creditTerms,
+                          category,
+                        },
+                      );
                       if (supplier.logoUrl) {
                         void deleteSupplierLogoFile(supplier.logoUrl);
                       }

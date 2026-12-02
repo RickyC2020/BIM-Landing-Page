@@ -105,7 +105,27 @@ export interface InvoiceRecord {
   priceHikeDismissed?: boolean;
   priceCheckDismissed?: boolean;
   dismissedAlertKeys?: string[];
+  mergedFromSupplierId?: string | null;
+  mergedFromSupplierName?: string | null;
+  mergedFromSupplierKey?: string | null;
+  _docPaths?: string[];
   items: InvoiceLineItem[];
+}
+
+export interface MigratedReceiptSnapshot {
+  id: string;
+  path: string;
+  supplier: string;
+  supplierId: string;
+}
+
+export interface DeletedSupplierMeta {
+  name: string;
+  originalId?: string;
+  accountNumber?: string;
+  creditTerms?: string;
+  category?: string;
+  migratedReceipts?: MigratedReceiptSnapshot[];
 }
 
 export interface SupplierProfileRecord {
@@ -119,6 +139,7 @@ export interface SupplierProfileRecord {
   notes: string;
   logoUrl?: string;
   colorCode?: string;
+  aliases?: string[];
 }
 
 export interface StoreDashboardData {
@@ -132,6 +153,7 @@ export interface StoreDashboardData {
   invoices: InvoiceRecord[];
   suppliers: SupplierProfileRecord[];
   deletedSuppliers: string[];
+  deletedSupplierMeta?: Record<string, DeletedSupplierMeta>;
   pausedRestockItems: Record<string, number>;
   dismissedPriceHikes: Record<string, number>;
 }
@@ -815,6 +837,15 @@ function hydrateSummaryReceiptRecord(
       priceHikeDismissed: Boolean(data.priceHikeDismissed),
       priceCheckDismissed: Boolean(data.priceCheckDismissed),
       dismissedAlertKeys: extractDismissedAlertKeys(data),
+      mergedFromSupplierId: data.mergedFromSupplierId
+        ? String(data.mergedFromSupplierId).trim()
+        : null,
+      mergedFromSupplierName: data.mergedFromSupplierName
+        ? String(data.mergedFromSupplierName).trim()
+        : null,
+      mergedFromSupplierKey: data.mergedFromSupplierKey
+        ? String(data.mergedFromSupplierKey).trim()
+        : null,
       items,
     },
   };
@@ -2423,6 +2454,15 @@ export async function fetchStoreDashboardData(
         priceHikeDismissed: Boolean(data.priceHikeDismissed),
         priceCheckDismissed: Boolean(data.priceCheckDismissed),
         dismissedAlertKeys: extractDismissedAlertKeys(data),
+        mergedFromSupplierId: data.mergedFromSupplierId
+          ? String(data.mergedFromSupplierId).trim()
+          : null,
+        mergedFromSupplierName: data.mergedFromSupplierName
+          ? String(data.mergedFromSupplierName).trim()
+          : null,
+        mergedFromSupplierKey: data.mergedFromSupplierKey
+          ? String(data.mergedFromSupplierKey).trim()
+          : null,
         items,
       },
     });
@@ -2430,6 +2470,7 @@ export async function fetchStoreDashboardData(
 
   const suppliers: SupplierProfileRecord[] = [];
   const deletedSuppliersSet = new Set<string>();
+  const deletedSupplierMeta: Record<string, DeletedSupplierMeta> = {};
   const addDeletedSupplierKeys = (raw: unknown) => {
     if (!Array.isArray(raw)) return;
     for (const entry of raw) {
@@ -2500,6 +2541,24 @@ export async function fetchStoreDashboardData(
       addDeletedSupplierKeys(data.keys);
       addDeletedSupplierKeys(data.deletedSuppliers);
       addDeletedSupplierKeys(data.hiddenSuppliers);
+      if (data.supplierMeta && typeof data.supplierMeta === 'object') {
+        for (const [rawKey, rawMeta] of Object.entries(
+          data.supplierMeta as Record<string, unknown>,
+        )) {
+          const cleanMetaKey = normalizeSupplierLookupKey(rawKey);
+          if (!cleanMetaKey || !rawMeta || typeof rawMeta !== 'object') continue;
+          const m = rawMeta as Record<string, unknown>;
+          const metaName = String(m.name || '').trim();
+          if (!metaName) continue;
+          deletedSupplierMeta[cleanMetaKey] = {
+            name: metaName,
+            originalId: String(m.originalId || '').trim() || undefined,
+            accountNumber: String(m.accountNumber || m.accountCode || '').trim() || undefined,
+            creditTerms: String(m.creditTerms || '').trim() || undefined,
+            category: String(m.category || '').trim() || undefined,
+          };
+        }
+      }
       return;
     }
     const name = String(data.name || '').trim();
@@ -2515,6 +2574,15 @@ export async function fetchStoreDashboardData(
       notes: String(data.notes || ''),
       logoUrl: String(data.logoUrl || data.avatarUrl || ''),
       colorCode: String(data.colorCode || data.logoColor || ''),
+      aliases: Array.isArray(data.aliases)
+        ? Array.from(
+            new Set(
+              data.aliases
+                .map((a) => normalizeSupplierLookupKey(String(a || '')))
+                .filter(Boolean),
+            ),
+          )
+        : [],
     });
   });
 
@@ -2564,6 +2632,9 @@ export async function fetchStoreDashboardData(
         notes: sup.notes || existing.notes || '',
         logoUrl: sup.logoUrl || existing.logoUrl || '',
         colorCode: sup.colorCode || existing.colorCode || '',
+        aliases: Array.from(
+          new Set([...(existing.aliases || []), ...(sup.aliases || [])]),
+        ),
       });
     }
   }
@@ -2589,6 +2660,7 @@ export async function fetchStoreDashboardData(
     invoices,
     suppliers: mergedSuppliers,
     deletedSuppliers,
+    deletedSupplierMeta,
     pausedRestockItems,
     dismissedPriceHikes,
   };
@@ -2983,62 +3055,25 @@ export async function deleteSupplierProfile(
   uid: string,
   supplierId: string,
   supplierName?: string,
+  supplierMeta?: {
+    accountNumber?: string;
+    creditTerms?: string;
+    category?: string;
+    migratedReceipts?: MigratedReceiptSnapshot[];
+  },
 ): Promise<void> {
   const safeUid = String(uid || '').trim();
   if (!safeUid) return;
   if (supplierId && !String(supplierId).startsWith('sup-auto-')) {
-    await deleteDoc(doc(db, 'users', safeUid, 'suppliers', supplierId));
-  }
-  const deletedKey = normalizeSupplierLookupKey(supplierName || '');
-  if (!deletedKey) return;
-
-  try {
-    const snap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
-    const matchingDeletes: Array<Promise<void>> = [];
-    snap.forEach((d) => {
-      if (
-        d.id === '__deleted_suppliers__' ||
-        d.id === 'paused_restock' ||
-        d.id === '__dismissed_price_hikes__' ||
-        d.id === supplierId
-      ) {
-        return;
-      }
-      const docKey = normalizeSupplierLookupKey(String(d.data()?.name || ''));
-      if (docKey && docKey === deletedKey) {
-        matchingDeletes.push(
-          deleteDoc(doc(db, 'users', safeUid, 'suppliers', d.id)),
-        );
-      }
-    });
-    if (matchingDeletes.length > 0) {
-      await Promise.all(matchingDeletes);
+    try {
+      await deleteDoc(doc(db, 'users', safeUid, 'suppliers', supplierId));
+    } catch {
+      // Ignore if supplier doc does not exist
     }
-  } catch {
-    // Ignore secondary cleanup errors
   }
-
-  await Promise.all([
-    setDoc(
-      doc(db, 'users', safeUid, 'suppliers', '__deleted_suppliers__'),
-      {
-        keys: arrayUnion(deletedKey),
-        deletedSuppliers: arrayUnion(deletedKey),
-        hiddenSuppliers: arrayUnion(deletedKey),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ),
-    setDoc(
-      doc(db, 'userSettings', safeUid),
-      {
-        deletedSuppliers: arrayUnion(deletedKey),
-        hiddenSuppliers: arrayUnion(deletedKey),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ),
-  ]);
+  const cleanName = String(supplierName || '').trim();
+  const deletedKey = normalizeSupplierLookupKey(cleanName);
+  if (!deletedKey) return;
 
   try {
     const raw = localStorage.getItem('bim_deleted_suppliers_v1');
@@ -3057,6 +3092,867 @@ export async function deleteSupplierProfile(
   } catch {
     // Ignore storage errors
   }
+
+  const preservedMeta: DeletedSupplierMeta = {
+    name: cleanName,
+    originalId: supplierId || '',
+    accountNumber: String(supplierMeta?.accountNumber || '').trim(),
+    creditTerms: String(supplierMeta?.creditTerms || '').trim(),
+    category: String(supplierMeta?.category || '').trim(),
+    ...(Array.isArray(supplierMeta?.migratedReceipts) &&
+    supplierMeta.migratedReceipts.length > 0
+      ? { migratedReceipts: supplierMeta.migratedReceipts }
+      : {}),
+  };
+
+  try {
+    const snap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
+    const matchingDeletes: Array<Promise<void>> = [];
+    snap.forEach((d) => {
+      if (
+        d.id === '__deleted_suppliers__' ||
+        d.id === 'paused_restock' ||
+        d.id === '__dismissed_price_hikes__' ||
+        d.id === supplierId
+      ) {
+        return;
+      }
+      const docData = (d.data() || {}) as Record<string, unknown>;
+      const docName = String(docData.name || '').trim();
+      const docKey = normalizeSupplierLookupKey(docName);
+      if (docKey && docKey === deletedKey) {
+        if (!preservedMeta.accountNumber) {
+          preservedMeta.accountNumber = String(
+            docData.accountNumber || docData.accountCode || '',
+          ).trim();
+        }
+        if (!preservedMeta.creditTerms) {
+          preservedMeta.creditTerms = String(docData.creditTerms || '').trim();
+        }
+        if (!preservedMeta.category) {
+          preservedMeta.category = String(docData.category || '').trim();
+        }
+        matchingDeletes.push(
+          deleteDoc(doc(db, 'users', safeUid, 'suppliers', d.id)).catch(
+            () => undefined,
+          ),
+        );
+      }
+    });
+    if (matchingDeletes.length > 0) {
+      await Promise.allSettled(matchingDeletes);
+    }
+  } catch {
+    // Ignore secondary cleanup errors
+  }
+
+  const deletedDocRef = doc(
+    db,
+    'users',
+    safeUid,
+    'suppliers',
+    '__deleted_suppliers__',
+  );
+  let nextMeta: Record<string, DeletedSupplierMeta> = {
+    [deletedKey]: preservedMeta,
+  };
+  try {
+    const existingDeletedSnap = await getDoc(deletedDocRef).catch(() => null);
+    if (existingDeletedSnap?.exists()) {
+      const existingData = (existingDeletedSnap.data() || {}) as Record<
+        string,
+        unknown
+      >;
+      if (
+        existingData.supplierMeta &&
+        typeof existingData.supplierMeta === 'object'
+      ) {
+        nextMeta = {
+          ...(existingData.supplierMeta as Record<string, DeletedSupplierMeta>),
+          [deletedKey]: preservedMeta,
+        };
+      }
+    }
+  } catch {
+    // Fallback to single-entry meta map
+  }
+
+  await Promise.allSettled([
+    setDoc(
+      deletedDocRef,
+      {
+        keys: arrayUnion(deletedKey),
+        deletedSuppliers: arrayUnion(deletedKey),
+        hiddenSuppliers: arrayUnion(deletedKey),
+        supplierMeta: nextMeta,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+    setDoc(
+      doc(db, 'userSettings', safeUid),
+      {
+        deletedSuppliers: arrayUnion(deletedKey),
+        hiddenSuppliers: arrayUnion(deletedKey),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  ]);
+}
+
+export async function restoreDeletedSupplier({
+  uid,
+  supplierKey,
+  displayName,
+  receipts,
+}: {
+  uid: string;
+  supplierKey: string;
+  displayName?: string;
+  receipts?: InvoiceRecord[];
+}): Promise<{
+  cleanKey: string;
+  revertedReceiptIds: string[];
+  revertedReceiptUpdates: Array<{
+    id: string;
+    supplier: string;
+    supplierId: string | null;
+  }>;
+  restoredSupplier?: SupplierProfileRecord;
+}> {
+  const safeUid = String(uid || '').trim();
+  const rawInput = String(supplierKey || '').trim();
+  const cleanKey = normalizeSupplierLookupKey(rawInput || displayName || '');
+  if (!safeUid || !cleanKey) {
+    return { cleanKey: '', revertedReceiptIds: [], revertedReceiptUpdates: [] };
+  }
+
+  try {
+    const raw = localStorage.getItem('bim_deleted_suppliers_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        localStorage.setItem(
+          'bim_deleted_suppliers_v1',
+          JSON.stringify(
+            parsed.filter(
+              (entry) =>
+                normalizeSupplierLookupKey(String(entry || '')) !== cleanKey,
+            ),
+          ),
+        );
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  const variantsToRemove = new Set<string>(
+    [
+      cleanKey,
+      rawInput,
+      rawInput.toLowerCase(),
+      rawInput.toUpperCase(),
+      displayName ? displayName.trim() : '',
+      displayName ? displayName.trim().toLowerCase() : '',
+    ].filter(Boolean),
+  );
+
+  const deletedDocRef = doc(
+    db,
+    'users',
+    safeUid,
+    'suppliers',
+    '__deleted_suppliers__',
+  );
+  const userSettingsRef = doc(db, 'userSettings', safeUid);
+
+  let meta: DeletedSupplierMeta | undefined;
+
+  try {
+    const [deletedSnap, settingsSnap] = await Promise.all([
+      getDoc(deletedDocRef).catch(() => null),
+      getDoc(userSettingsRef).catch(() => null),
+    ]);
+    const collectMatchingVariants = (docData: Record<string, unknown> | undefined) => {
+      if (!docData) return;
+      for (const field of ['keys', 'deletedSuppliers', 'hiddenSuppliers']) {
+        const arr = docData[field];
+        if (!Array.isArray(arr)) continue;
+        for (const entry of arr) {
+          const rawStr = String(entry ?? '').trim();
+          if (rawStr && normalizeSupplierLookupKey(rawStr) === cleanKey) {
+            variantsToRemove.add(rawStr);
+          }
+        }
+      }
+    };
+    if (deletedSnap?.exists()) {
+      const deletedData = deletedSnap.data() as Record<string, unknown>;
+      collectMatchingVariants(deletedData);
+      const rawMetaMap = deletedData.supplierMeta as
+        | Record<string, Record<string, unknown>>
+        | undefined;
+      if (rawMetaMap && typeof rawMetaMap === 'object') {
+        const entry =
+          rawMetaMap[cleanKey] ||
+          Object.entries(rawMetaMap).find(
+            ([k]) => normalizeSupplierLookupKey(k) === cleanKey,
+          )?.[1];
+        if (entry && typeof entry === 'object' && String(entry.name || '').trim()) {
+          const rawMigrated = Array.isArray(entry.migratedReceipts)
+            ? (entry.migratedReceipts as Array<Record<string, unknown>>)
+                .map((mr) => ({
+                  id: String(mr?.id || '').trim(),
+                  path: String(mr?.path || '').trim(),
+                  supplier: String(mr?.supplier || '').trim(),
+                  supplierId: String(mr?.supplierId || '').trim(),
+                }))
+                .filter((mr) => mr.id && mr.path)
+            : undefined;
+          meta = {
+            name: String(entry.name || '').trim(),
+            originalId: String(entry.originalId || '').trim() || undefined,
+            accountNumber:
+              String(entry.accountNumber || entry.accountCode || '').trim() ||
+              undefined,
+            creditTerms: String(entry.creditTerms || '').trim() || undefined,
+            category: String(entry.category || '').trim() || undefined,
+            migratedReceipts: rawMigrated,
+          };
+        }
+      }
+    }
+    if (settingsSnap?.exists()) {
+      collectMatchingVariants(settingsSnap.data() as Record<string, unknown>);
+    }
+  } catch {
+    // Fallback to base variants if reads fail
+  }
+
+  // Step 1: Remove restored key from any target supplier's aliases array FIRST
+  let existingSupplierDocId: string | undefined;
+  let existingSupplierDocName: string | undefined;
+  try {
+    const suppliersSnap = await getDocs(
+      collection(db, 'users', safeUid, 'suppliers'),
+    );
+    const aliasUpdates: Array<Promise<void>> = [];
+    suppliersSnap.forEach((d) => {
+      if (
+        d.id === '__deleted_suppliers__' ||
+        d.id === 'paused_restock' ||
+        d.id === '__dismissed_price_hikes__'
+      ) {
+        return;
+      }
+      const docData = (d.data() || {}) as Record<string, unknown>;
+      const docName = String(docData.name || '').trim();
+      if (normalizeSupplierLookupKey(docName) === cleanKey) {
+        existingSupplierDocId = d.id;
+        existingSupplierDocName = docName;
+      }
+      const rawAliases = docData.aliases;
+      if (!Array.isArray(rawAliases) || rawAliases.length === 0) return;
+      const filteredAliases = rawAliases
+        .map((a) => String(a ?? '').trim())
+        .filter((a) => a && normalizeSupplierLookupKey(a) !== cleanKey);
+      if (filteredAliases.length !== rawAliases.length) {
+        aliasUpdates.push(
+          updateDoc(doc(db, 'users', safeUid, 'suppliers', d.id), {
+            aliases: filteredAliases,
+            updatedAt: serverTimestamp(),
+          }),
+        );
+      }
+    });
+    if (aliasUpdates.length > 0) {
+      await Promise.allSettled(aliasUpdates);
+    }
+  } catch {
+    // Ignore transient alias cleanup errors
+  }
+
+  // Step 2: Find and batch-revert all migrated receipts in both `receipts` and `users/{uid}/receipts`
+  const revertedReceiptUpdates: Array<{
+    id: string;
+    supplier: string;
+    supplierId: string | null;
+  }> = [];
+  let discoveredMergedName = '';
+  let discoveredMergedId = '';
+
+  const passedMatchedById = new Map<string, InvoiceRecord>();
+  if (Array.isArray(receipts)) {
+    for (const inv of receipts) {
+      const mKey = normalizeSupplierLookupKey(
+        String(inv.mergedFromSupplierKey || inv.mergedFromSupplierName || ''),
+      );
+      const byOrigId =
+        meta?.originalId &&
+        !meta.originalId.startsWith('sup-auto-') &&
+        inv.supplierId === meta.originalId;
+      if ((mKey && mKey === cleanKey) || byOrigId) {
+        passedMatchedById.set(inv.id, inv);
+      }
+    }
+  }
+
+  const matchesMergedSource = (
+    docId: string,
+    raw: Record<string, unknown>,
+  ): boolean => {
+    if (passedMatchedById.has(docId)) return true;
+    const fromKey = normalizeSupplierLookupKey(
+      String(raw.mergedFromSupplierKey || raw.mergedFromSupplierName || ''),
+    );
+    if (fromKey && fromKey === cleanKey) return true;
+    if (
+      meta?.originalId &&
+      !meta.originalId.startsWith('sup-auto-') &&
+      String(raw.supplierId || '').trim() === meta.originalId
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const resolvedFallbackName =
+    meta?.name ||
+    String(displayName || '').trim() ||
+    existingSupplierDocName ||
+    cleanKey.toUpperCase();
+
+  type RevertCandidate = {
+    path: string;
+    id: string;
+    isTopLevelReceipts: boolean;
+    supplier: string;
+    supplierId: string;
+  };
+  const revertCandidatesByPath = new Map<string, RevertCandidate>();
+
+  const registerCandidate = (
+    path: string,
+    id: string,
+    isTopLevelReceipts: boolean,
+    rawSupplier: string,
+    rawSupplierId: string,
+  ) => {
+    if (!path || !id) return;
+    const existing = revertCandidatesByPath.get(path);
+    if (!existing) {
+      revertCandidatesByPath.set(path, {
+        path,
+        id,
+        isTopLevelReceipts,
+        supplier: rawSupplier,
+        supplierId: rawSupplierId,
+      });
+    } else {
+      revertCandidatesByPath.set(path, {
+        ...existing,
+        supplier: existing.supplier || rawSupplier,
+        supplierId: existing.supplierId || rawSupplierId,
+      });
+    }
+  };
+
+  // 2a) Directly check all snapshots recorded in meta.migratedReceipts
+  const metaSnapshots = Array.isArray(meta?.migratedReceipts)
+    ? meta.migratedReceipts
+    : [];
+  if (metaSnapshots.length > 0) {
+    await Promise.all(
+      metaSnapshots.map(async (snapEntry) => {
+        const candidatePaths = Array.from(
+          new Set([
+            snapEntry.path,
+            `receipts/${snapEntry.id}`,
+            `users/${safeUid}/receipts/${snapEntry.id}`,
+          ]),
+        ).filter(Boolean);
+        await Promise.all(
+          candidatePaths.map(async (p) => {
+            try {
+              const segments = p.split('/').filter(Boolean);
+              if (segments.length % 2 !== 0) return;
+              const docRef = doc(db, segments[0], ...segments.slice(1));
+              const docSnap = await getDoc(docRef).catch(() => null);
+              if (!docSnap?.exists()) return;
+              const raw = (docSnap.data() || {}) as Record<string, unknown>;
+              const rawName =
+                String(raw.mergedFromSupplierName || '').trim() ||
+                snapEntry.supplier ||
+                resolvedFallbackName;
+              const rawId =
+                String(raw.mergedFromSupplierId || '').trim() ||
+                snapEntry.supplierId ||
+                '';
+              registerCandidate(
+                p,
+                snapEntry.id,
+                p.startsWith('receipts/'),
+                rawName,
+                rawId,
+              );
+            } catch {
+              // Ignore invalid/missing paths
+            }
+          }),
+        );
+      }),
+    );
+  }
+
+  // 2b) Also scan top-level `receipts` queries
+  try {
+    const [uidSnap, userIdSnap, mergedKeySnap, ownerSnap, adminSnap] =
+      await Promise.all([
+        getDocs(
+          query(collection(db, 'receipts'), where('uid', '==', safeUid)),
+        ).catch(() => null),
+        getDocs(
+          query(collection(db, 'receipts'), where('userId', '==', safeUid)),
+        ).catch(() => null),
+        getDocs(
+          query(
+            collection(db, 'receipts'),
+            where('mergedFromSupplierKey', '==', cleanKey),
+          ),
+        ).catch(() => null),
+        getDocs(
+          query(collection(db, 'receipts'), where('ownerUid', '==', safeUid)),
+        ).catch(() => null),
+        getDocs(
+          query(collection(db, 'receipts'), where('adminUid', '==', safeUid)),
+        ).catch(() => null),
+      ]);
+    for (const snap of [
+      uidSnap,
+      userIdSnap,
+      mergedKeySnap,
+      ownerSnap,
+      adminSnap,
+    ]) {
+      if (!snap) continue;
+      snap.docs.forEach((d) => {
+        const raw = (d.data() || {}) as Record<string, unknown>;
+        if (matchesMergedSource(d.id, raw)) {
+          registerCandidate(
+            `receipts/${d.id}`,
+            d.id,
+            true,
+            String(raw.mergedFromSupplierName || '').trim() ||
+              resolvedFallbackName,
+            String(raw.mergedFromSupplierId || '').trim(),
+          );
+        }
+      });
+    }
+  } catch {
+    // Ignore transient receipt revert errors
+  }
+
+  // 2c) Also scan `users/{uid}/receipts`
+  try {
+    const userReceiptsSnap = await getDocs(
+      collection(db, 'users', safeUid, 'receipts'),
+    ).catch(() => null);
+    if (userReceiptsSnap && !userReceiptsSnap.empty) {
+      userReceiptsSnap.docs.forEach((d) => {
+        const raw = (d.data() || {}) as Record<string, unknown>;
+        if (matchesMergedSource(d.id, raw)) {
+          registerCandidate(
+            `users/${safeUid}/receipts/${d.id}`,
+            d.id,
+            false,
+            String(raw.mergedFromSupplierName || '').trim() ||
+              resolvedFallbackName,
+            String(raw.mergedFromSupplierId || '').trim(),
+          );
+        }
+      });
+    }
+  } catch {
+    // Ignore if users/{uid}/receipts mirror collection is unused
+  }
+
+  // 2d) Batch-revert all verified receipt documents
+  const allCandidates = Array.from(revertCandidatesByPath.values());
+  for (let i = 0; i < allCandidates.length; i += 450) {
+    const chunk = allCandidates.slice(i, i + 450);
+    const batch = writeBatch(db);
+    chunk.forEach((cand) => {
+      if (cand.supplier && !discoveredMergedName) {
+        discoveredMergedName = cand.supplier;
+      }
+      if (cand.supplierId && !discoveredMergedId) {
+        discoveredMergedId = cand.supplierId;
+      }
+      const restoredName = cand.supplier || resolvedFallbackName;
+      const restoredId =
+        cand.supplierId ||
+        (meta?.originalId && !meta.originalId.startsWith('sup-auto-')
+          ? meta.originalId
+          : '');
+      const segments = cand.path.split('/').filter(Boolean);
+      const targetRef = doc(db, segments[0], ...segments.slice(1));
+      batch.set(
+        targetRef,
+        {
+          supplierId: restoredId ? restoredId : deleteField(),
+          supplier: restoredName,
+          supplierName: restoredName,
+          companyName: restoredName,
+          mergedFromSupplierId: deleteField(),
+          mergedFromSupplierName: deleteField(),
+          mergedFromSupplierKey: deleteField(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+      if (cand.isTopLevelReceipts) {
+        revertedReceiptUpdates.push({
+          id: cand.id,
+          supplier: restoredName,
+          supplierId: restoredId || null,
+        });
+      }
+    });
+    await batch.commit();
+  }
+
+  console.log('[BIM Restore]', {
+    canonicalKey: cleanKey,
+    revertedPaths: allCandidates.map((c) => c.path),
+    meta,
+    matchedCount: allCandidates.length,
+    revertedIds: revertedReceiptUpdates.map((u) => u.id),
+  });
+
+  // Step 3: Upsert the restored supplier doc with exact original name & metadata
+  const exactRestoredName =
+    discoveredMergedName ||
+    meta?.name ||
+    String(displayName || '').trim() ||
+    existingSupplierDocName ||
+    cleanKey.toUpperCase();
+  const targetSupplierDocId =
+    existingSupplierDocId ||
+    (meta?.originalId && !meta.originalId.startsWith('sup-auto-')
+      ? meta.originalId
+      : discoveredMergedId && !discoveredMergedId.startsWith('sup-auto-')
+        ? discoveredMergedId
+        : `sup-${Date.now()}`);
+
+  const restoredSupplier: SupplierProfileRecord = {
+    id: targetSupplierDocId,
+    name: exactRestoredName,
+    category: meta?.category || '',
+    phone: '',
+    whatsapp: '',
+    accountCode: meta?.accountNumber || '',
+    creditTerms: meta?.creditTerms || '',
+    notes: '',
+    logoUrl: '',
+    colorCode: '',
+    aliases: [],
+  };
+
+  await setDoc(
+    doc(db, 'users', safeUid, 'suppliers', targetSupplierDocId),
+    {
+      id: targetSupplierDocId,
+      name: exactRestoredName,
+      ...(meta?.category ? { category: meta.category } : {}),
+      ...(meta?.accountNumber
+        ? { accountCode: meta.accountNumber, accountNumber: meta.accountNumber }
+        : {}),
+      ...(meta?.creditTerms ? { creditTerms: meta.creditTerms } : {}),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  // Step 4: Remove key from __deleted_suppliers__ (plus supplierMeta.{cleanKey}) & userSettings/{uid}
+  const removeList = Array.from(variantsToRemove);
+  await Promise.allSettled([
+    setDoc(
+      deletedDocRef,
+      {
+        keys: arrayRemove(...removeList),
+        deletedSuppliers: arrayRemove(...removeList),
+        hiddenSuppliers: arrayRemove(...removeList),
+        supplierMeta: {
+          [cleanKey]: deleteField(),
+        },
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+    setDoc(
+      userSettingsRef,
+      {
+        deletedSuppliers: arrayRemove(...removeList),
+        hiddenSuppliers: arrayRemove(...removeList),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  ]);
+
+  return {
+    cleanKey,
+    revertedReceiptIds: revertedReceiptUpdates.map((u) => u.id),
+    revertedReceiptUpdates,
+    restoredSupplier,
+  };
+}
+
+export async function mergeSupplierProfiles({
+  uid,
+  sourceSupplier,
+  targetSupplier,
+  receipts,
+}: {
+  uid: string;
+  sourceSupplier: SupplierProfileRecord;
+  targetSupplier: SupplierProfileRecord;
+  receipts: InvoiceRecord[];
+}): Promise<{
+  targetSupplier: SupplierProfileRecord;
+  updatedReceiptIds: string[];
+  deletedKey: string;
+}> {
+  const safeUid = String(uid || '').trim();
+  if (!safeUid) {
+    throw new Error('Missing user ID.');
+  }
+  const sourceKey = normalizeSupplierLookupKey(sourceSupplier.name);
+  const targetName = targetSupplier.name.trim();
+  const targetKey = normalizeSupplierLookupKey(targetName);
+  if (!targetName || !targetKey) {
+    throw new Error('Target supplier name is required.');
+  }
+
+  const targetId =
+    targetSupplier.id && !String(targetSupplier.id).startsWith('sup-auto-')
+      ? targetSupplier.id
+      : `sup-${Date.now()}`;
+
+  const aliasKeys = Array.from(
+    new Set(
+      [
+        sourceKey,
+        ...(Array.isArray(sourceSupplier.aliases)
+          ? sourceSupplier.aliases.map((a) => normalizeSupplierLookupKey(a))
+          : []),
+        ...(Array.isArray(targetSupplier.aliases)
+          ? targetSupplier.aliases.map((a) => normalizeSupplierLookupKey(a))
+          : []),
+      ].filter((k) => k && k !== targetKey),
+    ),
+  );
+
+  await setDoc(
+    doc(db, 'users', safeUid, 'suppliers', targetId),
+    {
+      id: targetId,
+      name: targetName,
+      category: String(targetSupplier.category || '').trim(),
+      phone: String(targetSupplier.phone || '').trim(),
+      whatsapp: String(targetSupplier.whatsapp || '').trim(),
+      accountCode: String(targetSupplier.accountCode || '').trim(),
+      accountNumber: String(targetSupplier.accountCode || '').trim(),
+      creditTerms: String(targetSupplier.creditTerms || '').trim(),
+      notes: String(targetSupplier.notes || '').trim(),
+      logoUrl: String(targetSupplier.logoUrl || '').trim(),
+      colorCode: String(targetSupplier.colorCode || '').trim(),
+      ...(aliasKeys.length > 0 ? { aliases: arrayUnion(...aliasKeys) } : {}),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  const sourceNameClean = sourceSupplier.name.trim();
+  const matchedSnapshotsByPath = new Map<string, MigratedReceiptSnapshot>();
+  const topLevelIds = new Set<string>();
+  const userLevelIds = new Set<string>();
+
+  const matchesSourceReceipt = (
+    rawSupplierId: string,
+    rawSupplierName: string,
+  ): boolean => {
+    if (
+      sourceSupplier.id &&
+      !String(sourceSupplier.id).startsWith('sup-auto-') &&
+      rawSupplierId === sourceSupplier.id
+    ) {
+      return true;
+    }
+    return Boolean(
+      sourceKey && normalizeSupplierLookupKey(rawSupplierName) === sourceKey,
+    );
+  };
+
+  receipts.forEach((inv) => {
+    if (matchesSourceReceipt(String(inv.supplierId || '').trim(), inv.supplier)) {
+      topLevelIds.add(inv.id);
+      matchedSnapshotsByPath.set(`receipts/${inv.id}`, {
+        id: inv.id,
+        path: `receipts/${inv.id}`,
+        supplier: inv.supplier || sourceNameClean,
+        supplierId: inv.supplierId || '',
+      });
+    }
+  });
+
+  try {
+    const [uidSnap, userIdSnap, ownerSnap, supIdSnap] = await Promise.all([
+      getDocs(
+        query(collection(db, 'receipts'), where('uid', '==', safeUid)),
+      ).catch(() => null),
+      getDocs(
+        query(collection(db, 'receipts'), where('userId', '==', safeUid)),
+      ).catch(() => null),
+      getDocs(
+        query(collection(db, 'receipts'), where('ownerUid', '==', safeUid)),
+      ).catch(() => null),
+      sourceSupplier.id && !String(sourceSupplier.id).startsWith('sup-auto-')
+        ? getDocs(
+            query(
+              collection(db, 'receipts'),
+              where('supplierId', '==', sourceSupplier.id),
+            ),
+          ).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    for (const snap of [uidSnap, userIdSnap, ownerSnap, supIdSnap]) {
+      if (!snap) continue;
+      snap.docs.forEach((d) => {
+        const raw = (d.data() || {}) as Record<string, unknown>;
+        const rawSupId = String(raw.supplierId || '').trim();
+        const rawSupName = String(
+          raw.companyName || raw.supplier || raw.supplierName || '',
+        ).trim();
+        if (matchesSourceReceipt(rawSupId, rawSupName)) {
+          topLevelIds.add(d.id);
+          matchedSnapshotsByPath.set(`receipts/${d.id}`, {
+            id: d.id,
+            path: `receipts/${d.id}`,
+            supplier: rawSupName || sourceNameClean,
+            supplierId: rawSupId,
+          });
+        }
+      });
+    }
+  } catch {
+    // Fallback to passed receipts
+  }
+
+  try {
+    const userReceiptsSnap = await getDocs(
+      collection(db, 'users', safeUid, 'receipts'),
+    );
+    userReceiptsSnap.docs.forEach((d) => {
+      const raw = (d.data() || {}) as Record<string, unknown>;
+      const rawSupId = String(raw.supplierId || '').trim();
+      const rawSupName = String(
+        raw.companyName || raw.supplier || raw.supplierName || '',
+      ).trim();
+      if (matchesSourceReceipt(rawSupId, rawSupName)) {
+        userLevelIds.add(d.id);
+        matchedSnapshotsByPath.set(`users/${safeUid}/receipts/${d.id}`, {
+          id: d.id,
+          path: `users/${safeUid}/receipts/${d.id}`,
+          supplier: rawSupName || sourceNameClean,
+          supplierId: rawSupId,
+        });
+      }
+    });
+  } catch {
+    // Ignore if users/{uid}/receipts mirror collection is unused
+  }
+
+  const updatedReceiptIds = Array.from(
+    new Set([...Array.from(topLevelIds), ...Array.from(userLevelIds)]),
+  );
+
+  const topLevelIdList = Array.from(topLevelIds);
+  for (let i = 0; i < topLevelIdList.length; i += 450) {
+    const chunk = topLevelIdList.slice(i, i + 450);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => {
+      batch.set(
+        doc(db, 'receipts', id),
+        {
+          supplierId: targetId,
+          supplier: targetName,
+          supplierName: targetName,
+          companyName: targetName,
+          mergedFromSupplierId: sourceSupplier.id || '',
+          mergedFromSupplierName: sourceNameClean,
+          mergedFromSupplierKey: sourceKey,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    });
+    await batch.commit();
+  }
+
+  const userLevelIdList = Array.from(userLevelIds);
+  for (let i = 0; i < userLevelIdList.length; i += 450) {
+    const chunk = userLevelIdList.slice(i, i + 450);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => {
+      batch.set(
+        doc(db, 'users', safeUid, 'receipts', id),
+        {
+          supplierId: targetId,
+          supplier: targetName,
+          supplierName: targetName,
+          companyName: targetName,
+          mergedFromSupplierId: sourceSupplier.id || '',
+          mergedFromSupplierName: sourceNameClean,
+          mergedFromSupplierKey: sourceKey,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    });
+    await batch.commit();
+  }
+
+  console.log('[BIM Merge]', {
+    sourceNormalizedKey: sourceKey,
+    updatedPaths: Array.from(matchedSnapshotsByPath.keys()),
+  });
+
+  await deleteSupplierProfile(
+    safeUid,
+    sourceSupplier.id,
+    sourceSupplier.name,
+    {
+      accountNumber: sourceSupplier.accountCode || '',
+      creditTerms: sourceSupplier.creditTerms || '',
+      category: sourceSupplier.category || '',
+      migratedReceipts: Array.from(matchedSnapshotsByPath.values()),
+    },
+  );
+
+  return {
+    targetSupplier: {
+      ...targetSupplier,
+      id: targetId,
+      name: targetName,
+      aliases: aliasKeys,
+    },
+    updatedReceiptIds,
+    deletedKey: sourceKey,
+  };
 }
 
 function appendCacheBust(url: string, cacheBust?: number): string {
@@ -3663,6 +4559,16 @@ export function subscribeToStoreReceipts(
           priceHikeDismissed: Boolean(data.priceHikeDismissed),
           priceCheckDismissed: Boolean(data.priceCheckDismissed),
           dismissedAlertKeys: extractDismissedAlertKeys(data),
+          mergedFromSupplierId: data.mergedFromSupplierId
+            ? String(data.mergedFromSupplierId).trim()
+            : null,
+          mergedFromSupplierName: data.mergedFromSupplierName
+            ? String(data.mergedFromSupplierName).trim()
+            : null,
+          mergedFromSupplierKey: data.mergedFromSupplierKey
+            ? String(data.mergedFromSupplierKey).trim()
+            : null,
+          _docPaths: [`receipts/${docId}`],
           items,
         },
       });
@@ -3853,25 +4759,12 @@ export function subscribeToStoreSuppliers(
         string,
         SupplierProfileRecord & { _updatedMs: number }
       >();
-
-      try {
-        const localDeletedRaw = localStorage.getItem('bim_deleted_suppliers_v1');
-        if (localDeletedRaw) {
-          const parsed = JSON.parse(localDeletedRaw);
-          if (Array.isArray(parsed)) {
-            for (const entry of parsed) {
-              const k = normalizeSupplierLookupKey(String(entry || ''));
-              if (k) deletedSet.add(k);
-            }
-          }
-        }
-      } catch {
-        // Ignore storage errors
-      }
+      let hasCloudDeletedDoc = false;
 
       snap.forEach((d) => {
         const data = (d.data() || {}) as Record<string, unknown>;
         if (d.id === '__deleted_suppliers__') {
+          hasCloudDeletedDoc = true;
           const lists = [data.keys, data.deletedSuppliers, data.hiddenSuppliers];
           for (const rawList of lists) {
             if (!Array.isArray(rawList)) continue;
@@ -3912,6 +4805,15 @@ export function subscribeToStoreSuppliers(
           notes: String(data.notes || ''),
           logoUrl: String(data.logoUrl || data.avatarUrl || ''),
           colorCode: String(data.colorCode || data.logoColor || ''),
+          aliases: Array.isArray(data.aliases)
+            ? Array.from(
+                new Set(
+                  data.aliases
+                    .map((a) => normalizeSupplierLookupKey(String(a || '')))
+                    .filter(Boolean),
+                ),
+              )
+            : [],
           _updatedMs: updatedMs,
         };
 
@@ -3935,9 +4837,29 @@ export function subscribeToStoreSuppliers(
             notes: primary.notes || secondary.notes || '',
             logoUrl: primary.logoUrl || secondary.logoUrl || '',
             colorCode: primary.colorCode || secondary.colorCode || '',
+            aliases: Array.from(
+              new Set([...(secondary.aliases || []), ...(primary.aliases || [])]),
+            ),
           });
         }
       });
+
+      if (!hasCloudDeletedDoc) {
+        try {
+          const localDeletedRaw = localStorage.getItem('bim_deleted_suppliers_v1');
+          if (localDeletedRaw) {
+            const parsed = JSON.parse(localDeletedRaw);
+            if (Array.isArray(parsed)) {
+              for (const entry of parsed) {
+                const k = normalizeSupplierLookupKey(String(entry || ''));
+                if (k) deletedSet.add(k);
+              }
+            }
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
 
       const suppliers = Array.from(byNameKey.values())
         .filter((sup) => {
@@ -3962,6 +4884,122 @@ export function subscribeToStoreSuppliers(
       // Ignore transient listener errors; initial fetch already populated suppliers
     },
   );
+}
+
+export function subscribeToDeletedSuppliers(
+  uid: string,
+  onUpdate: (
+    deletedSuppliers: string[],
+    deletedSupplierMeta: Record<string, DeletedSupplierMeta>,
+  ) => void,
+): () => void {
+  const safeUid = String(uid || '').trim();
+  if (!safeUid) {
+    return () => { };
+  }
+
+  let deletedDocKeys: string[] = [];
+  let deletedDocMeta: Record<string, DeletedSupplierMeta> = {};
+  let settingsDocKeys: string[] = [];
+  let hasServerDeletedDoc = false;
+  let hasServerSettingsDoc = false;
+
+  const extractKeys = (data: Record<string, unknown> | undefined): string[] => {
+    if (!data) return [];
+    const set = new Set<string>();
+    for (const field of ['keys', 'deletedSuppliers', 'hiddenSuppliers']) {
+      const arr = data[field];
+      if (!Array.isArray(arr)) continue;
+      for (const entry of arr) {
+        const k = normalizeSupplierLookupKey(String(entry || ''));
+        if (k) set.add(k);
+      }
+    }
+    return Array.from(set);
+  };
+
+  const extractMeta = (
+    data: Record<string, unknown> | undefined,
+  ): Record<string, DeletedSupplierMeta> => {
+    const out: Record<string, DeletedSupplierMeta> = {};
+    if (!data || !data.supplierMeta || typeof data.supplierMeta !== 'object') {
+      return out;
+    }
+    for (const [rawKey, rawMeta] of Object.entries(
+      data.supplierMeta as Record<string, unknown>,
+    )) {
+      const cleanMetaKey = normalizeSupplierLookupKey(rawKey);
+      if (!cleanMetaKey || !rawMeta || typeof rawMeta !== 'object') continue;
+      const m = rawMeta as Record<string, unknown>;
+      const metaName = String(m.name || '').trim();
+      if (!metaName) continue;
+      out[cleanMetaKey] = {
+        name: metaName,
+        originalId: String(m.originalId || '').trim() || undefined,
+        accountNumber:
+          String(m.accountNumber || m.accountCode || '').trim() || undefined,
+        creditTerms: String(m.creditTerms || '').trim() || undefined,
+        category: String(m.category || '').trim() || undefined,
+      };
+    }
+    return out;
+  };
+
+  const emitAuthoritative = () => {
+    const authoritative = Array.from(
+      new Set([...deletedDocKeys, ...settingsDocKeys]),
+    );
+    if (hasServerDeletedDoc || hasServerSettingsDoc) {
+      try {
+        localStorage.setItem(
+          'bim_deleted_suppliers_v1',
+          JSON.stringify(authoritative),
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    onUpdate(authoritative, deletedDocMeta);
+  };
+
+  const unsubDeletedDoc = onSnapshot(
+    doc(db, 'users', safeUid, 'suppliers', '__deleted_suppliers__'),
+    (snap) => {
+      if (!snap.metadata.fromCache) {
+        hasServerDeletedDoc = true;
+      }
+      const rawData = snap.exists()
+        ? (snap.data() as Record<string, unknown>)
+        : undefined;
+      deletedDocKeys = extractKeys(rawData);
+      deletedDocMeta = extractMeta(rawData);
+      emitAuthoritative();
+    },
+    () => {
+      // Ignore transient listener errors
+    },
+  );
+
+  const unsubSettingsDoc = onSnapshot(
+    doc(db, 'userSettings', safeUid),
+    (snap) => {
+      if (!snap.metadata.fromCache) {
+        hasServerSettingsDoc = true;
+      }
+      settingsDocKeys = snap.exists()
+        ? extractKeys(snap.data() as Record<string, unknown>)
+        : [];
+      emitAuthoritative();
+    },
+    () => {
+      // Ignore transient listener errors
+    },
+  );
+
+  return () => {
+    unsubDeletedDoc();
+    unsubSettingsDoc();
+  };
 }
 
 export async function updateInvoicePaidStatus(
