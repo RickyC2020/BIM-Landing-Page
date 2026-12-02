@@ -8,6 +8,7 @@ import {
   FileEdit,
   Loader2,
   Plus,
+  RotateCcw,
   RotateCw,
   Save,
   ScanLine,
@@ -102,6 +103,7 @@ export function InvoiceUploadModal({
   const [status, setStatus] = useState<'paid' | 'due' | 'overdue'>('due');
   const [paymentConfirmationNumber, setPaymentConfirmationNumber] = useState('');
   const [items, setItems] = useState<InvoiceLineItem[]>([]);
+  const originalItemsRef = useRef<InvoiceLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
   const [total, setTotal] = useState('0');
   const [markupOverride, setMarkupOverride] = useState('');
@@ -227,16 +229,16 @@ export function InvoiceUploadModal({
       setCurrency(extracted.currency || defaultCurrency || 'JMD');
       setStatus('due');
       setPaymentConfirmationNumber('');
-      setItems(
-        extracted.items.map((it) => ({
-          itemCode: it.itemCode || undefined,
-          nameEn: it.nameEn,
-          nameZh: it.nameZh || it.nameEn,
-          quantity: it.quantity,
-          unitPrice: it.unitPrice,
-          totalPrice: it.totalPrice,
-        })),
-      );
+      const mappedExtracted = extracted.items.map((it) => ({
+        itemCode: it.itemCode || undefined,
+        nameEn: it.nameEn,
+        nameZh: it.nameZh || it.nameEn,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        totalPrice: it.totalPrice,
+      }));
+      originalItemsRef.current = mappedExtracted.map((it) => ({ ...it }));
+      setItems(mappedExtracted);
       setTaxAmount(String((extracted.taxAmount || 0).toFixed(2)));
       setTotal(String((extracted.total || 0).toFixed(2)));
       if (!hasConsumedScanQuotaRef.current) {
@@ -327,6 +329,7 @@ export function InvoiceUploadModal({
   };
 
   const handleRemoveItem = (idx: number) => {
+    originalItemsRef.current = originalItemsRef.current.filter((_, i) => i !== idx);
     const next = items.filter((_, i) => i !== idx);
     setItems(next);
     recalculateTotals(next);
@@ -959,7 +962,7 @@ export function InvoiceUploadModal({
                               prev === idx ? null : prev,
                             )
                           }
-                          className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.75rem_6.25rem_2rem]"
+                          className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.75rem_6.25rem_4.25rem]"
                         >
                           <input
                             type="text"
@@ -1009,14 +1012,65 @@ export function InvoiceUploadModal({
                             }
                             className="col-span-4 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-right font-mono text-xs font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
                           />
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveItem(idx)}
-                            aria-label={l.removeItemBtn}
-                            className="col-span-1 flex justify-center rounded-lg p-1.5 text-[#94A3B8] transition hover:bg-rose-50 hover:text-rose-600 cursor-pointer sm:col-span-1"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {(() => {
+                            const orig = originalItemsRef.current[idx];
+                            const isModified = Boolean(
+                              orig &&
+                                (String(it.itemCode || '') !==
+                                  String(orig.itemCode || '') ||
+                                  String(it.nameEn || '') !==
+                                    String(orig.nameEn || '') ||
+                                  String(it.nameZh || '') !==
+                                    String(orig.nameZh || '') ||
+                                  Number(it.quantity) !==
+                                    Number(orig.quantity) ||
+                                  Number(it.unitPrice) !==
+                                    Number(orig.unitPrice) ||
+                                  Number(it.totalPrice) !==
+                                    Number(orig.totalPrice)),
+                            );
+                            return (
+                              <div className="col-span-1 flex items-center justify-end gap-1 sm:col-span-1">
+                                <button
+                                  type="button"
+                                  disabled={!orig || !isModified}
+                                  onClick={() => {
+                                    if (!orig) return;
+                                    const next = items.map((row, rIdx) =>
+                                      rIdx === idx ? { ...orig } : row,
+                                    );
+                                    setItems(next);
+                                    recalculateTotals(next);
+                                  }}
+                                  title={
+                                    lang === 'zh'
+                                      ? '恢复原始识别内容'
+                                      : 'Reset to original extracted values'
+                                  }
+                                  aria-label={
+                                    lang === 'zh'
+                                      ? '恢复原始识别内容'
+                                      : 'Reset to original extracted values'
+                                  }
+                                  className={`flex justify-center rounded-lg p-1.5 transition ${
+                                    !orig || !isModified
+                                      ? 'cursor-not-allowed text-[#CBD5E1] opacity-50'
+                                      : 'cursor-pointer text-[#B45309] hover:bg-amber-50'
+                                  }`}
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveItem(idx)}
+                                  aria-label={l.removeItemBtn}
+                                  className="flex justify-center rounded-lg p-1.5 text-[#94A3B8] transition hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
                       ))}
                     </div>

@@ -930,8 +930,10 @@ export function evaluatePreSavePriceChecks({
   supplier,
   currency = 'JMD',
   items,
+  subtotal = 0,
   invoiceTotal = 0,
   taxAmount = 0,
+  discountAmount = 0,
   existingInvoices,
   supplierSkuAliases,
   lang = 'en',
@@ -939,8 +941,10 @@ export function evaluatePreSavePriceChecks({
   supplier: string;
   currency?: string;
   items: InvoiceLineItem[];
+  subtotal?: number;
   invoiceTotal?: number;
   taxAmount?: number;
+  discountAmount?: number;
   existingInvoices?: InvoiceRecord[];
   supplierSkuAliases?: Record<string, string>;
   lang?: Language;
@@ -1073,13 +1077,18 @@ export function evaluatePreSavePriceChecks({
 
   let subtotalWarning: string | null = null;
   if (safeItems.length > 0 && invoiceTotal > 0 && itemsSum > 0) {
-    const expectedSubtotal = Math.max(0, invoiceTotal - (Number(taxAmount) || 0));
-    const diffSub = Math.abs(itemsSum - expectedSubtotal);
-    const diffTot = Math.abs(itemsSum - invoiceTotal);
-    if (
-      diffSub > Math.max(1.0, invoiceTotal * 0.02) &&
-      diffTot > Math.max(1.0, invoiceTotal * 0.02)
-    ) {
+    const cleanTax = Number(taxAmount) || 0;
+    const cleanDiscount = Number(discountAmount) || 0;
+    const cleanSubtotal = Number(subtotal) || 0;
+    const matchesWithTax =
+      Math.abs(itemsSum + cleanTax - cleanDiscount - invoiceTotal) <=
+      Math.max(1.0, invoiceTotal * 0.02);
+    const matchesExplicitSubtotal =
+      cleanSubtotal > 0 &&
+      Math.abs(itemsSum - cleanSubtotal) <= Math.max(1.0, cleanSubtotal * 0.02);
+    const matchesTotalDirect =
+      Math.abs(itemsSum - invoiceTotal) <= Math.max(1.0, invoiceTotal * 0.02);
+    if (!matchesWithTax && !matchesExplicitSubtotal && !matchesTotalDirect) {
       subtotalWarning =
         lang === 'zh'
           ? `明细合计（${curr}${fmtMoney(itemsSum)}）与发票小计/总额（${curr}${fmtMoney(invoiceTotal)}）不一致`
