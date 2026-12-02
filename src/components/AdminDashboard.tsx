@@ -1610,10 +1610,38 @@ export function AdminDashboard({
     let dueSoonCount = 0;
     let unpaidCount = 0;
 
+    const parseNumericAmount = (raw: unknown): number => {
+      if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+      if (typeof raw === 'string') {
+        const cleaned = raw.replace(/[^0-9.-]/g, '');
+        if (!cleaned || cleaned === '-' || cleaned === '.') return 0;
+        const parsed = Number(cleaned);
+        return Number.isFinite(parsed) ? parsed : 0;
+      }
+      return 0;
+    };
+
+    const resolveInvoiceAmount = (inv: InvoiceRecord): number => {
+      const rec = inv as unknown as Record<string, unknown>;
+      const candidates = [
+        rec.totalAmount,
+        rec.grandTotal,
+        inv.total,
+        rec.amount,
+        rec.invoiceTotal,
+      ];
+      for (const c of candidates) {
+        if (c === undefined || c === null || c === '') continue;
+        const parsed = parseNumericAmount(c);
+        if (parsed > 0) return parsed;
+      }
+      return parseNumericAmount(inv.total);
+    };
+
     for (const inv of allInvoices) {
       const normalizedStatus = getNormalizedInvoiceStatus(inv);
       const amt = convertCurrency(
-        Number(inv.total) || 0,
+        resolveInvoiceAmount(inv),
         inv.currency,
         settingsForm.currency,
         usdRates,

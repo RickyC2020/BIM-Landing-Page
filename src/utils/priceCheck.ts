@@ -572,10 +572,16 @@ export function getItemPriceHikePercent(
   historyEntry?: ItemPriceHistoryEntry,
 ): number {
   const qty = Number(item.quantity) || 0;
-  const unitPrice = Number(item.unitPrice) || 0;
+  const rawTotal = Number(item.totalPrice) || 0;
+  const unitPrice =
+    Number(item.unitPrice) ||
+    (rawTotal > 0 && qty > 0 ? rawTotal / qty : 0);
   const prevPrice = Number(historyEntry?.prevPrice) || 0;
   if (
     isNonProductLine(item) ||
+    !Number.isFinite(qty) ||
+    !Number.isFinite(unitPrice) ||
+    !Number.isFinite(prevPrice) ||
     qty <= 0 ||
     unitPrice <= 0 ||
     prevPrice <= 0 ||
@@ -595,6 +601,9 @@ export interface ActivePriceHikeItemAlert {
   skuKey: string;
   nameKey: string;
   percent: number;
+  prevPrice?: number;
+  currPrice?: number;
+  prevDate?: string;
 }
 
 export interface ActiveCheckPriceItemAlert {
@@ -662,12 +671,26 @@ export function getInvoicePriceAlertSummary(
     }
     if (!isItemAlertDismissed(invoice, item, 'priceHike')) {
       const hikePct = getItemPriceHikePercent(item, historyEntry);
-      if (hikePct > 0) {
+      const q = Number(item.quantity) || 0;
+      const tp = Number(item.totalPrice) || 0;
+      const currPrice = Number(item.unitPrice) || (tp > 0 && q > 0 ? tp / q : 0);
+      const prevPrice = Number(historyEntry?.prevPrice) || 0;
+      const prevDate = String(historyEntry?.prevDate || '').trim();
+      if (
+        hikePct > 0 &&
+        Number.isFinite(currPrice) &&
+        currPrice > 0 &&
+        Number.isFinite(prevPrice) &&
+        prevPrice > 0
+      ) {
         const entry: ActivePriceHikeItemAlert = {
           itemIndex: idx,
           skuKey,
           nameKey,
           percent: hikePct,
+          prevPrice,
+          currPrice,
+          prevDate,
         };
         activePriceHikes.push(entry);
         activePriceHikeByIndex.set(idx, entry);
@@ -877,12 +900,27 @@ export function buildAllInvoicesPriceAlertMap(
         }
         if (!isItemAlertDismissed(inv, item, 'priceHike')) {
           const hikePct = getItemPriceHikePercent(item, historyEntry);
-          if (hikePct > 0) {
+          const q = Number(item.quantity) || 0;
+          const tp = Number(item.totalPrice) || 0;
+          const currPrice =
+            Number(item.unitPrice) || (tp > 0 && q > 0 ? tp / q : 0);
+          const prevPrice = Number(historyEntry?.prevPrice) || 0;
+          const prevDate = String(historyEntry?.prevDate || '').trim();
+          if (
+            hikePct > 0 &&
+            Number.isFinite(currPrice) &&
+            currPrice > 0 &&
+            Number.isFinite(prevPrice) &&
+            prevPrice > 0
+          ) {
             const entry: ActivePriceHikeItemAlert = {
               itemIndex: idx,
               skuKey,
               nameKey,
               percent: hikePct,
+              prevPrice,
+              currPrice,
+              prevDate,
             };
             activePriceHikes.push(entry);
             activePriceHikeByIndex.set(idx, entry);

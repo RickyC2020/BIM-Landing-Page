@@ -42,17 +42,51 @@ function roundQuantity(qty: number): number | null {
   return qty >= 10 ? Math.round(qty) : Math.round(qty * 10) / 10;
 }
 
-function normalizeCalendarDateKey(ts: number, fallbackDate: string): {
-  key: string;
-  timestamp: number;
-} | null {
-  const raw = String(fallbackDate || '').trim();
-  if (raw && raw !== '—' && raw.toLowerCase() !== 'unknown') {
-    const isoPrefix = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T|\s)/.exec(raw);
-    if (isoPrefix) {
-      const year = Number(isoPrefix[1]);
-      const month = Number(isoPrefix[2]);
-      const day = Number(isoPrefix[3]);
+function toForecastTimestamp(value: unknown): number {
+  if (value == null) return 0;
+  if (typeof value === 'object') {
+    const maybeObj = value as {
+      toDate?: () => Date;
+      seconds?: number;
+      _seconds?: number;
+    };
+    if (typeof maybeObj.toDate === 'function') {
+      const dt = maybeObj.toDate();
+      if (dt instanceof Date && Number.isFinite(dt.getTime())) {
+        return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+      }
+    }
+    const secs =
+      typeof maybeObj.seconds === 'number'
+        ? maybeObj.seconds
+        : typeof maybeObj._seconds === 'number'
+          ? maybeObj._seconds
+          : null;
+    if (secs !== null && Number.isFinite(secs) && secs > 0) {
+      const dt = new Date(secs * 1000);
+      if (Number.isFinite(dt.getTime())) {
+        return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+      }
+    }
+  }
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    const ms = value < 1e11 ? value * 1000 : value;
+    const d = new Date(ms);
+    if (Number.isFinite(d.getTime())) {
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    }
+  }
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const trimmed = value.trim();
+    if (trimmed === '—' || trimmed.toLowerCase() === 'unknown') return 0;
+    const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T|\s)/.exec(trimmed);
+    if (isoMatch) {
+      const year = Number(isoMatch[1]);
+      const month = Number(isoMatch[2]);
+      const day = Number(isoMatch[3]);
       const d = new Date(year, month - 1, day);
       if (
         Number.isFinite(d.getTime()) &&
@@ -60,35 +94,49 @@ function normalizeCalendarDateKey(ts: number, fallbackDate: string): {
         d.getMonth() === month - 1 &&
         d.getDate() === day
       ) {
-        return {
-          key: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
-          timestamp: d.getTime(),
-        };
+        return d.getTime();
       }
     }
-    const parsedFallback = Date.parse(raw);
-    if (Number.isFinite(parsedFallback) && parsedFallback > 0) {
-      const d = new Date(parsedFallback);
-      const localMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-      return {
-        key: `${localMidnight.getFullYear()}-${String(localMidnight.getMonth() + 1).padStart(2, '0')}-${String(
-          localMidnight.getDate(),
-        ).padStart(2, '0')}`,
-        timestamp: localMidnight.getTime(),
-      };
+    const slashMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/.exec(trimmed);
+    if (slashMatch) {
+      const p1 = Number(slashMatch[1]);
+      const p2 = Number(slashMatch[2]);
+      let yr = Number(slashMatch[3]);
+      if (yr < 100) yr += 2000;
+      const month = p1 > 12 ? p2 : p1;
+      const day = p1 > 12 ? p1 : p2;
+      const d = new Date(yr, month - 1, day);
+      if (
+        Number.isFinite(d.getTime()) &&
+        d.getFullYear() === yr &&
+        d.getMonth() === month - 1 &&
+        d.getDate() === day
+      ) {
+        return d.getTime();
+      }
+    }
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      const d = new Date(parsed);
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     }
   }
-  if (Number.isFinite(ts) && ts > 0) {
-    const d = new Date(ts);
-    const localMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    return {
-      key: `${localMidnight.getFullYear()}-${String(localMidnight.getMonth() + 1).padStart(2, '0')}-${String(
-        localMidnight.getDate(),
-      ).padStart(2, '0')}`,
-      timestamp: localMidnight.getTime(),
-    };
-  }
-  return null;
+  return 0;
+}
+
+function normalizeCalendarDateKey(ts: unknown, fallbackDate: unknown): {
+  key: string;
+  timestamp: number;
+} | null {
+  const resolved = toForecastTimestamp(fallbackDate) || toForecastTimestamp(ts);
+  if (!Number.isFinite(resolved) || resolved <= 0) return null;
+  const d = new Date(resolved);
+  return {
+    key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate(),
+    ).padStart(2, '0')}`,
+    timestamp: d.getTime(),
+  };
 }
 
 function formatForecastDate(ts: number): string {
@@ -185,7 +233,7 @@ export function computeReorderForecast(
             MS_PER_DAY,
         )
       : 0;
-  const meetsForecastThreshold = distinctDateCount >= 3;
+  const meetsForecastThreshold = distinctDateCount >= 2;
   const latestTs =
     validTimestamps.length > 0 ? validTimestamps[validTimestamps.length - 1] : 0;
 

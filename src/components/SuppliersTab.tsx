@@ -29,6 +29,11 @@ import {
   type ReorderForecastResult,
 } from '../services/reorderForecast';
 import {
+  computeNameTokenSimilarity,
+  extractPackSizeToken,
+  tokenizeProductName,
+} from '../utils/priceCheck';
+import {
   deleteSupplierLogoFile,
   deleteSupplierProfile,
   formatDisplayDate,
@@ -127,6 +132,7 @@ interface MergedSupplier {
   logoUrl?: string;
   colorCode?: string;
   aliases?: string[];
+  skuAliases?: Record<string, string>;
   invoiceCount: number;
   paidCount: number;
   unpaidCount: number;
@@ -298,6 +304,7 @@ export function SuppliersTab({
         logoUrl: sup.logoUrl || '',
         colorCode: sup.colorCode || '',
         aliases: Array.isArray(sup.aliases) ? sup.aliases : [],
+        skuAliases: sup.skuAliases,
         invoiceCount: 0,
         paidCount: 0,
         unpaidCount: 0,
@@ -434,18 +441,134 @@ export function SuppliersTab({
       >();
 
       sortedInvoices.forEach((inv) => {
-        const ts = parseInvoiceMs(inv.date);
-        totalLineItems += inv.items.length;
-        inv.items.forEach((it) => {
+        const invAny = inv as unknown as Record<string, unknown>;
+        const invStatusLower = String(inv.status ?? '').trim().toLowerCase();
+        if (
+          invAny.deleted ||
+          invAny.isDeleted ||
+          invAny.deletedAt ||
+          invAny.isArchived ||
+          invAny.archived ||
+          invStatusLower === 'deleted' ||
+          invStatusLower === 'archived'
+        ) {
+          return;
+        }
+        const invDateRaw =
+          invAny.invoiceDate ??
+          inv.date ??
+          invAny.receiptDate ??
+          invAny.invoice_date ??
+          inv.createdAtMs;
+        const ts = parseInvoiceMs(inv.date) || (Number(inv.createdAtMs) || 0);
+        const invItems = Array.isArray(inv.items)
+          ? inv.items
+          : Array.isArray(invAny.lineItems)
+            ? (invAny.lineItems as typeof inv.items)
+            : Array.isArray(invAny.extractedItems)
+              ? (invAny.extractedItems as typeof inv.items)
+              : [];
+        totalLineItems += invItems.length;
+        invItems.forEach((it) => {
           const fallbackNameKey = normalizeMatchKey(it.nameEn || it.nameZh);
-          const rawItemCode = String(it.itemCode || '').trim();
-          const normalizedItemCode = rawItemCode ? rawItemCode.toUpperCase() : '';
-          const itemKey = normalizedItemCode
-            ? `code:${normalizedItemCode}`
-            : fallbackNameKey;
+          const rawItemCode = String(it.sku || it.itemCode || '').trim();
+          let cleanedSku = rawItemCode
+            ? rawItemCode.toUpperCase().replace(/[^A-Z0-9]/g, '')
+            : '';
+          const isPlaceholderSku =
+            !cleanedSku ||
+            cleanedSku === 'NA' ||
+            cleanedSku === 'NONE' ||
+            cleanedSku === 'NULL' ||
+            cleanedSku === 'UNDEFINED' ||
+            /^0+$/.test(cleanedSku);
+          if (isPlaceholderSku) {
+            cleanedSku = '';
+          } else if (entry.skuAliases) {
+            const aliased =
+              entry.skuAliases[cleanedSku.toLowerCase()] ||
+              entry.skuAliases[rawItemCode] ||
+              '';
+            const aliasedClean = String(aliased)
+              .trim()
+              .toUpperCase()
+              .replace(/[^A-Z0-9]/g, '');
+            if (aliasedClean) cleanedSku = aliasedClean;
+          }
+          let itemKey = cleanedSku
+            ? `code:${cleanedSku}`
+            : fallbackNameKey
+              ? `name:${fallbackNameKey}`
+              : '';
           if (!itemKey) return;
-          const qty = Number(it.quantity) || 1;
-          const rawUnitPrice = Number(it.unitPrice) || 0;
+
+          if (!itemMap.has(itemKey)) {
+            const rawDisplayName = String(it.nameEn || it.nameZh || '').trim();
+            let matchedKey = '';
+            if (cleanedSku.length >= 4 && rawDisplayName) {
+              let bestSim = 0;
+              itemMap.forEach((existingGroup, existingKey) => {
+                if (!existingKey.startsWith('code:')) return;
+                const candSku = existingKey.slice(5);
+                if (candSku.length < 4) return;
+                const isPartial =
+                  candSku.startsWith(cleanedSku) ||
+                  candSku.endsWith(cleanedSku) ||
+                  cleanedSku.startsWith(candSku) ||
+                  cleanedSku.endsWith(candSku);
+                if (!isPartial) return;
+                const sim = computeNameTokenSimilarity(
+                  rawDisplayName,
+                  existingGroup.nameEn || existingGroup.nameZh || '',
+                );
+                if (sim >= 0.8 && sim > bestSim) {
+                  bestSim = sim;
+                  matchedKey = existingKey;
+                }
+              });
+            } else if (rawDisplayName) {
+              const coreMatchScore = (nameA: string, nameB: string): number => {
+                const packA = extractPackSizeToken(nameA);
+                const packB = extractPackSizeToken(nameB);
+                if (packA && packB && packA !== packB) return 0;
+                const stripPack = (toks: string[]) =>
+                  toks.filter(
+                    (t) =>
+                      !/^\d+[X×]\d+/.test(t) &&
+                      !/^\d+(?:\.\d+)?(?:ML|L|G|KG|OZ|LB|PK|CT|PCS)$/.test(t),
+                  );
+                const coreA = stripPack(tokenizeProductName(nameA));
+                const coreB = stripPack(tokenizeProductName(nameB));
+                if (coreA.length === 0 || coreB.length === 0) return 0;
+                const setB = new Set(coreB);
+                let overlap = 0;
+                for (const t of coreA) {
+                  if (setB.has(t)) overlap += 1;
+                }
+                return (2 * overlap) / (coreA.length + coreB.length);
+              };
+              let bestSim = 0;
+              itemMap.forEach((existingGroup, existingKey) => {
+                const existingName =
+                  existingGroup.nameEn || existingGroup.nameZh || '';
+                const sim = Math.max(
+                  computeNameTokenSimilarity(rawDisplayName, existingName),
+                  coreMatchScore(rawDisplayName, existingName),
+                );
+                if (sim >= 0.88 && sim > bestSim) {
+                  bestSim = sim;
+                  matchedKey = existingKey;
+                }
+              });
+            }
+            if (matchedKey) itemKey = matchedKey;
+          }
+          const rawTotalNum = Number(it.totalPrice) || 0;
+          const rawQtyNum = Number(it.quantity) || 0;
+          const qty = rawQtyNum > 0 ? rawQtyNum : rawTotalNum > 0 ? 1 : 0;
+          const rawUnitPrice =
+            Number(it.unitPrice) ||
+            (rawTotalNum > 0 && qty > 0 ? rawTotalNum / qty : 0);
           const unitPrice = convertCurrency(
             rawUnitPrice,
             inv.currency,
@@ -477,7 +600,7 @@ export function SuppliersTab({
             group.history.push({
               invoiceId: inv.id,
               invoiceNumber: inv.invoiceNumber,
-              date: inv.date,
+              date: typeof invDateRaw === 'string' ? invDateRaw : inv.date,
               timestamp: ts,
               createdAtMs: inv.createdAtMs || 0,
               unitPrice,
@@ -1655,6 +1778,9 @@ export function SuppliersTab({
               const pausedA = isItemPaused(sup.name, a.key);
               const pausedB = isItemPaused(sup.name, b.key);
               if (pausedA !== pausedB) return pausedA ? 1 : -1;
+              const fcA = Boolean(a.forecast?.meetsForecastThreshold);
+              const fcB = Boolean(b.forecast?.meetsForecastThreshold);
+              if (fcA !== fcB) return fcA ? -1 : 1;
               const qtyDiff = (Number(b.totalQty) || 0) - (Number(a.totalQty) || 0);
               if (qtyDiff !== 0) return qtyDiff;
               const countDiff = (Number(b.orderCount) || 0) - (Number(a.orderCount) || 0);
@@ -2389,32 +2515,41 @@ export function SuppliersTab({
                                       </span>
                                     ) : !it.forecast.meetsForecastThreshold ? (
                                       <span className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-0.5 text-[10.5px] font-medium text-[#64748B] whitespace-nowrap">
-                                        {s.forecastPendingLabel} ({it.forecast.distinctDateCount}/3)
+                                        {s.forecastPendingLabel} ({it.forecast.distinctDateCount}/2)
                                       </span>
                                     ) : (
-                                      <span
-                                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold ${it.forecast.restockUrgency === 'overdue' ||
-                                          it.forecast.restockUrgency === 'due_today' ||
-                                          it.forecast.restockUrgency === 'due_soon'
-                                          ? 'border-amber-200 bg-amber-50 text-amber-800'
-                                          : it.forecast.restockUrgency === 'running_low'
-                                            ? 'border-[#3B6E9C]/30 bg-[#F0F9FF] text-[#3B6E9C]'
-                                            : it.forecast.restockUrgency === 'stocked'
-                                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                              : 'border-[#E2E8F0] bg-[#F1F5F9] text-[#475569]'
-                                          }`}
-                                      >
-                                        {it.forecast.restockUrgency === 'overdue'
-                                          ? s.forecastOverdueSimpleLabel
-                                          : it.forecast.restockUrgency === 'due_today'
-                                            ? s.forecastDueTodayLabel
-                                            : it.forecast.restockUrgency === 'due_soon' ||
-                                              it.forecast.restockUrgency === 'running_low'
-                                              ? s.forecastDueSoonLabel
-                                              : it.forecast.restockUrgency === 'dormant'
-                                                ? s.forecastDormantLabel
-                                                : s.forecastStockedLabel}
-                                      </span>
+                                      <div className="flex flex-col items-start gap-0.5">
+                                        <span
+                                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold ${it.forecast.restockUrgency === 'overdue' ||
+                                            it.forecast.restockUrgency === 'due_today' ||
+                                            it.forecast.restockUrgency === 'due_soon'
+                                            ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                            : it.forecast.restockUrgency === 'running_low'
+                                              ? 'border-[#3B6E9C]/30 bg-[#F0F9FF] text-[#3B6E9C]'
+                                              : it.forecast.restockUrgency === 'stocked'
+                                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                                : 'border-[#E2E8F0] bg-[#F1F5F9] text-[#475569]'
+                                            }`}
+                                        >
+                                          {it.forecast.restockUrgency === 'overdue'
+                                            ? s.forecastOverdueSimpleLabel
+                                            : it.forecast.restockUrgency === 'due_today'
+                                              ? s.forecastDueTodayLabel
+                                              : it.forecast.restockUrgency === 'due_soon' ||
+                                                it.forecast.restockUrgency === 'running_low'
+                                                ? s.forecastDueSoonLabel
+                                                : it.forecast.restockUrgency === 'dormant'
+                                                  ? s.forecastDormantLabel
+                                                  : s.forecastStockedLabel}
+                                        </span>
+                                        {it.forecast.cadenceDays ? (
+                                          <span className="text-[10px] text-[#64748B] tabular-nums">
+                                            {lang === 'zh'
+                                              ? `${it.forecast.distinctDateCount}次 · 每${it.forecast.cadenceDays}天${it.forecast.nextRestockDate ? ` · ${it.forecast.nextRestockDate}` : ''}`
+                                              : `${it.forecast.distinctDateCount} orders · Every ${it.forecast.cadenceDays}d${it.forecast.nextRestockDate ? ` · ${it.forecast.nextRestockDate}` : ''}`}
+                                          </span>
+                                        ) : null}
+                                      </div>
                                     )}
                                   </td>
                                   <td className="px-3 py-2 text-left">
@@ -2523,7 +2658,7 @@ export function SuppliersTab({
 
                 return (
                   <>
-                    <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4">
+                    <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4">
                       <div className="min-w-0">
                         <h3
                           id="delete-supplier-modal-title"
@@ -2637,7 +2772,7 @@ export function SuppliersTab({
               className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4">
+              <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4">
                 <div className="min-w-0">
                   <h3
                     id="merge-supplier-modal-title"
@@ -2665,7 +2800,7 @@ export function SuppliersTab({
                 </button>
               </div>
 
-              <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
                 <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
                     {lang === 'zh' ? '待合并来源供应商' : 'Source Supplier'}
@@ -2720,6 +2855,9 @@ export function SuppliersTab({
                       const candidates = mergedSuppliers.filter(
                         (cand) =>
                           cand.key !== mergingSupplier.key &&
+                          (!cand.id ||
+                            !mergingSupplier.id ||
+                            cand.id !== mergingSupplier.id) &&
                           (!q || cand.name.toLowerCase().includes(q)),
                       );
                       if (candidates.length === 0) {
@@ -2731,16 +2869,16 @@ export function SuppliersTab({
                           </p>
                         );
                       }
-                      return candidates.map((cand) => {
+                      return candidates.map((cand, idx) => {
                         const selected = mergeTargetKey === cand.key;
                         return (
                           <button
-                            key={cand.key}
+                            key={cand.key || cand.id || `cand-${idx}`}
                             type="button"
                             onClick={() => setMergeTargetKey(cand.key)}
                             className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition cursor-pointer ${
                               selected
-                                ? 'bg-[#F0F9FF] text-[#0F172A]'
+                                ? 'bg-[#EFF6FF] text-[#0F172A] ring-1 ring-inset ring-[#3B6E9C]'
                                 : 'bg-white hover:bg-[#F8FAFC]'
                             }`}
                           >
@@ -2772,6 +2910,20 @@ export function SuppliersTab({
                   </div>
                 </div>
 
+                {(() => {
+                  const selectedTarget = mergedSuppliers.find(
+                    (s) => s.key === mergeTargetKey,
+                  );
+                  if (!selectedTarget) return null;
+                  return (
+                    <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-sky-800">
+                      {lang === 'zh'
+                        ? `将合并 ${mergingSupplier.invoiceCount} 张发票到 ${selectedTarget.name}`
+                        : `${mergingSupplier.invoiceCount} invoice(s) will be merged into ${selectedTarget.name}`}
+                    </div>
+                  );
+                })()}
+
                 {mergeError && (
                   <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
                     {mergeError}
@@ -2779,7 +2931,7 @@ export function SuppliersTab({
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5">
+              <div className="shrink-0 flex items-center justify-end gap-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5">
                 <button
                   type="button"
                   disabled={mergingSaving}
