@@ -5,6 +5,60 @@ export interface ItemPriceHistoryEntry {
   median: number;
   prevPrice: number;
   prevDate: string;
+  canonicalSku?: string;
+  nameNorm?: string;
+  packSize?: string;
+  tokens?: string[];
+}
+
+export interface ResolvedItemHistoryMatch {
+  entry: ItemPriceHistoryEntry;
+  tier: 1 | 2 | 3;
+  confidence: number;
+  canonicalSku: string;
+  autoLinkedSku: string | null;
+}
+
+export function extractPackSizeToken(raw: string | undefined | null): string {
+  const m = /\b(\d+\s*[xX×]\s*\d+(?:\.\d+)?\s*(?:ml|l|g|kg|oz|lb|pk|ct|pcs)?)\b/i.exec(
+    String(raw || ''),
+  );
+  if (!m) return '';
+  return m[1].toUpperCase().replace(/×/g, 'X').replace(/\s+/g, '');
+}
+
+export function tokenizeProductName(raw: string | undefined | null): string[] {
+  const cleaned = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\bQUAVA\b/g, 'GUAVA')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:LITERS?|LITRES?|LTRS?|LT)\b/g, '$1L')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:MILLILITERS?|MILLILITRES?)\b/g, '$1ML')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:KILOGRAMS?|KILOS?|KGS?)\b/g, '$1KG')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:GRAMS?|GMS?)\b/g, '$1G')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  return Array.from(new Set(cleaned.split(/\s+/).filter(Boolean)));
+}
+
+export function computeNameTokenSimilarity(
+  nameA: string | undefined | null,
+  nameB: string | undefined | null,
+): number {
+  const packA = extractPackSizeToken(nameA);
+  const packB = extractPackSizeToken(nameB);
+  if (packA && packB && packA !== packB) return 0;
+  const tokA = tokenizeProductName(nameA);
+  const tokB = tokenizeProductName(nameB);
+  if (tokA.length === 0 || tokB.length === 0) return 0;
+  const setB = new Set(tokB);
+  let overlap = 0;
+  for (const t of tokA) {
+    if (setB.has(t)) overlap += 1;
+  }
+  return (2 * overlap) / (tokA.length + tokB.length);
 }
 
 export interface LineItemCheckDetails {
@@ -97,7 +151,16 @@ export function buildSupplierItemHistoryMap(
   const currentTs =
     currentRawDate && currentRawDate !== '—' ? Date.parse(currentRawDate) || 0 : 0;
 
-  const entriesByItem = new Map<string, Array<{ price: number; date: string; ts: number }>>();
+  const entriesByItem = new Map<
+    string,
+    Array<{
+      price: number;
+      date: string;
+      ts: number;
+      rawSku: string;
+      rawName: string;
+    }>
+  >();
   allInvoices.forEach((inv) => {
     if (inv.id === invoice.id || normKey(inv.supplier) !== targetSup) return;
     const rawDate = String(inv.date || '').trim();
@@ -110,8 +173,16 @@ export function buildSupplierItemHistoryMap(
       const tp = Number(it.totalPrice) || 0;
       if (q <= 0 || up <= 0 || tp <= 0) return;
       const skuKey = normSkuKey(it);
-      const nameKey = normalizeOcrProductName(it.nameEn || it.nameZh);
-      const entry = { price: up, date: rawDate && rawDate !== '—' ? rawDate : '', ts };
+      const rawSku = String(it.sku || it.itemCode || '').trim();
+      const rawName = String(it.nameEn || it.nameZh || '').trim();
+      const nameKey = normalizeOcrProductName(rawName);
+      const entry = {
+        price: up,
+        date: rawDate && rawDate !== '—' ? rawDate : '',
+        ts,
+        rawSku: SKU_PLACEHOLDER_RE.test(rawSku) ? '' : rawSku,
+        rawName,
+      };
       if (skuKey) {
         const arr = entriesByItem.get(skuKey) || [];
         arr.push(entry);
@@ -135,10 +206,16 @@ export function buildSupplierItemHistoryMap(
 
     const byDateDesc = [...arr].sort((a, b) => b.ts - a.ts);
     const latest = byDateDesc[0];
+    const latestSku = byDateDesc.find((e) => e.rawSku)?.rawSku || '';
+    const latestName = byDateDesc.find((e) => e.rawName)?.rawName || '';
     map.set(key, {
       median,
       prevPrice: latest?.price ?? median,
       prevDate: latest?.date ?? '',
+      canonicalSku: latestSku,
+      nameNorm: latestName,
+      packSize: extractPackSizeToken(latestName),
+      tokens: tokenizeProductName(latestName),
     });
   });
 
@@ -256,16 +333,131 @@ export function getItemNormKey(item: InvoiceLineItem): string {
   return normSkuKey(item) || normalizeOcrProductName(item.nameEn || item.nameZh);
 }
 
+export function resolveItemHistoryMatch(
+  item: InvoiceLineItem,
+  historyMap: Map<string, ItemPriceHistoryEntry>,
+  supplierSkuAliases?: Record<string, string>,
+): ResolvedItemHistoryMatch | undefined {
+  const skuKey = normSkuKey(item);
+  const rawSkuClean = skuKey.replace(/^sku:/, '');
+  const rawSku = String(item.sku || item.itemCode || '').trim();
+  const rawName = String(item.nameEn || item.nameZh || '').trim();
+
+  // Tier 1: Exact SKU or supplier.skuAliases[rawSku] match
+  if (rawSkuClean && supplierSkuAliases) {
+    const aliased =
+      supplierSkuAliases[rawSkuClean] || supplierSkuAliases[rawSku] || '';
+    const aliasedClean = String(aliased)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    if (aliasedClean && historyMap.has(`sku:${aliasedClean}`)) {
+      const entry = historyMap.get(`sku:${aliasedClean}`)!;
+      const canonicalSku = entry.canonicalSku || aliased;
+      return {
+        entry,
+        tier: 1,
+        confidence: 1.0,
+        canonicalSku,
+        autoLinkedSku: null,
+      };
+    }
+  }
+  if (skuKey && historyMap.has(skuKey)) {
+    const entry = historyMap.get(skuKey)!;
+    return {
+      entry,
+      tier: 1,
+      confidence: 1.0,
+      canonicalSku: entry.canonicalSku || rawSku,
+      autoLinkedSku: null,
+    };
+  }
+
+  // Tier 2: Partial prefix/suffix SKU (len >= 4) + name & pack-size similarity >= 0.80
+  if (rawSkuClean.length >= 4 && rawName) {
+    let bestMatch: { entry: ItemPriceHistoryEntry; sim: number; sku: string } | null =
+      null;
+    historyMap.forEach((entry, mapKey) => {
+      if (!mapKey.startsWith('sku:')) return;
+      const candSkuClean = mapKey.replace(/^sku:/, '');
+      if (candSkuClean.length < 4) return;
+      const isPartial =
+        candSkuClean.startsWith(rawSkuClean) ||
+        candSkuClean.endsWith(rawSkuClean) ||
+        rawSkuClean.startsWith(candSkuClean) ||
+        rawSkuClean.endsWith(candSkuClean);
+      if (!isPartial) return;
+      const sim = computeNameTokenSimilarity(rawName, entry.nameNorm || '');
+      if (sim >= 0.8 && (!bestMatch || sim > bestMatch.sim)) {
+        bestMatch = {
+          entry,
+          sim,
+          sku: entry.canonicalSku || candSkuClean,
+        };
+      }
+    });
+    if (bestMatch) {
+      const m = bestMatch as {
+        entry: ItemPriceHistoryEntry;
+        sim: number;
+        sku: string;
+      };
+      return {
+        entry: m.entry,
+        tier: 2,
+        confidence: m.sim,
+        canonicalSku: m.sku,
+        autoLinkedSku: m.sim >= 0.9 && m.sku ? m.sku : null,
+      };
+    }
+  }
+
+  // Tier 3: Fallback normalizedItemName + packSize similarity >= 0.88
+  const nameKey = normalizeOcrProductName(rawName);
+  if (nameKey && historyMap.has(nameKey)) {
+    const entry = historyMap.get(nameKey)!;
+    const canonicalSku = entry.canonicalSku || '';
+    return {
+      entry,
+      tier: 3,
+      confidence: 1.0,
+      canonicalSku,
+      autoLinkedSku: !rawSkuClean && canonicalSku ? canonicalSku : null,
+    };
+  }
+  if (rawName) {
+    let bestNameMatch: { entry: ItemPriceHistoryEntry; sim: number } | null =
+      null;
+    historyMap.forEach((entry, mapKey) => {
+      if (!mapKey.startsWith('name:')) return;
+      const sim = computeNameTokenSimilarity(rawName, entry.nameNorm || '');
+      if (sim >= 0.88 && (!bestNameMatch || sim > bestNameMatch.sim)) {
+        bestNameMatch = { entry, sim };
+      }
+    });
+    if (bestNameMatch) {
+      const m = bestNameMatch as { entry: ItemPriceHistoryEntry; sim: number };
+      const canonicalSku = m.entry.canonicalSku || '';
+      return {
+        entry: m.entry,
+        tier: 3,
+        confidence: m.sim,
+        canonicalSku,
+        autoLinkedSku: m.sim >= 0.9 && canonicalSku ? canonicalSku : null,
+      };
+    }
+  }
+
+  return undefined;
+}
+
 export function lookupItemPriceHistory(
   item: InvoiceLineItem,
   historyMap: Map<string, ItemPriceHistoryEntry>,
+  supplierSkuAliases?: Record<string, string>,
 ): ItemPriceHistoryEntry | undefined {
-  const skuKey = normSkuKey(item);
-  if (skuKey && historyMap.has(skuKey)) {
-    return historyMap.get(skuKey);
-  }
-  const nameKey = normalizeOcrProductName(item.nameEn || item.nameZh);
-  return nameKey ? historyMap.get(nameKey) : undefined;
+  return resolveItemHistoryMatch(item, historyMap, supplierSkuAliases)?.entry;
 }
 
 export function isItemAlertDismissed(
@@ -665,6 +857,10 @@ export interface PreSavePriceCheckIssue {
   prevPrice: number;
   suggestedUnitPrice: number | null;
   suggestedTotalPrice: number | null;
+  matchedTier?: 1 | 2 | 3;
+  confidence?: number;
+  canonicalSku?: string;
+  autoLinkedSku?: string | null;
   reasons: string[];
 }
 
@@ -681,6 +877,7 @@ export function evaluatePreSavePriceChecks({
   invoiceTotal = 0,
   taxAmount = 0,
   existingInvoices,
+  supplierSkuAliases,
   lang = 'en',
 }: {
   supplier: string;
@@ -689,6 +886,7 @@ export function evaluatePreSavePriceChecks({
   invoiceTotal?: number;
   taxAmount?: number;
   existingInvoices?: InvoiceRecord[];
+  supplierSkuAliases?: Record<string, string>;
   lang?: Language;
 }): PreSavePriceCheckResult {
   const issues: PreSavePriceCheckIssue[] = [];
@@ -724,7 +922,12 @@ export function evaluatePreSavePriceChecks({
     if (isNonProductLine(it) || qty <= 0) continue;
 
     const reasons: string[] = [];
-    const historyEntry = lookupItemPriceHistory(it, historyMap);
+    const resolvedMatch = resolveItemHistoryMatch(
+      it,
+      historyMap,
+      supplierSkuAliases,
+    );
+    const historyEntry = resolvedMatch?.entry;
     const prevPrice = historyEntry?.prevPrice ?? historyEntry?.median ?? 0;
 
     const lineTotalAsUnitPrice =
@@ -803,6 +1006,10 @@ export function evaluatePreSavePriceChecks({
         prevPrice,
         suggestedUnitPrice,
         suggestedTotalPrice,
+        matchedTier: resolvedMatch?.tier,
+        confidence: resolvedMatch?.confidence,
+        canonicalSku: resolvedMatch?.canonicalSku || undefined,
+        autoLinkedSku: resolvedMatch?.autoLinkedSku || null,
         reasons,
       });
     }

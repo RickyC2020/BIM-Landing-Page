@@ -142,6 +142,7 @@ export interface SupplierProfileRecord {
   logoUrl?: string;
   colorCode?: string;
   aliases?: string[];
+  skuAliases?: Record<string, string>;
 }
 
 export interface StoreDashboardData {
@@ -2900,6 +2901,10 @@ export async function fetchStoreDashboardData(
             ),
           )
         : [],
+      skuAliases:
+        data.skuAliases && typeof data.skuAliases === 'object'
+          ? (data.skuAliases as Record<string, string>)
+          : {},
     });
   });
 
@@ -3371,6 +3376,32 @@ export async function saveSupplierProfile(
 const pendingDeletedSupplierKeys = new Set<string>();
 const pendingDeletedSupplierMeta = new Map<string, DeletedSupplierMeta>();
 const activeDeletedSupplierEmitters = new Set<() => void>();
+
+export async function saveSupplierSkuAlias(
+  uid: string,
+  supplierId: string,
+  garbledSku: string,
+  canonicalSku: string,
+): Promise<void> {
+  const cleanUid = String(uid || '').trim();
+  const cleanSupplierId = String(supplierId || '').trim();
+  const cleanGarbled = String(garbledSku || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const cleanCanonical = String(canonicalSku || '').trim();
+  if (!cleanUid || !cleanSupplierId || !cleanGarbled || !cleanCanonical) return;
+  await setDoc(
+    doc(db, 'users', cleanUid, 'suppliers', cleanSupplierId),
+    {
+      skuAliases: {
+        [cleanGarbled]: cleanCanonical,
+      },
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+}
 
 export async function deleteSupplierProfile(
   uid: string,
@@ -5196,6 +5227,10 @@ export function subscribeToStoreSuppliers(
                 ),
               )
             : [],
+          skuAliases:
+            data.skuAliases && typeof data.skuAliases === 'object'
+              ? (data.skuAliases as Record<string, string>)
+              : {},
           _updatedMs: updatedMs,
         };
 

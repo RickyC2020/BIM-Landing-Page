@@ -31,6 +31,7 @@ import {
   resolveEffectiveMarkupPercent,
   resolvePreTaxSubtotal,
   saveScannedInvoiceWithImage,
+  saveSupplierSkuAlias,
   type InvoiceLineItem,
   type InvoiceRecord,
   type SupplierProfileRecord,
@@ -386,6 +387,14 @@ export function InvoiceUploadModal({
     const parsedTotal = Number(total) || 0;
 
     if (!skipPriceCheck) {
+      const normCleanSup = cleanSupplier.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const matchedSup = existingSuppliers.find(
+        (s) =>
+          String(s.name || '')
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '') === normCleanSup,
+      );
       const checkRes = evaluatePreSavePriceChecks({
         supplier: cleanSupplier,
         currency: currency.trim().toUpperCase() || defaultCurrency || 'JMD',
@@ -393,6 +402,7 @@ export function InvoiceUploadModal({
         invoiceTotal: parsedTotal,
         taxAmount: parsedTax,
         existingInvoices: allInvoices,
+        supplierSkuAliases: matchedSup?.skuAliases,
         lang,
       });
       if (checkRes.hasIssues) {
@@ -908,7 +918,7 @@ export function InvoiceUploadModal({
                       {items.map((it, idx) => (
                         <div
                           key={idx}
-                          className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.5rem_5.5rem_2rem]"
+                          className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.75rem_6.25rem_2rem]"
                         >
                           <input
                             type="text"
@@ -1197,7 +1207,7 @@ export function InvoiceUploadModal({
                     <p className="text-xs font-bold text-[#0F172A]">
                       {issue.itemName}
                     </p>
-                    <span className="shrink-0 text-[11px] font-medium text-[#64748B] tabular-nums">
+                    <span className="shrink-0 whitespace-nowrap text-right text-[11px] font-medium text-[#64748B] tabular-nums">
                       {issue.quantity} × {issue.unitPrice.toFixed(2)} ={' '}
                       {issue.totalPrice.toFixed(2)}
                     </span>
@@ -1208,8 +1218,61 @@ export function InvoiceUploadModal({
                     ))}
                   </ul>
                   {(issue.suggestedUnitPrice !== null ||
-                    issue.suggestedTotalPrice !== null) && (
+                    issue.suggestedTotalPrice !== null ||
+                    issue.canonicalSku) && (
                     <div className="mt-2 flex flex-wrap gap-2">
+                      {issue.canonicalSku && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            let garbledSku = '';
+                            const next = items.map((it, idx) => {
+                              if (idx !== issue.itemIndex) return it;
+                              garbledSku = String(it.itemCode || '').trim();
+                              return { ...it, itemCode: issue.canonicalSku };
+                            });
+                            setItems(next);
+                            const normSup = supplier
+                              .trim()
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]/g, '');
+                            const matchedSup = existingSuppliers.find(
+                              (s) =>
+                                String(s.name || '')
+                                  .trim()
+                                  .toLowerCase()
+                                  .replace(/[^a-z0-9]/g, '') === normSup,
+                            );
+                            if (matchedSup?.id && garbledSku && issue.canonicalSku) {
+                              void saveSupplierSkuAlias(
+                                ownerUid,
+                                matchedSup.id,
+                                garbledSku,
+                                issue.canonicalSku,
+                              );
+                            }
+                            const recheck = evaluatePreSavePriceChecks({
+                              supplier: supplier.trim() || 'Unknown Supplier',
+                              currency:
+                                currency.trim().toUpperCase() ||
+                                defaultCurrency ||
+                                'JMD',
+                              items: next,
+                              invoiceTotal: Number(total) || 0,
+                              taxAmount: Number(taxAmount) || 0,
+                              existingInvoices: allInvoices,
+                              supplierSkuAliases: matchedSup?.skuAliases,
+                              lang,
+                            });
+                            setPriceCheckPrompt(recheck.hasIssues ? recheck : null);
+                          }}
+                          className="rounded-lg border border-teal-700 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-800 transition hover:bg-teal-100 cursor-pointer"
+                        >
+                          {lang === 'zh'
+                            ? `关联 SKU: ${issue.canonicalSku}`
+                            : `Link to ${issue.canonicalSku}`}
+                        </button>
+                      )}
                       {issue.suggestedUnitPrice !== null && (
                         <button
                           type="button"
