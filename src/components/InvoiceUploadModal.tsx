@@ -110,6 +110,9 @@ export function InvoiceUploadModal({
   const [duplicateMatch, setDuplicateMatch] = useState<InvoiceRecord | null>(null);
   const [priceCheckPrompt, setPriceCheckPrompt] =
     useState<PreSavePriceCheckResult | null>(null);
+  const [activeItemInputIdx, setActiveItemInputIdx] = useState<number | null>(
+    null,
+  );
 
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const dueDateInputRef = useRef<HTMLInputElement | null>(null);
@@ -350,6 +353,16 @@ export function InvoiceUploadModal({
 
   const executeSave = async (allowDuplicate = false, skipPriceCheck = false) => {
     if (saving) return;
+    const hadOpenItemInput = activeItemInputIdx !== null;
+    if (hadOpenItemInput) {
+      if (
+        typeof document !== 'undefined' &&
+        document.activeElement instanceof HTMLElement
+      ) {
+        document.activeElement.blur();
+      }
+      setActiveItemInputIdx(null);
+    }
     const cleanSupplier = supplier.trim() || 'Unknown Supplier';
     const cleanInvoiceNo = invoiceNumber.trim() || '—';
     const cleanDate = date.trim() || new Date().toISOString().slice(0, 10);
@@ -408,6 +421,14 @@ export function InvoiceUploadModal({
       if (checkRes.hasIssues) {
         setDuplicateMatch(null);
         setPriceCheckPrompt(checkRes);
+        return;
+      }
+      if (hadOpenItemInput) {
+        setError(
+          lang === 'zh'
+            ? '已应用当前行项目修改，请核对后再点击保存。'
+            : 'Apply open item edit before saving — your changes have been committed for review.',
+        );
         return;
       }
     }
@@ -918,6 +939,12 @@ export function InvoiceUploadModal({
                       {items.map((it, idx) => (
                         <div
                           key={idx}
+                          onFocusCapture={() => setActiveItemInputIdx(idx)}
+                          onBlurCapture={() =>
+                            setActiveItemInputIdx((prev) =>
+                              prev === idx ? null : prev,
+                            )
+                          }
                           className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.75rem_6.25rem_2rem]"
                         >
                           <input
