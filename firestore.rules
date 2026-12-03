@@ -251,6 +251,12 @@ service cloud.firestore {
         isValidOptionalIntRange(data, 'maxStaffCodes', 0, 50) &&
         (!('activeStaffUids' in data) || (data.activeStaffUids is list && data.activeStaffUids.size() <= 50)) &&
         (!('billingInterval' in data) || (data.billingInterval is string && data.billingInterval in ['monthly', 'yearly'])) &&
+        isValidNullableString(data, 'email', 200) &&
+        isValidNullableString(data, 'staffEmail', 200) &&
+        isValidNullableString(data, 'staffName', 128) &&
+        isValidNullableString(data, 'deviceId', 128) &&
+        isValidOptionalFlexibleTimestamp(data, 'redeemedAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'lastLoginAt') &&
         isValidOptionalTimestamp(data, 'createdAt') &&
         isValidOptionalTimestamp(data, 'updatedAt');
     }
@@ -345,13 +351,20 @@ service cloud.firestore {
           'status',
           'claimedByDeviceId',
           'claimedByUid',
+          'boundUid',
           'boundStaffUid',
+          'staffEmail',
+          'staffName',
+          'deviceId',
           'active',
           'revoked',
           'label',
           'deviceName',
           'createdAt',
           'claimedAt',
+          'redeemedAt',
+          'lastLoginAt',
+          'expiresAt',
           'updatedAt'
         ]) &&
         hasRequiredFields(['code', 'status']) &&
@@ -362,13 +375,20 @@ service cloud.firestore {
         data.status in ['active', 'claimed', 'revoked'] &&
         isValidNullableString(data, 'claimedByDeviceId', 128) &&
         isValidNullableString(data, 'claimedByUid', 128) &&
+        isValidNullableString(data, 'boundUid', 128) &&
         isValidOptionalString(data, 'boundStaffUid', 1, 128) &&
+        isValidNullableString(data, 'staffEmail', 200) &&
+        isValidNullableString(data, 'staffName', 128) &&
+        isValidNullableString(data, 'deviceId', 128) &&
         (!('active' in data) || data.active is bool) &&
         (!('revoked' in data) || data.revoked is bool) &&
         isValidOptionalString(data, 'label', 0, 128) &&
         isValidOptionalString(data, 'deviceName', 0, 128) &&
         isValidOptionalTimestamp(data, 'createdAt') &&
         isValidOptionalTimestamp(data, 'claimedAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'redeemedAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'lastLoginAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'expiresAt') &&
         isValidOptionalTimestamp(data, 'updatedAt');
     }
 
@@ -558,25 +578,54 @@ service cloud.firestore {
     }
 
     function isStaffClaimingStaffCode() {
+      let isInitialRedemption =
+        (!('claimedByUid' in resource.data) || resource.data.claimedByUid == null || resource.data.claimedByUid == '') &&
+        (!('boundUid' in resource.data) || resource.data.boundUid == null || resource.data.boundUid == '') &&
+        (!('claimedByDeviceId' in resource.data) ||
+          resource.data.claimedByDeviceId == null ||
+          resource.data.claimedByDeviceId == '' ||
+          ('claimedByDeviceId' in request.resource.data && resource.data.claimedByDeviceId == request.resource.data.claimedByDeviceId));
+      let isReturningStaff =
+        ('claimedByUid' in resource.data && resource.data.claimedByUid == request.auth.uid) ||
+        ('boundUid' in resource.data && resource.data.boundUid == request.auth.uid) ||
+        ('claimedByDeviceId' in resource.data &&
+          resource.data.claimedByDeviceId is string &&
+          resource.data.claimedByDeviceId != '' &&
+          'claimedByDeviceId' in request.resource.data &&
+          resource.data.claimedByDeviceId == request.resource.data.claimedByDeviceId);
+      let bindsToCaller =
+        (('claimedByUid' in request.resource.data && request.resource.data.claimedByUid == request.auth.uid) ||
+          ('boundUid' in request.resource.data && request.resource.data.boundUid == request.auth.uid)) &&
+        (!('claimedByUid' in request.resource.data) ||
+          request.resource.data.claimedByUid == null ||
+          request.resource.data.claimedByUid == '' ||
+          request.resource.data.claimedByUid == request.auth.uid) &&
+        (!('boundUid' in request.resource.data) ||
+          request.resource.data.boundUid == null ||
+          request.resource.data.boundUid == '' ||
+          request.resource.data.boundUid == request.auth.uid);
       return isAuthenticated() &&
-        request.resource.data.claimedByUid == request.auth.uid &&
+        bindsToCaller &&
         request.resource.data.status == 'claimed' &&
         resource.data.status != 'revoked' &&
         (!('revoked' in resource.data) || resource.data.revoked != true) &&
         (!('revoked' in request.resource.data) || request.resource.data.revoked == false) &&
-        (!('claimedByDeviceId' in resource.data) ||
-          resource.data.claimedByDeviceId == null ||
-          resource.data.claimedByDeviceId == '' ||
-          resource.data.claimedByDeviceId == request.resource.data.claimedByDeviceId) &&
+        (isInitialRedemption || isReturningStaff) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'status',
           'claimedByDeviceId',
           'claimedByUid',
+          'boundUid',
           'boundStaffUid',
+          'staffEmail',
+          'staffName',
+          'deviceId',
           'deviceName',
           'label',
           'claimedAt',
           'assignedAt',
+          'redeemedAt',
+          'lastLoginAt',
           'updatedAt'
         ]);
     }
@@ -685,10 +734,9 @@ service cloud.firestore {
         (resource == null || resource.data.adminUid == request.auth.uid);
     }
 
-    // Top-level staff code lookup: authenticated get-only (no list); non-anonymous admin-scoped writes and deletes.
+    // Top-level staff code lookup: authenticated read (get and list); non-anonymous admin-scoped writes and deletes.
     match /staffCodes/{codeId} {
-      allow get: if isAuthenticated();
-      allow list: if false;
+      allow read: if isAuthenticated();
       allow create: if isNonAnonymousAuthenticated() &&
         request.resource.data.adminUid == request.auth.uid &&
         isValidTopLevelStaffCode(request.resource.data);
