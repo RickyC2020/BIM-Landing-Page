@@ -175,8 +175,13 @@ service cloud.firestore {
         ? adminData.tier
         : (('subscriptionTier' in adminData && adminData.subscriptionTier is string)
           ? adminData.subscriptionTier
-          : (('planTier' in adminData && adminData.planTier is string) ? adminData.planTier : 'starter'));
-      return tier == 'wholesale' ? 9 : ((tier == 'pro' || tier == 'shop_pro') ? 2 : 0);
+          : (('planTier' in adminData && adminData.planTier is string)
+            ? adminData.planTier
+            : (('plan' in adminData && adminData.plan is string) ? adminData.plan : 'starter')));
+      let tierMax = tier == 'wholesale' ? 9 : ((tier == 'pro' || tier == 'shop_pro') ? 2 : 0);
+      return ('maxStaffCodes' in adminData && adminData.maxStaffCodes is int && adminData.maxStaffCodes > tierMax)
+        ? adminData.maxStaffCodes
+        : tierMax;
     }
 
     function uidUnchanged() {
@@ -390,6 +395,7 @@ service cloud.firestore {
           'claimedAt',
           'assignedAt',
           'redeemedAt',
+          'revokedAt',
           'lastLoginAt',
           'expiresAt',
           'updatedAt'
@@ -399,7 +405,7 @@ service cloud.firestore {
         data.code.size() >= 1 &&
         data.code.size() <= 64 &&
         data.status is string &&
-        data.status in ['active', 'claimed', 'revoked'] &&
+        data.status in ['available', 'active', 'pending', 'unused', 'claimed', 'revoked'] &&
         isValidNullableString(data, 'adminUid', 128) &&
         isValidNullableString(data, 'createdBy', 128) &&
         (!('maxUses' in data) || data.maxUses == null || (data.maxUses is int && data.maxUses >= 0 && data.maxUses <= 1000)) &&
@@ -420,6 +426,7 @@ service cloud.firestore {
         isValidOptionalFlexibleTimestamp(data, 'claimedAt') &&
         isValidOptionalFlexibleTimestamp(data, 'assignedAt') &&
         isValidOptionalFlexibleTimestamp(data, 'redeemedAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'revokedAt') &&
         isValidOptionalFlexibleTimestamp(data, 'lastLoginAt') &&
         isValidOptionalFlexibleTimestamp(data, 'expiresAt') &&
         isValidOptionalFlexibleTimestamp(data, 'updatedAt');
@@ -453,7 +460,7 @@ service cloud.firestore {
         data.adminUid.size() >= 1 &&
         data.adminUid.size() <= 128 &&
         data.status is string &&
-        data.status in ['active', 'claimed', 'revoked'] &&
+        data.status in ['available', 'active', 'pending', 'unused', 'claimed', 'revoked'] &&
         isValidOptionalTimestamp(data, 'updatedAt');
     }
 
@@ -718,6 +725,11 @@ service cloud.firestore {
             (!('role' in request.resource.data) || request.resource.data.role == 'staff')
           )
         ) && isValidUserDoc(request.resource.data)
+      ) || (
+        isNonAnonymousOwner(adminUid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids', 'updatedAt']) &&
+        (!('activeStaffUids' in request.resource.data) || (request.resource.data.activeStaffUids is list && request.resource.data.activeStaffUids.size() <= 50)) &&
+        isValidOptionalFlexibleTimestamp(request.resource.data, 'updatedAt')
       ) || isStaffSelfBindUpdate(adminUid);
       allow delete: if false;
 
@@ -774,7 +786,7 @@ service cloud.firestore {
           isValidStaffCode(request.resource.data);
         allow update: if (isNonAnonymousOwner(adminUid) && isValidStaffCode(request.resource.data)) ||
           (isStaffClaimingStaffCode() && isValidStaffCodeClaimFields(request.resource.data));
-        allow delete: if isNonAnonymousOwner(adminUid);
+        allow delete: if isOwner(adminUid);
       }
 
       // User-scoped invoices subcollection (used by receipt safeguards).
@@ -815,7 +827,7 @@ service cloud.firestore {
         (resource == null || resource.data.adminUid == request.auth.uid) &&
         isValidStaffCodeIndex(request.resource.data);
       allow delete: if isNonAnonymousAuthenticated() &&
-        (resource == null || resource.data.adminUid == request.auth.uid);
+        (resource == null || !('adminUid' in resource.data) || resource.data.adminUid == null || resource.data.adminUid == '' || resource.data.adminUid == request.auth.uid);
     }
 
     // Top-level staff code lookup: authenticated read (get and list); non-anonymous admin-scoped writes and deletes.
@@ -829,7 +841,7 @@ service cloud.firestore {
         (codeId == 'BIM-STF-4829' || resource == null || resource.data.adminUid == request.auth.uid) &&
         isValidTopLevelStaffCode(request.resource.data);
       allow delete: if isNonAnonymousAuthenticated() &&
-        (resource == null || resource.data.adminUid == request.auth.uid);
+        (resource == null || !('adminUid' in resource.data) || resource.data.adminUid == null || resource.data.adminUid == '' || resource.data.adminUid == request.auth.uid);
     }
 
     // Quota guards: authenticated get-only; list and client writes denied (server-only).
