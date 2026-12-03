@@ -11,6 +11,7 @@ interface NavbarProps {
   onOpenAuth: (mode: AuthMode) => void;
   isAuthenticated?: boolean;
   storeName?: string;
+  profileLoading?: boolean;
   showDashboard?: boolean;
   onOpenDashboard?: () => void;
   onSignOut?: () => void;
@@ -30,6 +31,7 @@ export function Navbar({
   onOpenAuth,
   isAuthenticated = false,
   storeName = '',
+  profileLoading = false,
   showDashboard = false,
   onOpenDashboard,
   onSignOut,
@@ -203,14 +205,21 @@ export function Navbar({
               </button>
             ) : isAuthenticated ? (
               <>
-                <button
-                  type="button"
-                  onClick={onOpenDashboard}
-                  title={lang === 'zh' ? '打开管理员网页端' : 'Open Admin Web Portal'}
-                  className="min-w-[96px] max-w-[180px] truncate whitespace-nowrap rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-1.5 text-center text-xs font-semibold text-[#3B6E9C] shadow-2xs transition-colors duration-200 hover:border-[#3B6E9C]/50 hover:bg-[#E0F2FE] cursor-pointer"
-                >
-                  {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
-                </button>
+                {!storeName && profileLoading ? (
+                  <span
+                    aria-label={lang === 'zh' ? '正在加载门店信息' : 'Loading store profile'}
+                    className="inline-block h-[30px] min-w-[116px] animate-pulse rounded-full border border-[#BAE6FD]/60 bg-[#E0F2FE]/70"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onOpenDashboard}
+                    title={lang === 'zh' ? '打开管理员网页端' : 'Open Admin Web Portal'}
+                    className="min-w-[96px] max-w-[180px] truncate whitespace-nowrap rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-1.5 text-center text-xs font-semibold text-[#3B6E9C] shadow-2xs transition-colors duration-200 hover:border-[#3B6E9C]/50 hover:bg-[#E0F2FE] cursor-pointer"
+                  >
+                    {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onSignOut}
@@ -338,7 +347,11 @@ export function Navbar({
                         }}
                         className="truncate rounded-lg bg-[#3B6E9C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#2F5A82] cursor-pointer"
                       >
-                        {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
+                        {!storeName && profileLoading ? (
+                          <span className="inline-block h-3.5 w-20 animate-pulse rounded bg-white/40 align-middle" />
+                        ) : (
+                          storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')
+                        )}
                       </button>
                       <button
                         type="button"

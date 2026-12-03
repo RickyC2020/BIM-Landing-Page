@@ -404,7 +404,6 @@ export function AdminDashboard({
   const [deletingInvoiceSaving, setDeletingInvoiceSaving] = useState(false);
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [manualUploadOpen, setManualUploadOpen] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const isDragOverRef = useRef(false);
@@ -1933,13 +1932,9 @@ export function AdminDashboard({
         ),
     [data?.staffCodes, cachedStaffCodes, maxStaffCodesForActiveTier],
   );
-  const scanCount = data?.scanCount ?? 0;
-  const scanLimit = activeLimits.scanLimit;
   const scanPct = data
-    ? Math.min(100, Math.round((scanCount / Math.max(1, scanLimit)) * 100))
+    ? Math.min(100, Math.round((data.scanCount / Math.max(1, activeLimits.scanLimit)) * 100))
     : 0;
-  const scanAtLimit = Boolean(data && scanLimit > 0 && scanCount >= scanLimit);
-  const scanSoftWarning = Boolean(data && !scanAtLimit && scanPct >= 80);
 
   return (
     <section className="min-h-[calc(100dvh-72px)] overflow-x-clip bg-[#F8FAFC] py-10 sm:py-12">
@@ -1989,120 +1984,27 @@ export function AdminDashboard({
                 <Upload className="h-5 w-5" />
               </div>
               <div className="max-w-2xl">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm font-bold text-[#0F172A] sm:text-base">
-                    {lang === 'zh'
-                      ? '上传并扫描发票'
-                      : 'Upload & Scan Invoice'}
-                  </h2>
-                  {scanSoftWarning && (
-                    <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                      {lang === 'zh'
-                        ? `${scanCount} / ${scanLimit} 次 AI 扫描已用`
-                        : `${scanCount} / ${scanLimit} AI scans used`}
-                    </span>
-                  )}
-                  {scanAtLimit && (
-                    <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
-                      {lang === 'zh'
-                        ? `${scanCount} / ${scanLimit} 次 AI 扫描已用完`
-                        : `${scanCount} / ${scanLimit} AI scans used`}
-                    </span>
-                  )}
-                </div>
+                <h2 className="text-sm font-bold text-[#0F172A] sm:text-base">
+                  {lang === 'zh'
+                    ? '上传并扫描发票'
+                    : 'Upload & Scan Invoice'}
+                </h2>
                 <p className="mt-1 text-xs leading-relaxed text-[#475569] sm:text-sm">
                   {lang === 'zh'
                     ? '拖放发票照片到此处或上传图片，自动提取发票信息并实时同步到账本与移动端。'
                     : 'Drag and drop an invoice photo here or upload an image to automatically extract invoice information and sync across web & mobile.'}
                 </p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  {scanAtLimit ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setManualUploadOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer"
-                      >
-                        <span>
-                          {lang === 'zh'
-                            ? '手动输入（不限次数）'
-                            : 'Enter Manually (Unlimited)'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPricingModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100 cursor-pointer"
-                      >
-                        <span>
-                          {lang === 'zh'
-                            ? '升级获取更多 AI 扫描'
-                            : 'Upgrade for More AI Scans'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => uploadInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>
-                          {lang === 'zh' ? '附带图片手动录入' : 'Attach Image'}
-                        </span>
-                      </button>
-                    </>
-                  ) : scanSoftWarning ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => uploadInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>
-                          {lang === 'zh' ? '上传发票' : 'Upload Invoice'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setManualUploadOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B6E9C]/40 bg-[#F0F9FF] px-3.5 py-2 text-xs font-bold text-[#3B6E9C] transition hover:border-[#3B6E9C] hover:bg-[#E0F2FE] cursor-pointer"
-                      >
-                        <span>
-                          {lang === 'zh' ? '手动输入' : 'Enter Manually'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPricingModalOpen(true)}
-                        className="text-xs font-bold text-amber-700 underline-offset-2 hover:underline cursor-pointer"
-                      >
-                        {lang === 'zh' ? '升级套餐' : 'Upgrade Plan'}
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => uploadInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>
-                          {lang === 'zh' ? '上传发票' : 'Upload Invoice'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setManualUploadOpen(true)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
-                      >
-                        <span>
-                          {lang === 'zh' ? '手动输入' : 'Enter Manually'}
-                        </span>
-                      </button>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => uploadInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>
+                      {lang === 'zh' ? '上传发票' : 'Upload Invoice'}
+                    </span>
+                  </button>
                   <span className="text-[11px] font-medium text-[#64748B]">
                     {lang === 'zh'
                       ? '支持 JPG、PNG、WebP、PDF'
@@ -3643,19 +3545,12 @@ export function AdminDashboard({
 
         <InvoiceUploadModal
           file={uploadFile}
-          manualMode={manualUploadOpen}
-          scanCount={scanCount}
-          scanLimit={scanLimit}
           ownerUid={user.uid}
           defaultCurrency={settingsForm.currency}
           existingSuppliers={data?.suppliers ?? []}
           allInvoices={resolvedInvoices}
           lang={lang}
-          onUpgrade={() => setPricingModalOpen(true)}
-          onClose={() => {
-            setUploadFile(null);
-            setManualUploadOpen(false);
-          }}
+          onClose={() => setUploadFile(null)}
           onScanConsumed={() => {
             setData((prev) =>
               prev ? { ...prev, scanCount: prev.scanCount + 1 } : prev,

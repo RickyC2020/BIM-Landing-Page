@@ -19,3 +19,8 @@ These invariants are mandatory for all edits across **BIM-Landing-Page** (Web) a
    - Always run cross-collection invoice deduplication **after** supplier merge/alias mapping resolves the canonical supplier name, and exclude `isDuplicate === true` invoices from `computeReorderForecast`.
    - When merging suppliers, filter `skuAliases` through `coreMatchScore >= 0.75` and pack-size compatibility before copying to the target supplier.
    - When unmerging a supplier, prune stale `skuAliases` whose source SKU no longer exists in the surviving supplier's invoices and prune stale `pausedRestockItems` keys (`{supplierName}::{itemKey}`) for the restored supplier.
+
+6. **Dynamic Duplicate Invoice Detection (No False Positives on Distinct Invoice Numbers):**
+   - Never trust stale persisted `isDuplicate` flags in Firestore alone—always compute duplicate status dynamically from the deduplicated canonical invoice set.
+   - Two invoices with **distinct, non-empty invoice numbers** are NEVER duplicates regardless of matching supplier, date, or dollar amount.
+   - Only flag a user-facing duplicate when: (a) `canonicalSupplier` and normalized `invoiceNumber` both match across two distinct records, or (b) at least one record lacks an `invoiceNumber` and `canonicalSupplier + invoiceDate + exactTotalAmount` all match.

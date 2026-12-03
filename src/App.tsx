@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { Clock3, FileText, Mail, MessageCircle, ShieldCheck, X } from 'lucide-react';
@@ -70,9 +70,54 @@ export function App() {
   const [selectedPlatform, setSelectedPlatform] = useState<StorePlatform>('ios');
   const [selectedAuthMode, setSelectedAuthMode] = useState<AuthMode>('register');
 
+  const CACHED_STORE_PROFILE_KEY = 'bim_cached_store_profile';
+
+  const readCachedStoreProfile = (): { uid: string; storeName: string } | null => {
+    try {
+      const raw = window.localStorage.getItem(CACHED_STORE_PROFILE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { uid?: unknown; storeName?: unknown };
+      const uid = typeof parsed?.uid === 'string' ? parsed.uid.trim() : '';
+      const cachedName =
+        typeof parsed?.storeName === 'string' ? parsed.storeName.trim() : '';
+      if (!uid && !cachedName) return null;
+      return { uid, storeName: cachedName };
+    } catch {
+      return null;
+    }
+  };
+
+  const writeCachedStoreProfile = (uid: string, name: string): void => {
+    try {
+      const cleanUid = uid.trim();
+      const cleanName = name.trim();
+      if (!cleanUid || !cleanName) return;
+      window.localStorage.setItem(
+        CACHED_STORE_PROFILE_KEY,
+        JSON.stringify({ uid: cleanUid, storeName: cleanName }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const clearCachedStoreProfile = (): void => {
+    try {
+      window.localStorage.removeItem(CACHED_STORE_PROFILE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [staffSession, setStaffSession] = useState<StoredStaffSession | null>(null);
-  const [storeName, setStoreName] = useState('');
+  const [storeName, setStoreName] = useState(
+    () => readCachedStoreProfile()?.storeName || '',
+  );
+  const [profileLoading, setProfileLoading] = useState(
+    () => !readCachedStoreProfile()?.storeName,
+  );
   const [showDashboard, setShowDashboard] = useState(false);
   const [activePortalTab, setActivePortalTab] = useState<'ledger' | 'suppliers'>('ledger');
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -92,6 +137,7 @@ export function App() {
       if (!active) return;
       if (!check.valid) {
         clearStoredStaffSession();
+        clearCachedStoreProfile();
         teardownActiveListeners();
         setStaffSession(null);
         setShowDashboard(false);
@@ -111,19 +157,39 @@ export function App() {
 
     const unsub = onAuthStateChanged(auth, async (u) => {
       setAuthUser(u);
+      setAuthLoading(false);
       if (u) {
         resetPortalSignOutState();
+        const cached = readCachedStoreProfile();
+        if (cached && cached.uid === u.uid && cached.storeName) {
+          setStoreName(cached.storeName);
+          setProfileLoading(false);
+        } else {
+          if (cached && cached.uid && cached.uid !== u.uid) {
+            setStoreName('');
+          }
+          setProfileLoading(true);
+        }
         try {
           const snap = await getDoc(doc(db, 'userSettings', u.uid));
           if (snap.exists()) {
-            const name = String(snap.data()?.businessName || '');
-            if (name) setStoreName(name);
+            const name = String(snap.data()?.businessName || '').trim();
+            if (name) {
+              setStoreName(name);
+              writeCachedStoreProfile(u.uid, name);
+            } else {
+              setStoreName('');
+            }
           }
         } catch {
           // Ignore settings preload error
+        } finally {
+          setProfileLoading(false);
         }
       } else {
         setStoreName('');
+        setProfileLoading(false);
+        clearCachedStoreProfile();
         setShowDashboard(false);
       }
     });
@@ -164,11 +230,26 @@ export function App() {
   const handleSignOut = async () => {
     setProfileModalOpen(false);
     clearStoredStaffSession();
+    clearCachedStoreProfile();
     setStaffSession(null);
+    setStoreName('');
+    setProfileLoading(false);
     teardownActiveListeners();
     setShowDashboard(false);
     await signOutAdmin();
   };
+
+  const handleStoreNameLoaded = useCallback(
+    (name: string) => {
+      const clean = String(name || '').trim();
+      setStoreName(clean);
+      setProfileLoading(false);
+      if (authUser?.uid && clean) {
+        writeCachedStoreProfile(authUser.uid, clean);
+      }
+    },
+    [authUser?.uid],
+  );
 
   const handleToggleLang = (nextLang: Language) => {
     if (nextLang === lang) return;
@@ -190,6 +271,7 @@ export function App() {
         onOpenAuth={(mode) => handleOpenEarlyAccess('ios', mode)}
         isAuthenticated={Boolean(authUser)}
         storeName={storeName}
+        profileLoading={authLoading || profileLoading}
         showDashboard={showDashboard}
         onOpenDashboard={() => setShowDashboard(true)}
         onSignOut={handleSignOut}
@@ -219,7 +301,7 @@ export function App() {
               lang={lang}
               onToggleLang={handleToggleLang}
               onBackToLanding={() => setShowDashboard(false)}
-              onStoreNameLoaded={setStoreName}
+              onStoreNameLoaded={handleStoreNameLoaded}
               activePortalTab={activePortalTab}
               profileModalOpen={profileModalOpen}
               onCloseProfileModal={() => setProfileModalOpen(false)}
