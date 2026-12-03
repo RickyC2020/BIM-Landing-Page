@@ -44,12 +44,16 @@ import {
 
 interface InvoiceUploadModalProps {
   file: File | null;
+  manualMode?: boolean;
+  scanCount?: number;
+  scanLimit?: number;
   ownerUid: string;
   defaultCurrency: string;
   defaultMinMarkupPercent?: number;
   existingSuppliers: SupplierProfileRecord[];
   allInvoices: InvoiceRecord[];
   lang: Language;
+  onUpgrade?: () => void;
   onClose: () => void;
   onScanConsumed?: () => void;
   onSaved: (
@@ -77,18 +81,30 @@ function isPlaceholderInvoiceNo(val: string | undefined | null): boolean {
 
 export function InvoiceUploadModal({
   file,
+  manualMode = false,
+  scanCount = 0,
+  scanLimit = 0,
   ownerUid,
   defaultCurrency,
   defaultMinMarkupPercent = DEFAULT_MIN_MARKUP_PCT,
   existingSuppliers,
   allInvoices,
   lang,
+  onUpgrade,
   onClose,
   onScanConsumed,
   onSaved,
 }: InvoiceUploadModalProps) {
   const [activeFile, setActiveFile] = useState<File | null>(file);
-  const [stage, setStage] = useState<UploadStage>('quality_check');
+  const [stage, setStage] = useState<UploadStage>(manualMode && !file ? 'review' : 'quality_check');
+
+  const hasQuotaInfo = typeof scanLimit === 'number' && scanLimit > 0;
+  const usedScans = scanCount ?? 0;
+  const scanPct = hasQuotaInfo
+    ? Math.min(100, Math.round((usedScans / scanLimit) * 100))
+    : 0;
+  const isAtScanLimit = hasQuotaInfo && usedScans >= scanLimit;
+  const isSoftScanWarning = hasQuotaInfo && !isAtScanLimit && scanPct >= 80;
   const [scanStatus, setScanStatus] = useState('');
   const [scanWarning, setScanWarning] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedReceiptImage | null>(null);
@@ -160,6 +176,25 @@ export function InvoiceUploadModal({
   };
 
   useEffect(() => {
+    setActiveFile(file);
+  }, [file]);
+
+  useEffect(() => {
+    if (!manualMode || activeFile) return;
+    scanAbortRef.current?.abort();
+    hasConsumedScanQuotaRef.current = false;
+    setPrepared(null);
+    setScanWarning(null);
+    setError(null);
+    setSaving(false);
+    setDuplicateMatch(null);
+    setRotation(0);
+    resetFormDefaults();
+    setStage('review');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manualMode, activeFile]);
+
+  useEffect(() => {
     if (!activeFile) return;
     let cancelled = false;
     let activePreviewUrl = '';
@@ -205,6 +240,16 @@ export function InvoiceUploadModal({
 
   const runAutoScan = async () => {
     if (!prepared) return;
+    if (isAtScanLimit) {
+      setScanWarning(
+        lang === 'zh'
+          ? '本月 AI 扫描额度已用完，请直接在下方手动填写发票信息（不限次数）。'
+          : 'Monthly AI scan quota reached. Enter invoice details manually below (unlimited).',
+      );
+      resetFormDefaults();
+      setStage('review');
+      return;
+    }
     scanAbortRef.current?.abort();
     const controller = new AbortController();
     scanAbortRef.current = controller;
@@ -284,7 +329,7 @@ export function InvoiceUploadModal({
   };
 
   useEffect(() => {
-    if (!file) return;
+    if (!file && !manualMode) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || saving) return;
       if (duplicateMatch) {
@@ -295,9 +340,9 @@ export function InvoiceUploadModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [file, saving, duplicateMatch, onClose]);
+  }, [file, manualMode, saving, duplicateMatch, onClose]);
 
-  if (!file) return null;
+  if (!file && !manualMode) return null;
 
   const recalculateTotals = (nextItems: InvoiceLineItem[], nextTaxStr = taxAmount) => {
     const itemsSubtotal = nextItems.reduce(
@@ -549,7 +594,9 @@ export function InvoiceUploadModal({
               </span>
             </h3>
             <p className="mt-0.5 truncate font-mono text-xs text-[#64748B]">
-              {activeFile?.name || file.name}
+              {activeFile?.name ||
+                file?.name ||
+                (lang === 'zh' ? '手动录入发票（不消耗 AI 扫描次数）' : 'Manual Invoice Entry (0 AI scan credits)')}
             </p>
           </div>
           <button
@@ -585,10 +632,27 @@ export function InvoiceUploadModal({
               {prepared ? (
                 <img
                   src={prepared.previewUrl}
-                  alt={activeFile?.name || file.name}
+                  alt={activeFile?.name || file?.name || 'Receipt'}
                   style={{ transform: `rotate(${rotation}deg)` }}
                   className="max-h-[210px] w-auto rounded-lg object-contain transition-transform duration-150 lg:max-h-[58vh]"
                 />
+              ) : !activeFile && !file ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 px-4 text-center">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#F1F5F9] text-[#64748B]">
+                    <FileEdit className="h-5 w-5" />
+                  </div>
+                  <p className="text-xs font-semibold text-[#334155]">
+                    {lang === 'zh' ? '未附加发票图片（可选）' : 'No receipt image attached (optional)'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => swapFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{lang === 'zh' ? '附加图片' : 'Attach Image'}</span>
+                  </button>
+                </div>
               ) : (
                 <Loader2 className="h-6 w-6 animate-spin text-[#3B6E9C]" />
               )}
@@ -663,52 +727,132 @@ export function InvoiceUploadModal({
                 <ScanLine className="h-6 w-6" />
               </div>
               <div className="max-w-md">
-                <span className="inline-flex rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-[#475569]">
-                  {lang === 'zh' ? '第 2 步 / 共 3 步' : 'Step 2 of 3'}
-                </span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <span className="inline-flex rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-[#475569]">
+                    {lang === 'zh' ? '第 2 步 / 共 3 步' : 'Step 2 of 3'}
+                  </span>
+                  {isSoftScanWarning && (
+                    <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-800">
+                      {lang === 'zh'
+                        ? `${usedScans} / ${scanLimit} 次 AI 扫描已用`
+                        : `${usedScans} / ${scanLimit} AI scans used`}
+                    </span>
+                  )}
+                  {isAtScanLimit && (
+                    <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[10.5px] font-bold text-rose-700">
+                      {lang === 'zh'
+                        ? `${usedScans} / ${scanLimit} 次 AI 扫描已用完`
+                        : `${usedScans} / ${scanLimit} AI scans used`}
+                    </span>
+                  )}
+                </div>
                 <h4 className="mt-2.5 text-base font-bold text-[#0F172A]">
                   {lang === 'zh'
                     ? '选择发票录入方式'
                     : 'How would you like to record this invoice?'}
                 </h4>
                 <p className="mt-1.5 text-xs leading-relaxed text-[#64748B]">
-                  {lang === 'zh'
-                    ? '自动识别所有字段与明细，或直接进入表单手动输入。'
-                    : 'Automatically extract all fields and line items, or enter details manually.'}
+                  {isAtScanLimit
+                    ? lang === 'zh'
+                      ? '本月 AI 扫描额度已用完，您仍可无限次手动输入并保存发票，或升级套餐获取更多扫描额度。'
+                      : 'Monthly AI scan quota reached. You can still enter invoices manually (unlimited), or upgrade for more AI scans.'
+                    : lang === 'zh'
+                      ? '自动识别所有字段与明细，或直接进入表单手动输入。'
+                      : 'Automatically extract all fields and line items, or enter details manually.'}
                 </p>
               </div>
-              <div className="grid w-full max-w-md gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => void runAutoScan()}
-                  className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#3B6E9C]/30 bg-[#F0F9FF] p-4 text-center transition hover:border-[#3B6E9C] hover:bg-[#E0F2FE] cursor-pointer"
-                >
-                  <ScanLine className="h-5 w-5 text-[#3B6E9C]" />
-                  <span className="text-xs font-bold text-[#0F172A]">
-                    {lang === 'zh' ? '自动扫描' : 'Auto Scan'}
-                  </span>
-                  <span className="text-[11px] text-[#475569]">
-                    {lang === 'zh'
-                      ? '自动提取供应商、税额与明细'
-                      : 'Automatically extract fields & items'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={enterManually}
-                  className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#E2E8F0] bg-white p-4 text-center transition hover:border-[#0F172A] hover:bg-[#F8FAFC] cursor-pointer"
-                >
-                  <FileEdit className="h-5 w-5 text-[#475569]" />
-                  <span className="text-xs font-bold text-[#0F172A]">
-                    {lang === 'zh' ? '手动输入' : 'Enter Manually'}
-                  </span>
-                  <span className="text-[11px] text-[#64748B]">
-                    {lang === 'zh'
-                      ? '直接填写表单'
-                      : 'Fill out the invoice form directly'}
-                  </span>
-                </button>
-              </div>
+              {isAtScanLimit ? (
+                <div className="flex w-full max-w-md flex-col gap-2.5">
+                  <button
+                    type="button"
+                    onClick={enterManually}
+                    className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-[#3B6E9C] p-4 text-center text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <FileEdit className="h-5 w-5" />
+                      <span className="text-sm font-bold">
+                        {lang === 'zh'
+                          ? '手动输入（不限次数）'
+                          : 'Enter Manually (Unlimited)'}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-sky-100">
+                      {lang === 'zh'
+                        ? '不消耗 AI 扫描次数，直接填写表单'
+                        : 'Uses 0 AI scan credits — fill out the form directly'}
+                    </span>
+                  </button>
+                  {onUpgrade && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onUpgrade();
+                      }}
+                      className="flex items-center justify-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 transition hover:bg-amber-100 cursor-pointer"
+                    >
+                      <span>
+                        {lang === 'zh'
+                          ? '升级获取更多 AI 扫描'
+                          : 'Upgrade for More AI Scans'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex w-full max-w-md flex-col items-center gap-3">
+                  <div className="grid w-full gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => void runAutoScan()}
+                      className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#3B6E9C]/30 bg-[#F0F9FF] p-4 text-center transition hover:border-[#3B6E9C] hover:bg-[#E0F2FE] cursor-pointer"
+                    >
+                      <ScanLine className="h-5 w-5 text-[#3B6E9C]" />
+                      <span className="text-xs font-bold text-[#0F172A]">
+                        {lang === 'zh' ? '自动扫描' : 'Auto Scan'}
+                      </span>
+                      <span className="text-[11px] text-[#475569]">
+                        {lang === 'zh'
+                          ? '自动提取供应商、税额与明细'
+                          : 'Automatically extract fields & items'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={enterManually}
+                      className={`flex flex-col items-center justify-center gap-2 rounded-2xl p-4 text-center transition cursor-pointer ${
+                        isSoftScanWarning
+                          ? 'border-2 border-[#3B6E9C]/50 bg-white hover:border-[#3B6E9C] hover:bg-[#F0F9FF]'
+                          : 'border border-[#E2E8F0] bg-white hover:border-[#0F172A] hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <FileEdit
+                        className={`h-5 w-5 ${isSoftScanWarning ? 'text-[#3B6E9C]' : 'text-[#475569]'}`}
+                      />
+                      <span className="text-xs font-bold text-[#0F172A]">
+                        {lang === 'zh' ? '手动输入' : 'Enter Manually'}
+                      </span>
+                      <span className="text-[11px] text-[#64748B]">
+                        {lang === 'zh'
+                          ? '直接填写表单'
+                          : 'Fill out the invoice form directly'}
+                      </span>
+                    </button>
+                  </div>
+                  {isSoftScanWarning && onUpgrade && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onUpgrade();
+                      }}
+                      className="text-xs font-bold text-amber-700 underline-offset-2 hover:underline cursor-pointer"
+                    >
+                      {lang === 'zh' ? '升级套餐 →' : 'Upgrade Plan →'}
+                    </button>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => setStage('quality_check')}
