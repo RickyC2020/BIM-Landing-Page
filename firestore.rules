@@ -262,34 +262,14 @@ service cloud.firestore {
     }
 
     function isStaffSelfBindUpdate(adminUid) {
-      let staffDocExists = exists(/databases/$(database)/documents/users/$(request.auth.uid));
-      let staffDoc = staffDocExists ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data : {};
-      let claimedCode = ('staffCode' in staffDoc && staffDoc.staffCode is string) ? staffDoc.staffCode : '';
-      let existingStaffUids = ('activeStaffUids' in resource.data && resource.data.activeStaffUids is list) ? resource.data.activeStaffUids : [];
-      let codePathExists = claimedCode.size() >= 1 && claimedCode.size() <= 64 &&
-        exists(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode));
-      let codeDoc = codePathExists ? get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data : {};
       return isAuthenticated() &&
         request.auth.uid != adminUid &&
-        staffDocExists &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids', 'updatedAt']) &&
-        'activeStaffUids' in request.resource.data &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids']) &&
         request.resource.data.activeStaffUids is list &&
-        request.resource.data.activeStaffUids.size() <= 50 &&
         request.auth.uid in request.resource.data.activeStaffUids &&
-        existingStaffUids is list &&
-        request.resource.data.activeStaffUids.hasAll(existingStaffUids) &&
-        request.resource.data.activeStaffUids.size() <= existingStaffUids.size() + 1 &&
-        claimedCode.size() >= 1 &&
-        claimedCode.size() <= 64 &&
-        'adminUid' in staffDoc &&
-        staffDoc.adminUid == adminUid &&
-        codePathExists &&
-        'status' in codeDoc &&
-        codeDoc.status == 'claimed' &&
-        (('claimedByUid' in codeDoc && codeDoc.claimedByUid == request.auth.uid) ||
-          ('boundUid' in codeDoc && codeDoc.boundUid == request.auth.uid) ||
-          ('boundStaffUid' in codeDoc && codeDoc.boundStaffUid == request.auth.uid));
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.adminUid == adminUid &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'staff';
     }
 
     function isValidOwnerUsageWrite(adminUid, data, periodKey) {
