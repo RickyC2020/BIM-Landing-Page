@@ -258,7 +258,7 @@ export const LedgerRow = memo(function LedgerRow({
               }}
               aria-label={editBtnLabel}
               title={editBtnLabel}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] transition-colors hover:border-[#0F172A] hover:text-[#0F172A] cursor-pointer"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] transition-colors hover:border-[#0F172A] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
             >
               <Pencil className="h-3.5 w-3.5 shrink-0" />
             </button>
@@ -270,7 +270,7 @@ export const LedgerRow = memo(function LedgerRow({
               }}
               aria-label={lang === 'zh' ? '删除发票' : 'Delete invoice'}
               title={lang === 'zh' ? '删除发票' : 'Delete invoice'}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#64748B] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#64748B] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" />
             </button>
@@ -283,7 +283,7 @@ export const LedgerRow = memo(function LedgerRow({
               e.stopPropagation();
               onOpenDetail(inv);
             }}
-            className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 text-[11px] font-semibold text-[#3B6E9C] whitespace-nowrap transition-colors hover:border-[#3B6E9C] hover:bg-[#F0F9FF] cursor-pointer"
+            className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11px] font-semibold text-[#3B6E9C] whitespace-nowrap transition-colors hover:border-[#3B6E9C] hover:bg-[#F0F9FF] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
           >
             <Eye className="h-3 w-3 shrink-0" />
             <span>{viewInvoiceBtnLabel}</span>
@@ -298,7 +298,7 @@ export const LedgerRow = memo(function LedgerRow({
             }}
             aria-expanded={isExpanded}
             aria-label={`${itemsCountLabel} (${inv.items.length})`}
-            className={`inline-flex h-7 min-w-[46px] shrink-0 items-center justify-between gap-1 rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            className={`inline-flex h-8 min-w-[46px] shrink-0 items-center justify-between gap-1 rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer ${
               isExpanded
                 ? 'border-[#3B6E9C] bg-[#F0F9FF] text-[#3B6E9C]'
                 : 'border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#3B6E9C] hover:text-[#3B6E9C]'

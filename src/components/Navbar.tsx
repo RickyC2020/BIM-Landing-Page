@@ -197,7 +197,7 @@ export function Navbar({
                   <button
                     type="button"
                     onClick={onOpenDashboard}
-                    title={lang === 'zh' ? '打开管理员网页端' : 'Open Admin Web Portal'}
+                    title={lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
                     className="min-w-[96px] max-w-[180px] truncate whitespace-nowrap rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-1.5 text-center text-xs font-semibold text-[#3B6E9C] shadow-2xs transition-colors duration-200 hover:border-[#3B6E9C]/50 hover:bg-[#E0F2FE] cursor-pointer"
                   >
                     {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}

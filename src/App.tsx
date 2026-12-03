@@ -259,6 +259,17 @@ export function App() {
   };
 
   useEffect(() => {
+    if (!supportModalOpen && !legalModalType) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (legalModalType) setLegalModalType(null);
+      else if (supportModalOpen) setSupportModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [supportModalOpen, legalModalType]);
+
+  useEffect(() => {
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   }, [lang]);
 

@@ -1457,12 +1457,12 @@ export function SuppliersTab({
           {searchQuery.length > 0 && (
             <button
               type="button"
-              aria-label="Clear search"
+              aria-label={lang === 'zh' ? '清除搜索' : 'Clear search'}
               onClick={() => {
                 setSearchQuery('');
                 searchInputRef.current?.focus();
               }}
-              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-600 cursor-pointer"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-600 focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1702,9 +1702,29 @@ export function SuppliersTab({
       ) : (
       <div className={filteredSuppliers.length > 0 ? 'mt-1.5 space-y-2.5' : 'mt-4 space-y-2.5'}>
         {filteredSuppliers.length === 0 ? (
-          <p className="py-10 text-center text-sm text-[#64748B]">
-            {s.noSuppliers}
-          </p>
+          mergedSuppliers.length === 0 ? (
+            <p className="py-10 text-center text-sm text-[#64748B]">
+              {s.noSuppliers}
+            </p>
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-[#E2E8F0] bg-white py-10 text-center">
+              <p className="text-sm font-semibold text-[#0F172A]">
+                {lang === 'zh'
+                  ? '没有匹配当前搜索或筛选条件的供应商'
+                  : 'No suppliers match your search or filter'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setBalanceFilter('all');
+                }}
+                className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#3B6E9C] transition hover:border-[#3B6E9C] hover:bg-[#F0F9FF] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
+              >
+                {lang === 'zh' ? '重置筛选' : 'Reset filters'}
+              </button>
+            </div>
+          )
         ) : (
           filteredSuppliers.map((sup) => {
             const rawAccountCode = String(sup.accountCode || '').trim();
@@ -1858,7 +1878,7 @@ export function SuppliersTab({
                       onClick={() => setEditingSupplier(sup)}
                       aria-label={s.editBtn}
                       title={s.editBtn}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-visible rounded-lg p-1.5 leading-none text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-visible rounded-lg p-1.5 leading-none text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
                     >
                       <Pencil className="h-3.5 w-3.5 shrink-0" />
                     </button>
@@ -1874,7 +1894,7 @@ export function SuppliersTab({
                         title={
                           lang === 'zh' ? '合并到其他供应商' : 'Merge supplier'
                         }
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-visible rounded-lg text-[#64748B] transition-colors hover:bg-[#F0F9FF] hover:text-[#3B6E9C] cursor-pointer"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-visible rounded-lg text-[#64748B] transition-colors hover:bg-[#F0F9FF] hover:text-[#3B6E9C] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
                       >
                         <GitMerge
                           className="h-4 w-4 shrink-0 overflow-visible"
@@ -1888,7 +1908,7 @@ export function SuppliersTab({
                       onClick={() => handleDeleteSupplierRow(sup)}
                       title={s.deleteBtn}
                       aria-label={`${s.deleteBtn} ${sup.name}`}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-visible rounded-lg p-1.5 leading-none text-[#64748B] transition-colors hover:bg-rose-50 hover:text-rose-600 cursor-pointer disabled:opacity-50"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-visible rounded-lg p-1.5 leading-none text-[#64748B] transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="h-3.5 w-3.5 shrink-0" />
                     </button>
@@ -1904,7 +1924,7 @@ export function SuppliersTab({
                           [sup.key]: !isExpanded,
                         }))
                       }
-                      className={`relative inline-flex h-7 items-center gap-1.5 overflow-visible whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold text-white transition cursor-pointer ${isExpanded
+                      className={`relative inline-flex h-8 items-center gap-1.5 overflow-visible whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold text-white transition focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer ${isExpanded
                         ? 'border-[#0F1D2E] bg-[#0F1D2E] shadow-xs'
                         : 'border-[#16283D] bg-[#16283D] hover:border-[#1E3A5F] hover:bg-[#1E3A5F]'
                         }`}
@@ -2127,7 +2147,11 @@ export function SuppliersTab({
                                                     e.stopPropagation();
                                                     onEditInvoice(inv);
                                                   }}
-                                                  title="Click to edit status or confirmation #"
+                                                  title={
+                                                    lang === 'zh'
+                                                      ? '点击编辑状态或付款确认号'
+                                                      : 'Click to edit status or confirmation #'
+                                                  }
                                                   className="inline-flex min-w-[68px] items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 transition hover:border-emerald-300 hover:bg-emerald-100 cursor-pointer"
                                                 >
                                                   {statusLabels[inv.status]}
@@ -2158,7 +2182,7 @@ export function SuppliersTab({
                                                     e.stopPropagation();
                                                     onTogglePaidStatus(inv);
                                                   }}
-                                                  className="inline-flex h-7 min-w-[80px] items-center justify-center rounded-md border border-emerald-200 bg-white px-2 text-[10.5px] font-semibold text-emerald-700 transition hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
+                                                  className="inline-flex h-8 min-w-[80px] items-center justify-center rounded-md border border-emerald-200 bg-white px-2 text-[10.5px] font-semibold text-emerald-700 transition hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
                                                 >
                                                   {l.markPaidBtn}
                                                 </button>
@@ -2192,7 +2216,7 @@ export function SuppliersTab({
                                             e.stopPropagation();
                                             onEditInvoice(inv);
                                           }}
-                                          className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11px] font-semibold text-[#475569] transition hover:border-[#0F172A] hover:text-[#0F172A] cursor-pointer"
+                                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11px] font-semibold text-[#475569] transition hover:border-[#0F172A] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
                                         >
                                           <Pencil className="h-3 w-3" />
                                           <span>{l.editBtn}</span>
@@ -2205,7 +2229,7 @@ export function SuppliersTab({
                                             e.stopPropagation();
                                             onViewInvoice(inv);
                                           }}
-                                          className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11px] font-semibold text-[#3B6E9C] transition hover:border-[#3B6E9C] hover:bg-[#F0F9FF] cursor-pointer"
+                                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11px] font-semibold text-[#3B6E9C] transition hover:border-[#3B6E9C] hover:bg-[#F0F9FF] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
                                         >
                                           <Eye className="h-3 w-3" />
                                           <span>{l.viewInvoiceBtn}</span>
@@ -2222,7 +2246,7 @@ export function SuppliersTab({
                                             }));
                                           }}
                                           aria-expanded={isInvExpanded}
-                                          className={`inline-flex h-7 min-w-[54px] items-center justify-between gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition cursor-pointer ${isInvExpanded
+                                          className={`inline-flex h-8 min-w-[54px] items-center justify-between gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer ${isInvExpanded
                                             ? 'border-[#3B6E9C] bg-[#F0F9FF] text-[#3B6E9C]'
                                             : 'border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#3B6E9C] hover:text-[#3B6E9C]'
                                             }`}
@@ -2795,8 +2819,8 @@ export function SuppliersTab({
                       <button
                         type="button"
                         onClick={() => setMergeSearchQuery('')}
-                        aria-label="Clear search"
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[#94A3B8] transition hover:bg-[#E2E8F0] hover:text-[#475569] cursor-pointer"
+                        aria-label={lang === 'zh' ? '清除搜索' : 'Clear search'}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-[#94A3B8] transition hover:bg-[#E2E8F0] hover:text-[#475569] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>

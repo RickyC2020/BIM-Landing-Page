@@ -2486,12 +2486,12 @@ export function AdminDashboard({
                     {searchQuery.length > 0 && (
                       <button
                         type="button"
-                        aria-label="Clear search"
+                        aria-label={lang === 'zh' ? '清除搜索' : 'Clear search'}
                         onClick={() => {
                           setSearchQuery('');
                           searchInputRef.current?.focus();
                         }}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-600 cursor-pointer"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-600 focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -2860,8 +2860,8 @@ export function AdminDashboard({
                   <button
                     type="button"
                     onClick={onCloseProfileModal}
-                    aria-label="Close"
-                    className="shrink-0 rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
+                    aria-label={lang === 'zh' ? '关闭' : 'Close'}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
                   >
                     <X className="h-5 w-5" />
                   </button>
@@ -3049,7 +3049,11 @@ export function AdminDashboard({
                           {isUpdatingStaffCodes && (
                             <Loader2
                               className="h-3 w-3 animate-spin text-[#3B6E9C]"
-                              aria-label="Updating staff access codes"
+                              aria-label={
+                                lang === 'zh'
+                                  ? '正在更新员工访问码'
+                                  : 'Updating staff access codes'
+                              }
                             />
                           )}
                         </div>
@@ -3083,7 +3087,11 @@ export function AdminDashboard({
                       {isUpdatingStaffCodes && (
                         <Loader2
                           className="h-4 w-4 animate-spin text-[#3B6E9C]"
-                          aria-label="Updating staff access codes"
+                          aria-label={
+                            lang === 'zh'
+                              ? '正在更新员工访问码'
+                              : 'Updating staff access codes'
+                          }
                         />
                       )}
                     </div>
@@ -3164,12 +3172,16 @@ export function AdminDashboard({
                                   sc.label && !/^dev-/i.test(sc.label) ? sc.label : '',
                                 );
                               }}
-                              title="Click to rename label"
+                              title={
+                                lang === 'zh'
+                                  ? '点击重命名标签'
+                                  : 'Click to rename label'
+                              }
                               className="group inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-[#475569] transition hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
                             >
                               <span>{formatStaffDeviceLabel(sc)}</span>
                               <span className="text-[10px] text-[#94A3B8] opacity-0 transition group-hover:opacity-100">
-                                Edit
+                                {lang === 'zh' ? '编辑' : 'Edit'}
                               </span>
                             </button>
                           )}
@@ -3250,8 +3262,8 @@ export function AdminDashboard({
                 type="button"
                 disabled={savingConfirmPaid}
                 onClick={() => setConfirmPaidInvoice(null)}
-                className="rounded-lg p-1.5 text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
-                aria-label="Close modal"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
+                aria-label={lang === 'zh' ? '关闭弹窗' : 'Close modal'}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -3359,8 +3371,8 @@ export function AdminDashboard({
                 type="button"
                 disabled={savingStatusModal}
                 onClick={() => setStatusModalInvoice(null)}
-                className="rounded-lg p-1.5 text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
-                aria-label="Close modal"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
+                aria-label={lang === 'zh' ? '关闭弹窗' : 'Close modal'}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -3490,8 +3502,8 @@ export function AdminDashboard({
                 type="button"
                 disabled={deletingInvoiceSaving}
                 onClick={() => setDeletingInvoice(null)}
-                aria-label="Close"
-                className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
+                aria-label={lang === 'zh' ? '关闭' : 'Close'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>

@@ -392,7 +392,7 @@ export const translations: Record<Language, TranslationContent> = {
       badge: 'Built for Retail & Wholesale Stores',
       title: 'Snap Your Supplier Invoices. Stay on Top of Bills & Price Changes.',
       subtitle:
-        'Stop digging through stacks of paper receipts or missing hidden supplier price hikes. Snap an invoice on mobile or drag and drop images and PDF receipts in the Admin Web Portal to record every item, track due dates, and reorder on WhatsApp—synced across iPhone, iPad, Android, and Web.',
+        'Stop digging through stacks of paper receipts or missing hidden supplier price hikes. Snap an invoice on mobile or drag and drop images and PDF receipts in the Web Portal to record every item, track due dates, and reorder on WhatsApp—synced across iPhone, iPad, Android, and Web.',
       primaryCta: 'Get Early Access',
       secondaryCta: 'See how it works',
       availability: 'iPhone, iPad, Android & Web Portal',
@@ -446,7 +446,7 @@ export const translations: Record<Language, TranslationContent> = {
           id: 'scanning',
           title: 'Scan on Mobile or Upload Images & PDFs on Web',
           description:
-            'Snap a paper receipt on mobile or drag and drop image and PDF utility receipts into the Admin Web Portal. Auto Scan reads supplier names, line items, prices, and taxes—or choose manual entry anytime.',
+            'Snap a paper receipt on mobile or drag and drop image and PDF utility receipts into the Web Portal. Auto Scan reads supplier names, line items, prices, and taxes—or choose manual entry anytime.',
           highlights: ['Mobile & Web drag-and-drop', 'Image & PDF receipts', 'Auto Scan or manual entry'],
         },
         {
@@ -474,7 +474,7 @@ export const translations: Record<Language, TranslationContent> = {
           id: 'sync',
           title: 'Real-Time Sync Across Mobile, Tablet & Web Portal',
           description:
-            'Administrators manage the full ledger, PDF/image uploads, settings, and supplier prices on mobile or the Admin Web Portal, while staff join with an Admin-issued code for focused scan-and-save access.',
+            'Administrators manage the full ledger, PDF/image uploads, settings, and supplier prices on mobile or the Web Portal, while staff join with an Admin-issued code for focused scan-and-save access.',
           highlights: ['Mobile + Web Portal sync', '1 Admin + Staff Codes', 'Focused scan-and-save view'],
         },
         {
@@ -600,7 +600,7 @@ export const translations: Record<Language, TranslationContent> = {
           id: 'sync',
           question: 'Can I scan on my phone and upload or manage invoices on the Web Portal?',
           answer:
-            'Yes! Everything you scan on mobile or upload in the Admin Web Portal syncs instantly via the cloud. You can drag and drop receipt photos or PDF utility bills on the web, sort by Invoice Date or Date Added, edit or delete entries, and export PDF or CSV statements anytime.',
+            'Yes! Everything you scan on mobile or upload in the Web Portal syncs instantly via the cloud. You can drag and drop receipt photos or PDF utility bills on the web, sort by Invoice Date or Date Added, edit or delete entries, and export PDF or CSV statements anytime.',
         },
         {
           id: 'scan-quota',
@@ -630,7 +630,7 @@ export const translations: Record<Language, TranslationContent> = {
           id: 'bilingual-staff',
           question: 'Can my staff use English while I check the app in Chinese?',
           answer:
-            'Yes! Anyone on your team can switch between English and Simplified Chinese (简体中文) with one tap—across both the mobile app and the Admin Web Portal—without changing or duplicating any saved invoices.',
+            'Yes! Anyone on your team can switch between English and Simplified Chinese (简体中文) with one tap—across both the mobile app and the Web Portal—without changing or duplicating any saved invoices.',
         },
       ],
     },
