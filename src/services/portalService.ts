@@ -2494,6 +2494,20 @@ export async function fetchStoreDashboardData(
   );
   const limits = TIER_LIMITS[tier];
 
+  if (auth.currentUser?.uid === uid && !auth.currentUser?.isAnonymous) {
+    setDoc(
+      doc(db, 'users', uid, 'public', 'limits'),
+      {
+        subscriptionTier: tier,
+        tier,
+        maxTotalDevices: limits.maxTotalDevices,
+        maxStaffCodes: limits.maxStaffCodes,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ).catch(() => {});
+  }
+
   const settingsData = settingsSnap?.exists() ? settingsSnap.data() || {} : {};
   const resolvedBusinessName = resolveStoreNameFromProfile(
     settingsData,

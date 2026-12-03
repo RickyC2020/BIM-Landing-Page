@@ -10,3 +10,5 @@ dist
 .env.local
 .env.*.local
 .DS_Store
+firestore-debug.log
+firestore-debug.log

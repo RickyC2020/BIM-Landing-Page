@@ -130,6 +130,18 @@ async function syncUserSubscriptionIdempotent(params: {
       { merge: true },
     );
 
+    tx.set(
+      userRef.collection('public').doc('limits'),
+      {
+        subscriptionTier: effectiveTier,
+        tier: effectiveTier,
+        maxTotalDevices: spec.maxTotalDevices,
+        maxStaffCodes: spec.maxStaffCodes,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+
     return 'applied';
   });
 }
