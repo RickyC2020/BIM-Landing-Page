@@ -25,6 +25,7 @@ import { Navbar } from './components/Navbar';
 import { HeroPreviewCard } from './components/HeroPreviewCard';
 import { FeaturesSection } from './components/FeaturesSection';
 import { PricingSection, type BillingCycle } from './components/PricingSection';
+import { LegalDocumentPage } from './components/LegalDocumentPage';
 import { RefundPolicyPage } from './components/RefundPolicyPage';
 import { InvoiceComparisonSlider } from './components/InvoiceComparisonSlider';
 import { WorkflowStrip } from './components/WorkflowStrip';
@@ -309,27 +310,35 @@ export function App() {
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   }, [lang]);
 
-  const [isRefundPolicyRoute, setIsRefundPolicyRoute] = useState(() => {
+  type LegalRoute = 'refund-policy' | 'privacy' | 'terms' | null;
+
+  const parseLegalRoute = (pathname: string): LegalRoute => {
+    const clean = pathname.replace(/\/+$/, '');
+    if (clean === '/refund-policy') return 'refund-policy';
+    if (clean === '/privacy') return 'privacy';
+    if (clean === '/terms') return 'terms';
+    return null;
+  };
+
+  const [activeLegalRoute, setActiveLegalRoute] = useState<LegalRoute>(() => {
     try {
-      return window.location.pathname.replace(/\/+$/, '') === '/refund-policy';
+      return parseLegalRoute(window.location.pathname);
     } catch {
-      return false;
+      return null;
     }
   });
 
   useEffect(() => {
     const onPopState = () => {
       try {
-        setIsRefundPolicyRoute(
-          window.location.pathname.replace(/\/+$/, '') === '/refund-policy',
-        );
+        setActiveLegalRoute(parseLegalRoute(window.location.pathname));
       } catch {
-        setIsRefundPolicyRoute(false);
+        setActiveLegalRoute(null);
       }
     };
     const onHashChange = () => {
-      if (window.location.pathname.replace(/\/+$/, '') === '/refund-policy' && window.location.hash) {
-        setIsRefundPolicyRoute(false);
+      if (parseLegalRoute(window.location.pathname) && window.location.hash) {
+        setActiveLegalRoute(null);
         try {
           window.history.replaceState({}, '', `/${window.location.hash}`);
         } catch {
@@ -345,12 +354,13 @@ export function App() {
     };
   }, []);
 
-  const navigateToRefundPolicy = () => {
+  const navigateToLegalRoute = (route: Exclude<LegalRoute, null>) => {
     setShowDashboard(false);
-    setIsRefundPolicyRoute(true);
+    setActiveLegalRoute(route);
     try {
-      if (window.location.pathname !== '/refund-policy') {
-        window.history.pushState({}, '', '/refund-policy');
+      const targetPath = `/${route}`;
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch {
@@ -359,7 +369,7 @@ export function App() {
   };
 
   const navigateHome = () => {
-    setIsRefundPolicyRoute(false);
+    setActiveLegalRoute(null);
     try {
       if (window.location.pathname !== '/') {
         window.history.pushState({}, '', '/');
@@ -529,25 +539,31 @@ export function App() {
               <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 text-xs text-[#64748B] sm:px-6 lg:px-8">
                 <p>{t.footer.copyright}</p>
                 <div className="flex flex-wrap items-center gap-5 font-medium text-[#475569]">
-                  <button
-                    type="button"
-                    onClick={() => setLegalModalType('privacy')}
-                    className="transition hover:text-[#3B6E9C] cursor-pointer"
+                  <a
+                    href="/privacy"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToLegalRoute('privacy');
+                    }}
+                    className="transition hover:text-[#3B6E9C]"
                   >
                     {lang === 'zh' ? t.nav.privacy : 'Privacy Policy'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLegalModalType('terms')}
-                    className="transition hover:text-[#3B6E9C] cursor-pointer"
+                  </a>
+                  <a
+                    href="/terms"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToLegalRoute('terms');
+                    }}
+                    className="transition hover:text-[#3B6E9C]"
                   >
                     {lang === 'zh' ? t.nav.terms : 'Terms of Service'}
-                  </button>
+                  </a>
                   <a
                     href="/refund-policy"
                     onClick={(e) => {
                       e.preventDefault();
-                      navigateToRefundPolicy();
+                      navigateToLegalRoute('refund-policy');
                     }}
                     className="transition hover:text-[#3B6E9C]"
                   >
@@ -564,8 +580,15 @@ export function App() {
               </div>
             </footer>
           </Suspense>
-        ) : isRefundPolicyRoute ? (
+        ) : activeLegalRoute === 'refund-policy' ? (
           <RefundPolicyPage lang={lang} onBackHome={navigateHome} />
+        ) : activeLegalRoute === 'privacy' || activeLegalRoute === 'terms' ? (
+          <LegalDocumentPage
+            type={activeLegalRoute}
+            t={t}
+            lang={lang}
+            onBackHome={navigateHome}
+          />
         ) : (
           <>
             {/* Hero Section */}
@@ -693,29 +716,35 @@ export function App() {
                   </h3>
                   <ul className="mt-3 space-y-2.5 text-sm text-[#64748B]">
                     <li>
-                      <button
-                        type="button"
-                        onClick={() => setLegalModalType('privacy')}
-                        className="text-left transition-colors hover:text-[#3B6E9C] cursor-pointer"
+                      <a
+                        href="/privacy"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigateToLegalRoute('privacy');
+                        }}
+                        className="transition-colors hover:text-[#3B6E9C]"
                       >
                         {lang === 'zh' ? t.nav.privacy : 'Privacy Policy'}
-                      </button>
+                      </a>
                     </li>
                     <li>
-                      <button
-                        type="button"
-                        onClick={() => setLegalModalType('terms')}
-                        className="text-left transition-colors hover:text-[#3B6E9C] cursor-pointer"
+                      <a
+                        href="/terms"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigateToLegalRoute('terms');
+                        }}
+                        className="transition-colors hover:text-[#3B6E9C]"
                       >
                         {lang === 'zh' ? t.nav.terms : 'Terms of Service'}
-                      </button>
+                      </a>
                     </li>
                     <li>
                       <a
                         href="/refund-policy"
                         onClick={(e) => {
                           e.preventDefault();
-                          navigateToRefundPolicy();
+                          navigateToLegalRoute('refund-policy');
                         }}
                         className="transition-colors hover:text-[#3B6E9C]"
                       >

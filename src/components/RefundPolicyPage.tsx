@@ -33,7 +33,7 @@ export function RefundPolicyPage({ lang, onBackHome }: RefundPolicyPageProps) {
               <h1 className="text-xl font-extrabold tracking-tight text-[#0F172A] sm:text-2xl">
                 {isZh
                   ? '退款政策 — 商业发票管家 (BIM)'
-                  : 'Refund Policy — Business Invoice Manager (BIM)'}
+                  : 'Refund Policy'}
               </h1>
             </div>
           </div>
@@ -47,35 +47,54 @@ export function RefundPolicyPage({ lang, onBackHome }: RefundPolicyPageProps) {
           <div className="mt-6 space-y-6 border-t border-[#E2E8F0] pt-6 text-sm leading-relaxed text-[#334155]">
             <section>
               <h2 className="text-base font-bold text-[#0F172A]">
-                {isZh ? '1. 付款处理与记录商户 (Merchant of Record)' : '1. Merchant of Record'}
+                {isZh ? '1. 记录商户 (Merchant of Record)' : '1. Merchant of Record'}
               </h2>
               <p className="mt-2">
                 {isZh
-                  ? 'Business Invoice Manager (BIM) 的所有网页端订单、发票与订阅扣款均由我们的官方记录商户 Paddle.com 负责处理与结算。'
-                  : 'Paddle.com acts as the Merchant of Record for all Business Invoice Manager (BIM) web orders, tax handling, and recurring subscriptions.'}
+                  ? 'Business Invoice Manager (BIM) 的所有付费订阅与交易均由我们的在线授权经销商与记录商户 Paddle.com 负责处理。Paddle 负责所有订单的支付处理、开票、本地货币换算以及适用的销售税或增值税（VAT）。'
+                  : 'All paid subscriptions and transactions for Business Invoice Manager (BIM) are processed by our online reseller and Merchant of Record, Paddle.com. Paddle handles payment processing, invoicing, local currency conversion, and applicable sales tax or VAT for all orders.'}
               </p>
             </section>
 
             <section>
               <h2 className="text-base font-bold text-[#0F172A]">
-                {isZh ? '2. 14 天全额退款保证' : '2. 14-Day Full Refund Window'}
+                {isZh
+                  ? '2. 14 天退款保证（首次订阅）'
+                  : '2. 14-Day Money-Back Guarantee (New Subscriptions)'}
               </h2>
               <p className="mt-2">
                 {isZh
-                  ? '首次购买任何 BIM 付费订阅方案的客户，在购买后 14 个自然日内可申请全额退款，无需繁琐手续。'
-                  : 'Customers receive a 14-day full refund window on initial subscription purchases from the date of the original transaction.'}
+                  ? '我们为您的首次订阅购买提供 14 天退款窗口。如果您在首次付款后的 14 个自然日内因任何原因对 Business Invoice Manager 不满意，均可申请全额退款。'
+                  : 'We offer a 14-day refund window on your initial subscription purchase. If you are not satisfied with Business Invoice Manager for any reason within 14 calendar days of your first payment, you may request a full refund.'}
               </p>
             </section>
 
             <section>
               <h2 className="text-base font-bold text-[#0F172A]">
-                {isZh ? '3. 自动续费与取消规则' : '3. Automatic Renewals & Cancellations'}
+                {isZh ? '3. 订阅续费与取消' : '3. Subscription Renewals & Cancellations'}
               </h2>
               <p className="mt-2">
                 {isZh
-                  ? '订阅将按月度（或年度）周期自动续费，直至您通过账单管理门户主动取消。取消后，您的订阅权限将保持有效至当前计费周期结束。续费扣款一旦处理通常不予退款，但若您在意外自动续费后 48 小时内联系我们，或当地法律另有强制规定，我们将为您酌情处理。'
-                  : 'Subscriptions renew automatically on a monthly (or yearly) cycle until canceled via the billing portal. When canceled, your plan remains active through the end of the current billing period. Renewal charges are non-refundable once processed unless reported within 48 hours of an accidental renewal or required by applicable law.'}
+                  ? '付费方案（包括 Real Plan、Shop Pro 以及 Wholesale & Multi-Store）将按月度周期自动循环扣费，除非您在续费日期前主动取消。'
+                  : 'Paid plans (including Real Plan, Shop Pro, and Wholesale & Multi-Store) bill automatically on a recurring monthly cycle unless canceled before your renewal date.'}
               </p>
+              <ul className="mt-2 list-disc space-y-1.5 pl-5">
+                <li>
+                  {isZh
+                    ? '您可以随时通过您的账户账单门户取消订阅。'
+                    : 'You may cancel your subscription at any time from your account billing portal.'}
+                </li>
+                <li>
+                  {isZh
+                    ? '取消后，系统将不再向您扣费，您的付费方案功能与扫描额度将保持有效，直至当前计费周期结束。'
+                    : 'When you cancel, you will not be charged again, and your paid tier features and scan limits will remain active until the end of your current billing period.'}
+                </li>
+                <li>
+                  {isZh
+                    ? '由于您可随时在续费前取消，已处理的月度自动续费款项通常不予退款；但若适用消费者法律另有要求，或您在扣款后 48 小时内报告误续费，我们将为您处理。'
+                    : 'Because you can cancel at any time prior to renewal, recurring monthly renewal payments are generally non-refundable once processed, except where required by applicable consumer law or if an accidental renewal is reported within 48 hours of the charge.'}
+                </li>
+              </ul>
             </section>
 
             <section>
@@ -83,9 +102,48 @@ export function RefundPolicyPage({ lang, onBackHome }: RefundPolicyPageProps) {
                 {isZh ? '4. 如何申请退款' : '4. How to Request a Refund'}
               </h2>
               <p className="mt-2">
+                {isZh ? '如需申请符合条件的退款：' : 'To request an eligible refund:'}
+              </p>
+              <ul className="mt-2 list-disc space-y-1.5 pl-5">
+                <li>
+                  {isZh ? (
+                    <>
+                      使用您 Paddle 邮件收据中的订单管理链接（或访问{' '}
+                      <a
+                        href="https://paddle.net/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-[#3B6E9C] hover:underline"
+                      >
+                        paddle.net
+                      </a>
+                      ）直接向 Paddle 提交退款申请，或
+                    </>
+                  ) : (
+                    <>
+                      Use the order management link in your Paddle email receipt (or visit{' '}
+                      <a
+                        href="https://paddle.net/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-[#3B6E9C] hover:underline"
+                      >
+                        paddle.net
+                      </a>
+                      ) to submit a refund request directly with Paddle, or
+                    </>
+                  )}
+                </li>
+                <li>
+                  {isZh
+                    ? '发送邮件至我们的客服团队，并提供您注册 BIM 账号所使用的电子邮箱以及您的 Paddle 订单/交易编号。'
+                    : 'Email our support team with the email address registered to your BIM account and your Paddle Order/Transaction ID.'}
+                </li>
+              </ul>
+              <p className="mt-3">
                 {isZh
-                  ? '您可以通过 Paddle 订单门户（paddle.net）直接提交退款申请，或发送邮件至 support@biminvoice.com 并附上您的注册邮箱与 Paddle 订单/交易编号。经核准的退款将在 5–10 个工作日内原路退回至您的原支付方式。'
-                  : 'You may request a refund directly through Paddle’s order portal (paddle.net) or by emailing BIM support with your registered account email and Paddle Order/Transaction ID. Approved refunds are processed back to your original payment method within 5–10 business days.'}
+                  ? '经核准的退款将由 Paddle 原路退回至您的原支付方式，具体到账时间视您的银行或发卡机构而定，通常需要 5 至 10 个工作日。'
+                  : 'Approved refunds are issued by Paddle back to your original payment method and typically appear on your statement within 5 to 10 business days, depending on your bank or card issuer.'}
               </p>
               <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5 text-xs font-semibold text-[#0F172A]">
                 <Mail className="h-4 w-4 text-[#3B6E9C]" />
@@ -97,7 +155,7 @@ export function RefundPolicyPage({ lang, onBackHome }: RefundPolicyPageProps) {
                 </a>
                 <span className="text-[#94A3B8]">·</span>
                 <a
-                  href="https://paddle.net"
+                  href="https://paddle.net/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-[#3B6E9C] hover:underline"
