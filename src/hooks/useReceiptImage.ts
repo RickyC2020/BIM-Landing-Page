@@ -38,18 +38,24 @@ export function useReceiptImage(
 
   const slowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const rawCandidates = [
+    invoice?.imageUrl,
+    Array.isArray(invoice?.imageUrls) ? invoice?.imageUrls[0] : '',
+  ];
   const firstImageUrl =
-    String(
-      invoice?.imageUrl ||
-        (Array.isArray(invoice?.imageUrls) ? invoice.imageUrls[0] : '') ||
-        '',
-    ).trim();
+    rawCandidates
+      .map((u) => String(u || '').trim())
+      .find((u) => /^https?:\/\//i.test(u) || /^gs:\/\//i.test(u)) || '';
   const invoiceKey = invoice
     ? `${invoice.id}:${firstImageUrl}:${invoice.storagePath || ''}`
     : '';
   const hasStoredImage = Boolean(
     invoice &&
-      (firstImageUrl || String(invoice.storagePath || '').trim()),
+      (firstImageUrl ||
+        String(invoice.storagePath || '').trim() ||
+        invoice.duplicatedFromInvoiceId ||
+        invoice.isDuplicatedImageRef ||
+        invoice.isDuplicate),
   );
 
   const clearSlowTimer = useCallback(() => {

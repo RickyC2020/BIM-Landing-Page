@@ -88,6 +88,7 @@ export interface InvoiceRecord {
   total: number;
   taxAmount: number;
   currency: string;
+  ownerUid?: string | null;
   imageUrl: string | null;
   imageUrls?: string[];
   storagePath: string | null;
@@ -818,6 +819,7 @@ function hydrateSummaryReceiptRecord(
       total: Number.isFinite(totalNum) ? totalNum : 0,
       taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
       currency: String(data.currency || defaultCurrency),
+      ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
       imageUrl: directUrl,
       ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
       storagePath,
@@ -2855,6 +2857,7 @@ export async function fetchStoreDashboardData(
         total: Number.isFinite(totalNum) ? totalNum : 0,
         taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
         currency: String(data.currency || settings.currency || 'JMD'),
+        ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
         imageUrl: directUrl,
         ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
         storagePath,
@@ -4611,6 +4614,154 @@ function appendCacheBust(url: string, cacheBust?: number): string {
   return `${url}${sep}_r=${cacheBust}`;
 }
 
+function isRemoteOrStorageUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return /^https?:\/\//i.test(trimmed) || /^gs:\/\//i.test(trimmed);
+}
+
+async function resolveAndBackfillDuplicateImage(
+  invoice: InvoiceRecord,
+  cacheBust?: number,
+): Promise<string | null> {
+  const ownerUid = String(invoice.ownerUid || '').trim();
+  const dupFromId = String(invoice.duplicatedFromInvoiceId || '').trim();
+  const normSup = String(invoice.supplier || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+  const normInvNo = String(invoice.invoiceNumber || '').trim();
+  const targetTotal = Number(invoice.total);
+
+  let sourceDocId = '';
+  let sourceData: Record<string, unknown> | null = null;
+
+  if (dupFromId) {
+    const candidateRefs = [
+      ...(ownerUid ? [doc(db, 'users', ownerUid, 'invoices', dupFromId)] : []),
+      doc(db, 'receipts', dupFromId),
+    ];
+    for (const cRef of candidateRefs) {
+      const snap = await getDoc(cRef).catch(() => null);
+      if (snap && snap.exists()) {
+        const d = snap.data() as Record<string, unknown>;
+        if (!d.deleted && !d.isDeleted) {
+          sourceDocId = snap.id;
+          sourceData = d;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!sourceData && ownerUid && normInvNo && normInvNo !== '—') {
+    const [scopedSnap, rootSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'users', ownerUid, 'invoices'),
+          where('invoiceNumber', '==', normInvNo),
+          limit(10),
+        ),
+      ).catch(() => null),
+      getDocs(
+        query(
+          collection(db, 'receipts'),
+          where('uid', '==', ownerUid),
+          where('invoiceNumber', '==', normInvNo),
+          limit(10),
+        ),
+      ).catch(() => null),
+    ]);
+    const candidates = [
+      ...(scopedSnap?.docs || []),
+      ...(rootSnap?.docs || []),
+    ];
+    for (const d of candidates) {
+      if (d.id === invoice.id) continue;
+      const raw = (d.data() || {}) as Record<string, unknown>;
+      if (raw.deleted || raw.isDeleted) continue;
+      const candSup = String(
+        raw.companyName || raw.supplier || raw.supplierName || raw.storeName || '',
+      )
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+      const candTotal = Number(raw.adjustedTotal ?? raw.total ?? raw.grandTotal ?? 0);
+      if (
+        normSup &&
+        candSup === normSup &&
+        Number.isFinite(targetTotal) &&
+        Math.abs(candTotal - targetTotal) <= 0.02
+      ) {
+        const hasCloud =
+          isRemoteOrStorageUrl(raw.imageUrl) ||
+          (Array.isArray(raw.imageUrls) && raw.imageUrls.some((u) => isRemoteOrStorageUrl(u))) ||
+          (typeof raw.storagePath === 'string' && raw.storagePath.trim().length > 0);
+        if (hasCloud) {
+          sourceDocId = d.id;
+          sourceData = raw;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!sourceData) return null;
+
+  const srcImageUrls = Array.isArray(sourceData.imageUrls)
+    ? sourceData.imageUrls.filter((u): u is string => isRemoteOrStorageUrl(u))
+    : [];
+  const srcImageUrl = isRemoteOrStorageUrl(sourceData.imageUrl)
+    ? sourceData.imageUrl.trim()
+    : srcImageUrls[0] || '';
+  const srcStoragePath =
+    typeof sourceData.storagePath === 'string' && sourceData.storagePath.trim()
+      ? sourceData.storagePath.trim()
+      : '';
+
+  let resolvedUrl: string | null = null;
+  if (srcImageUrl && /^https?:\/\//i.test(srcImageUrl)) {
+    resolvedUrl = srcImageUrl;
+  } else if (srcStoragePath) {
+    try {
+      resolvedUrl = await getDownloadURL(ref(storage, srcStoragePath));
+    } catch {
+      resolvedUrl = null;
+    }
+  } else if (srcImageUrl && /^gs:\/\//i.test(srcImageUrl)) {
+    try {
+      resolvedUrl = await getDownloadURL(ref(storage, srcImageUrl));
+    } catch {
+      resolvedUrl = null;
+    }
+  }
+
+  if (!resolvedUrl) return null;
+
+  const effectiveUrls =
+    srcImageUrls.length > 0 ? srcImageUrls : [resolvedUrl];
+  const backfillPatch: Record<string, unknown> = {
+    imageUrl: resolvedUrl,
+    imageUrls: effectiveUrls,
+    ...(srcStoragePath ? { storagePath: srcStoragePath } : {}),
+    imageSynced: true,
+    isDuplicatedImageRef: true,
+    ...(sourceDocId ? { duplicatedFromInvoiceId: sourceDocId } : {}),
+  };
+
+  if (invoice.id) {
+    void updateDoc(doc(db, 'receipts', invoice.id), backfillPatch).catch(() => {});
+    if (ownerUid) {
+      void updateDoc(
+        doc(db, 'users', ownerUid, 'invoices', invoice.id),
+        backfillPatch,
+      ).catch(() => {});
+    }
+  }
+
+  return appendCacheBust(resolvedUrl, cacheBust);
+}
+
 export async function resolveInvoiceImageUrl(
   invoice: InvoiceRecord,
   options?: { preferStoragePath?: boolean; cacheBust?: number },
@@ -4627,12 +4778,12 @@ export async function resolveInvoiceImageUrl(
     }
   }
 
-  if (invoice.imageUrl) {
+  if (invoice.imageUrl && isRemoteOrStorageUrl(invoice.imageUrl)) {
     const rawUrl = invoice.imageUrl.trim();
-    if (rawUrl.startsWith('http')) {
+    if (/^https?:\/\//i.test(rawUrl)) {
       return appendCacheBust(rawUrl, cacheBust);
     }
-    if (rawUrl.startsWith('gs://')) {
+    if (/^gs:\/\//i.test(rawUrl)) {
       try {
         const resolved = await getDownloadURL(ref(storage, rawUrl));
         return appendCacheBust(resolved, cacheBust);
@@ -4644,10 +4795,10 @@ export async function resolveInvoiceImageUrl(
 
   if (Array.isArray(invoice.imageUrls) && invoice.imageUrls.length > 0) {
     const firstUrl = String(invoice.imageUrls[0] || '').trim();
-    if (firstUrl.startsWith('http')) {
+    if (/^https?:\/\//i.test(firstUrl)) {
       return appendCacheBust(firstUrl, cacheBust);
     }
-    if (firstUrl.startsWith('gs://')) {
+    if (/^gs:\/\//i.test(firstUrl)) {
       try {
         const resolved = await getDownloadURL(ref(storage, firstUrl));
         return appendCacheBust(resolved, cacheBust);
@@ -4662,8 +4813,16 @@ export async function resolveInvoiceImageUrl(
       const resolved = await getDownloadURL(ref(storage, invoice.storagePath));
       return appendCacheBust(resolved, cacheBust);
     } catch {
-      return null;
+      // Fall through to sibling/source lookup
     }
+  }
+
+  if (
+    invoice.duplicatedFromInvoiceId ||
+    invoice.isDuplicatedImageRef ||
+    invoice.isDuplicate
+  ) {
+    return resolveAndBackfillDuplicateImage(invoice, cacheBust);
   }
 
   return null;
@@ -4739,10 +4898,12 @@ export async function createInvoiceRecord(
         : cleanDate;
 
   const cleanImageUrls = Array.isArray(payload.imageUrls)
-    ? payload.imageUrls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+    ? payload.imageUrls.filter((u): u is string => isRemoteOrStorageUrl(u))
     : [];
-  const cleanImageUrl =
-    String(payload.imageUrl || cleanImageUrls[0] || '').trim();
+  const rawPrimaryUrl = String(payload.imageUrl || '').trim();
+  const cleanImageUrl = isRemoteOrStorageUrl(rawPrimaryUrl)
+    ? rawPrimaryUrl
+    : cleanImageUrls[0] || '';
   const effectiveImageUrls =
     cleanImageUrls.length > 0
       ? cleanImageUrls
@@ -5251,6 +5412,7 @@ export function subscribeToStoreReceipts(
           total: Number.isFinite(totalNum) ? totalNum : 0,
           taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
           currency: String(data.currency || defaultCurrency),
+          ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
           imageUrl: directUrl,
           ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
           storagePath,
