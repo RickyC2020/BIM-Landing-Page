@@ -24,3 +24,7 @@ These invariants are mandatory for all edits across **BIM-Landing-Page** (Web) a
    - Never trust stale persisted `isDuplicate` flags in Firestore alone—always compute duplicate status dynamically from the deduplicated canonical invoice set.
    - Two invoices with **distinct, non-empty invoice numbers** are NEVER duplicates regardless of matching supplier, date, or dollar amount.
    - Only flag a user-facing duplicate when: (a) `canonicalSupplier` and normalized `invoiceNumber` both match across two distinct records, or (b) at least one record lacks an `invoiceNumber` and `canonicalSupplier + invoiceDate + exactTotalAmount` all match.
+
+7. **Reactive, Non-Blocking Forecasting, Price Hike & Check Price Pipeline:**
+   - Reorder Forecasting (`computeReorderForecast`), Price Hike detection, and Check Price SKU lookups must derive reactively via `useMemo` from the deduplicated canonical invoice state on every invoice or line-item add, edit, status change, or delete—never from stale cached item prices or un-updated secondary invoice lists.
+   - Invoice save/edit handlers must update canonical in-memory state and invalidate/update local caches immediately, while secondary mirror writes and store stats delta updates run asynchronously in the background without blocking save UI responsiveness.

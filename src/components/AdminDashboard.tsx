@@ -1906,6 +1906,15 @@ export function AdminDashboard({
         }
         : prev,
     );
+    setOlderInvoices((prev) =>
+      prev.map((item) => (item.id === updated.id ? updated : item)),
+    );
+    setAllAlertInvoices((prev) =>
+      prev.map((item) => (item.id === updated.id ? updated : item)),
+    );
+    setOpenUnpaidInvoices((prev) =>
+      prev.map((item) => (item.id === updated.id ? updated : item)),
+    );
     setSelectedInvoice((prev) => (prev?.id === updated.id ? updated : prev));
   };
 
@@ -1918,6 +1927,10 @@ export function AdminDashboard({
         invoices: [created, ...withoutDup],
       };
     });
+    setAllAlertInvoices((prev) => [
+      created,
+      ...prev.filter((item) => item.id !== created.id),
+    ]);
   };
 
   const tier: PlanTier = normalizePlanTier(data?.tier ?? cachedTier);
@@ -3572,6 +3585,10 @@ export function AdminDashboard({
                 suppliers: nextSuppliers,
               };
             });
+            setAllAlertInvoices((prev) => [
+              created,
+              ...prev.filter((it) => it.id !== created.id),
+            ]);
           }}
         />
       </Suspense>

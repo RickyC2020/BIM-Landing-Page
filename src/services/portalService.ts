@@ -5775,6 +5775,12 @@ export async function updateInvoiceRecord(
       prevRaw?.adminUid ||
       '',
   ).trim();
+  if (resolvedUid) {
+    void updateDoc(
+      doc(db, 'users', resolvedUid, 'invoices', invoiceId),
+      updatePatch,
+    ).catch(() => {});
+  }
   if (resolvedUid && prevRaw) {
     const nextMarkup =
       payload.markupPercent !== undefined &&
