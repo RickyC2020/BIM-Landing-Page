@@ -278,7 +278,6 @@ export function App() {
         activePortalTab={activePortalTab}
         onSelectPortalTab={setActivePortalTab}
         onOpenPortalSupport={() => setSupportModalOpen(true)}
-        onOpenLegal={(type) => setLegalModalType(type)}
         onOpenProfileModal={() => setProfileModalOpen(true)}
         onRefreshPortal={() => setPortalRefreshKey((k) => k + 1)}
         isPortalRefreshing={portalRefreshing}
@@ -395,24 +394,94 @@ export function App() {
       {!(authUser && showDashboard) && (
         <footer className="border-t border-[#E2E8F0] bg-white py-12">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="min-w-0 max-w-xl">
-              <div className="flex items-center">
-                <img
-                  src="/bim-ledger-logo.jpg"
-                  alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
-                  className="h-9 w-auto shrink-0 object-contain"
-                />
+            <div className="flex flex-col gap-10 lg:flex-row lg:items-start lg:justify-between">
+              <div className="min-w-0 max-w-md">
+                <div className="flex items-center">
+                  <img
+                    src="/bim-ledger-logo.jpg"
+                    alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
+                    className="h-9 w-auto shrink-0 object-contain"
+                  />
+                </div>
+                <p className="mt-3 max-w-md text-sm leading-relaxed text-[#64748B]">
+                  {t.footer.description}
+                </p>
+                <div className="mt-4">
+                  <StoreBadges
+                    lang={lang}
+                    appStoreUrl={APP_STORE_URL}
+                    googlePlayUrl={GOOGLE_PLAY_URL}
+                    onFallbackClick={handleOpenEarlyAccess}
+                  />
+                </div>
               </div>
-              <p className="mt-3 max-w-md text-sm leading-relaxed text-[#64748B]">
-                {t.footer.description}
-              </p>
-              <div className="mt-4">
-                <StoreBadges
-                  lang={lang}
-                  appStoreUrl={APP_STORE_URL}
-                  googlePlayUrl={GOOGLE_PLAY_URL}
-                  onFallbackClick={handleOpenEarlyAccess}
-                />
+
+              <div className="grid grid-cols-2 gap-8 sm:gap-14 lg:pt-1">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                    {lang === 'zh' ? '产品功能' : 'Product'}
+                  </h3>
+                  <ul className="mt-3 space-y-2.5 text-sm text-[#64748B]">
+                    <li>
+                      <a
+                        href="#features"
+                        className="transition-colors hover:text-[#3B6E9C]"
+                      >
+                        {t.nav.features}
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        href="#pricing"
+                        className="transition-colors hover:text-[#3B6E9C]"
+                      >
+                        {t.nav.pricing}
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        href="#support"
+                        className="transition-colors hover:text-[#3B6E9C]"
+                      >
+                        {t.nav.support}
+                      </a>
+                    </li>
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                    {lang === 'zh' ? '法律与支持' : 'Legal & Support'}
+                  </h3>
+                  <ul className="mt-3 space-y-2.5 text-sm text-[#64748B]">
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalType('privacy')}
+                        className="text-left transition-colors hover:text-[#3B6E9C] cursor-pointer"
+                      >
+                        {lang === 'zh' ? t.nav.privacy : 'Privacy Policy'}
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalType('terms')}
+                        className="text-left transition-colors hover:text-[#3B6E9C] cursor-pointer"
+                      >
+                        {lang === 'zh' ? t.nav.terms : 'Terms of Service'}
+                      </button>
+                    </li>
+                    <li>
+                      <a
+                        href="mailto:support@biminvoice.com"
+                        className="transition-colors hover:text-[#3B6E9C]"
+                      >
+                        support@biminvoice.com
+                      </a>
+                    </li>
+                  </ul>
+                </div>
               </div>
             </div>
 

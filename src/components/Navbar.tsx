@@ -18,7 +18,6 @@ interface NavbarProps {
   activePortalTab?: 'ledger' | 'suppliers';
   onSelectPortalTab?: (tab: 'ledger' | 'suppliers') => void;
   onOpenPortalSupport?: () => void;
-  onOpenLegal?: (type: 'privacy' | 'terms') => void;
   onOpenProfileModal?: () => void;
   onRefreshPortal?: () => void;
   isPortalRefreshing?: boolean;
@@ -38,7 +37,6 @@ export function Navbar({
   activePortalTab = 'ledger',
   onSelectPortalTab,
   onOpenPortalSupport,
-  onOpenLegal,
   onOpenProfileModal,
   onRefreshPortal,
   isPortalRefreshing = false,
@@ -50,8 +48,6 @@ export function Navbar({
     { href: '#features', label: t.nav.features },
     { href: '#pricing', label: t.nav.pricing },
     { href: '#support', label: t.nav.support },
-    { href: '#privacy', label: t.nav.privacy },
-    { href: '#terms', label: t.nav.terms },
   ];
 
   const headerEl = (
@@ -110,28 +106,15 @@ export function Navbar({
             className="hidden items-center justify-center gap-5 justify-self-center lg:flex xl:gap-7"
             aria-label="Primary"
           >
-            {navLinks.map((link) =>
-              link.href === '#privacy' || link.href === '#terms' ? (
-                <button
-                  key={link.href}
-                  type="button"
-                  onClick={() =>
-                    onOpenLegal?.(link.href === '#privacy' ? 'privacy' : 'terms')
-                  }
-                  className="whitespace-nowrap text-sm font-medium text-[#475569] transition-colors duration-200 hover:text-[#3B6E9C] cursor-pointer"
-                >
-                  {link.label}
-                </button>
-              ) : (
-                <a
-                  key={link.href}
-                  href={link.href}
-                  className="whitespace-nowrap text-sm font-medium text-[#475569] transition-colors duration-200 hover:text-[#3B6E9C]"
-                >
-                  {link.label}
-                </a>
-              ),
-            )}
+            {navLinks.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                className="whitespace-nowrap text-sm font-medium text-[#475569] transition-colors duration-200 hover:text-[#3B6E9C]"
+              >
+                {link.label}
+              </a>
+            ))}
           </nav>
         )}
 
@@ -310,32 +293,16 @@ export function Navbar({
               </>
             ) : (
               <>
-                {navLinks.map((link) =>
-                  link.href === '#privacy' || link.href === '#terms' ? (
-                    <button
-                      key={link.href}
-                      type="button"
-                      onClick={() => {
-                        setMobileOpen(false);
-                        onOpenLegal?.(
-                          link.href === '#privacy' ? 'privacy' : 'terms',
-                        );
-                      }}
-                      className="rounded-lg px-3 py-2 text-left text-sm font-medium text-[#1E293B] hover:bg-[#F8FAFC] hover:text-[#3B6E9C] cursor-pointer"
-                    >
-                      {link.label}
-                    </button>
-                  ) : (
-                    <a
-                      key={link.href}
-                      href={link.href}
-                      onClick={() => setMobileOpen(false)}
-                      className="rounded-lg px-3 py-2 text-sm font-medium text-[#1E293B] hover:bg-[#F8FAFC] hover:text-[#3B6E9C]"
-                    >
-                      {link.label}
-                    </a>
-                  ),
-                )}
+                {navLinks.map((link) => (
+                  <a
+                    key={link.href}
+                    href={link.href}
+                    onClick={() => setMobileOpen(false)}
+                    className="rounded-lg px-3 py-2 text-sm font-medium text-[#1E293B] hover:bg-[#F8FAFC] hover:text-[#3B6E9C]"
+                  >
+                    {link.label}
+                  </a>
+                ))}
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   {isAuthenticated ? (
                     <>
