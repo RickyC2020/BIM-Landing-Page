@@ -591,9 +591,9 @@ export const translations: Record<Language, TranslationContent> = {
       emailNote: 'We usually reply within 1 business day',
       whatsappLabel: 'Merchant Onboarding & Help',
       whatsappValue: '1 (876) 370-5242',
-      whatsappNote: 'Mon – Sat · Priority assistance for store admins & teams',
+      whatsappNote: 'Mon – Fri · Priority assistance for store admins & teams',
       hoursLabel: 'Support Hours',
-      hoursValue: 'Mon – Sat · 9:00 AM – 5:00 PM EST',
+      hoursValue: 'Mon – Fri · 9:00 AM – 5:00 PM EST',
       faqTitle: 'Common Questions',
       faqs: [
         {
@@ -1128,9 +1128,9 @@ export const translations: Record<Language, TranslationContent> = {
       emailNote: '通常在 1 个工作日内回复',
       whatsappLabel: '门店配置与客服支持',
       whatsappValue: '1 (876) 370-5242',
-      whatsappNote: '周一至周六 · 为店主与团队提供优先协助',
+      whatsappNote: '周一至周五 · 为店主与团队提供优先协助',
       hoursLabel: '服务时间',
-      hoursValue: '周一至周六 · 9:00 AM – 5:00 PM EST',
+      hoursValue: '周一至周五 · 9:00 AM – 5:00 PM EST',
       faqTitle: '常见问题',
       faqs: [
         {

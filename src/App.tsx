@@ -318,6 +318,20 @@ export function App() {
                 <div className="flex items-center gap-5 font-medium text-[#475569]">
                   <button
                     type="button"
+                    onClick={() => setLegalModalType('privacy')}
+                    className="transition hover:text-[#3B6E9C] cursor-pointer"
+                  >
+                    {lang === 'zh' ? t.nav.privacy : 'Privacy Policy'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLegalModalType('terms')}
+                    className="transition hover:text-[#3B6E9C] cursor-pointer"
+                  >
+                    {lang === 'zh' ? t.nav.terms : 'Terms of Service'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setSupportModalOpen(true)}
                     className="transition hover:text-[#3B6E9C] cursor-pointer"
                   >
