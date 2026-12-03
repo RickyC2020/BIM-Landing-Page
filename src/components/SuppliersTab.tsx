@@ -239,7 +239,6 @@ export function SuppliersTab({
   const [editingSupplier, setEditingSupplier] =
     useState<Partial<SupplierProfileRecord> | null>(null);
   const [pausedSyncError, setPausedSyncError] = useState<string | null>(null);
-  const [dueProductsExpanded, setDueProductsExpanded] = useState(true);
   const [uploadingLogoKey, setUploadingLogoKey] = useState<string | null>(null);
   const [deletingSupplierKey, setDeletingSupplierKey] = useState<string | null>(
     null,
@@ -795,57 +794,6 @@ export function SuppliersTab({
       totalPriceHikes,
     };
   }, [mergedSuppliers, pausedRestockItems]);
-
-  const dueProducts = useMemo(() => {
-    const urgencyRank: Record<string, number> = {
-      overdue: 0,
-      due_today: 1,
-      due_soon: 2,
-      running_low: 3,
-    };
-    const list: Array<{
-      supplierKey: string;
-      supplierName: string;
-      itemKey: string;
-      itemName: string;
-      lastOrderDate: string;
-      lastQty: number;
-      urgency: 'overdue' | 'due_today' | 'due_soon' | 'running_low';
-    }> = [];
-
-    mergedSuppliers.forEach((sup) => {
-      sup.items.forEach((it) => {
-        const trackingKey = getSupplierItemTrackingKey(sup.name, it.key);
-        if (pausedRestockItems[trackingKey]) return;
-        const fc = it.forecast;
-        if (
-          fc.meetsForecastThreshold &&
-          (fc.restockUrgency === 'overdue' ||
-            fc.restockUrgency === 'due_today' ||
-            fc.restockUrgency === 'due_soon' ||
-            fc.restockUrgency === 'running_low')
-        ) {
-          list.push({
-            supplierKey: sup.key,
-            supplierName: sup.name,
-            itemKey: it.key,
-            itemName: lang === 'zh' ? it.nameZh || it.nameEn : it.nameEn || it.nameZh,
-            lastOrderDate: it.lastOrderDate || '—',
-            lastQty: it.lastOrderQty ?? 1,
-            urgency: fc.restockUrgency,
-          });
-        }
-      });
-    });
-
-    return list.sort((a, b) => {
-      const rankDiff = (urgencyRank[a.urgency] ?? 9) - (urgencyRank[b.urgency] ?? 9);
-      if (rankDiff !== 0) return rankDiff;
-      return a.supplierName.localeCompare(b.supplierName, undefined, {
-        sensitivity: 'base',
-      });
-    });
-  }, [mergedSuppliers, pausedRestockItems, lang]);
 
   const filteredSuppliers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1478,15 +1426,7 @@ export function SuppliersTab({
             )}
           </p>
         </button>
-        <button
-          type="button"
-          onClick={() => setDueProductsExpanded((prev) => !prev)}
-          className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
-            dueProductsExpanded && dueProducts.length > 0
-              ? 'border-[#3B6E9C] bg-[#F0F9FF] ring-2 ring-[#3B6E9C]/20'
-              : 'border-[#BAE6FD] bg-[#F0F9FF]/70 hover:border-[#3B6E9C]'
-          }`}
-        >
+        <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/70 px-4 py-3 text-left">
           <p className="text-[11px] font-semibold text-[#3B6E9C]">
             {s.itemsReadyToReorderLabel}
           </p>
@@ -1499,75 +1439,8 @@ export function SuppliersTab({
               String(summaryMetrics.suppliersWithReorderItems),
             )}
           </p>
-        </button>
-      </div>
-
-      {/* Due Products / Re-order Forecast Strip */}
-      {dueProducts.length > 0 && dueProductsExpanded && (
-        <div className="mt-4 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/50 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-2 w-2 rounded-full bg-[#3B6E9C]" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
-                {lang === 'zh'
-                  ? `待补货商品 (${dueProducts.length})`
-                  : `Due Products (${dueProducts.length})`}
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDueProductsExpanded(false)}
-              className="text-[11px] font-semibold text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-            >
-              {lang === 'zh' ? '收起' : 'Hide'}
-            </button>
-          </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {dueProducts.map((dp) => {
-              const badgeLabel =
-                dp.urgency === 'overdue'
-                  ? s.forecastOverdueSimpleLabel
-                  : dp.urgency === 'due_today'
-                    ? s.forecastDueTodayLabel
-                    : s.forecastDueSoonLabel;
-              const badgeClass =
-                dp.urgency === 'overdue' || dp.urgency === 'due_today'
-                  ? 'border-rose-200 bg-rose-50 text-rose-700'
-                  : 'border-amber-200 bg-amber-50 text-amber-800';
-              return (
-                <button
-                  key={`${dp.supplierKey}::${dp.itemKey}`}
-                  type="button"
-                  onClick={() => {
-                    setExpandedKeys((prev) => ({ ...prev, [dp.supplierKey]: true }));
-                    setDetailSubTab((prev) => ({ ...prev, [dp.supplierKey]: 'items' }));
-                  }}
-                  className="flex items-start justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white p-3 text-left transition hover:border-[#3B6E9C] hover:shadow-2xs cursor-pointer"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-bold text-[#0F172A]">
-                      {dp.itemName}
-                    </p>
-                    <p className="mt-0.5 truncate text-[11px] font-semibold text-[#3B6E9C]">
-                      {dp.supplierName}
-                    </p>
-                    <p className="mt-1 text-[10.5px] text-[#64748B] tabular-nums">
-                      {lang === 'zh'
-                        ? `上次进货：${dp.lastOrderDate} · 数量 ${dp.lastQty}`
-                        : `Last ordered: ${dp.lastOrderDate} · Qty ${dp.lastQty}`}
-                    </p>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${badgeClass}`}
-                  >
-                    {badgeLabel}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
         </div>
-      )}
+      </div>
 
       {/* Search, Filter & Sort Row */}
       <div className="mt-3.5 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
