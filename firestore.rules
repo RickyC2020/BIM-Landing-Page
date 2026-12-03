@@ -254,7 +254,7 @@ service cloud.firestore {
         isValidOptionalIntRange(data, 'totalDevicesAllowed', 0, 50) &&
         isValidOptionalIntRange(data, 'maxTotalDevices', 0, 50) &&
         isValidOptionalIntRange(data, 'maxStaffCodes', 0, 50) &&
-        (!('activeStaffUids' in data) || (data.activeStaffUids is list && data.activeStaffUids.size() <= 50)) &&
+        (!('activeStaffUids' in data) || data.activeStaffUids is list) &&
         (!('billingInterval' in data) || (data.billingInterval is string && data.billingInterval in ['monthly', 'yearly'])) &&
         isValidNullableString(data, 'email', 200) &&
         isValidNullableString(data, 'staffEmail', 200) &&
@@ -728,8 +728,8 @@ service cloud.firestore {
       ) || (
         isNonAnonymousOwner(adminUid) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids', 'updatedAt']) &&
-        (!('activeStaffUids' in request.resource.data) || (request.resource.data.activeStaffUids is list && request.resource.data.activeStaffUids.size() <= 50)) &&
-        isValidOptionalFlexibleTimestamp(request.resource.data, 'updatedAt')
+        (!('activeStaffUids' in request.resource.data) || request.resource.data.activeStaffUids is list) &&
+        (!('updatedAt' in request.resource.data.diff(resource.data).affectedKeys()) || isValidOptionalFlexibleTimestamp(request.resource.data, 'updatedAt'))
       ) || isStaffSelfBindUpdate(adminUid);
       allow delete: if false;
 
