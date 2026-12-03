@@ -12,7 +12,6 @@ import {
   Loader2,
   Lock,
   LogOut,
-  Plus,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -2227,17 +2226,6 @@ export function AdminDashboard({
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
                   <h2 className="text-base font-bold text-[#0F172A]">{c.ledgerTitle}</h2>
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => uploadInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>
-                        {lang === 'zh' ? '上传发票' : 'Upload Invoice'}
-                      </span>
-                    </button>
-
                     <button
                       type="button"
                       onClick={() =>
