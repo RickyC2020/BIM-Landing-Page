@@ -254,6 +254,10 @@ service cloud.firestore {
         isValidOptionalIntRange(data, 'totalDevicesAllowed', 0, 50) &&
         isValidOptionalIntRange(data, 'maxTotalDevices', 0, 50) &&
         isValidOptionalIntRange(data, 'maxStaffCodes', 0, 50) &&
+        isValidOptionalIntRange(data, 'monthlyScanLimit', 0, 100000) &&
+        isValidOptionalString(data, 'subscriptionStatus', 0, 64) &&
+        isValidOptionalString(data, 'paddleCustomerId', 0, 128) &&
+        isValidOptionalString(data, 'paddleSubscriptionId', 0, 128) &&
         (!('activeStaffUids' in data) || data.activeStaffUids is list) &&
         (!('billingInterval' in data) || (data.billingInterval is string && data.billingInterval in ['monthly', 'yearly'])) &&
         isValidNullableString(data, 'email', 200) &&
@@ -619,7 +623,11 @@ service cloud.firestore {
         'subscriptionTier',
         'totalDevicesAllowed',
         'maxTotalDevices',
-        'maxStaffCodes'
+        'maxStaffCodes',
+        'monthlyScanLimit',
+        'subscriptionStatus',
+        'paddleCustomerId',
+        'paddleSubscriptionId'
       ]);
     }
 
@@ -631,7 +639,11 @@ service cloud.firestore {
         'subscriptionTier',
         'totalDevicesAllowed',
         'maxTotalDevices',
-        'maxStaffCodes'
+        'maxStaffCodes',
+        'monthlyScanLimit',
+        'subscriptionStatus',
+        'paddleCustomerId',
+        'paddleSubscriptionId'
       ]);
     }
 
@@ -702,7 +714,7 @@ service cloud.firestore {
 
     // User profile & subscription metadata:
     // - Any authenticated user can get a single profile (required during staff code redemption before binding); list is owner-only.
-    // - Non-anonymous owners can read/write their own account document, including subscription fields.
+    // - Non-anonymous owners can read/write their own account document, excluding subscription/billing fields (managed server-side).
     // - Anonymous/staff sessions can only create/update their own non-privileged staff binding doc without subscription fields.
     // - Bound staff claiming a valid active staff code can add only their own UID to activeStaffUids via isStaffSelfBindUpdate.
     match /users/{adminUid} {
@@ -712,19 +724,17 @@ service cloud.firestore {
         isNonAnonymousOwner(adminUid) ||
         (
           isOwner(adminUid) &&
-          hasNoSubscriptionFields(request.resource.data) &&
           (!('role' in request.resource.data) || request.resource.data.role == 'staff')
         )
-      ) && isValidUserDoc(request.resource.data);
+      ) && hasNoSubscriptionFields(request.resource.data) && isValidUserDoc(request.resource.data);
       allow update: if (
         (
           isNonAnonymousOwner(adminUid) ||
           (
             isOwner(adminUid) &&
-            subscriptionFieldsUnchanged() &&
             (!('role' in request.resource.data) || request.resource.data.role == 'staff')
           )
-        ) && isValidUserDoc(request.resource.data)
+        ) && subscriptionFieldsUnchanged() && isValidUserDoc(request.resource.data)
       ) || (
         isNonAnonymousOwner(adminUid) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids', 'updatedAt']) &&

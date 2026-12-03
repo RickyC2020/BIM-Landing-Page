@@ -112,6 +112,7 @@ interface AdminDashboardProps {
   googlePlayUrl?: string;
   refreshTrigger?: number;
   onLoadingChange?: (loading: boolean) => void;
+  hasPaddleCustomer?: boolean;
 }
 
 const CURRENCIES = ['USD', 'JMD', 'CAD', 'GBP', 'EUR', 'CNY'] as const;
@@ -276,6 +277,7 @@ export function AdminDashboard({
   googlePlayUrl = '#',
   refreshTrigger = 0,
   onLoadingChange,
+  hasPaddleCustomer = false,
 }: AdminDashboardProps) {
   const [data, setData] = useState<StoreDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -3563,6 +3565,7 @@ export function AdminDashboard({
         <PriceTiersModal
           open={pricingModalOpen}
           currentTier={tier}
+          hasPaddleCustomer={hasPaddleCustomer}
           userEmail={settingsForm.businessEmail || user.email || ''}
           lang={lang}
           onClose={() => setPricingModalOpen(false)}

@@ -1,16 +1,44 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Check, ShieldCheck, Zap } from 'lucide-react';
-import type { TranslationContent } from '../i18n/translations';
+import { Check, CreditCard, Loader2, ShieldCheck, Zap } from 'lucide-react';
+import type { Language, TranslationContent } from '../i18n/translations';
+import type { PlanTier } from '../services/portalService';
 import { useScrollReveal } from '../hooks/useScrollReveal';
+
+export type BillingCycle = 'monthly' | 'yearly';
+
+const TIER_ID_TO_PLAN: Record<string, PlanTier> = {
+  starter: 'starter',
+  'shop-pro': 'pro',
+  'multi-store': 'wholesale',
+};
 
 interface PricingSectionProps {
   t: TranslationContent;
-  onSelectPlan: () => void;
+  lang?: Language;
+  isAuthenticated?: boolean;
+  currentTier?: PlanTier;
+  subscriptionStatus?: string;
+  hasPaddleCustomer?: boolean;
+  checkoutLoadingTier?: PlanTier | null;
+  portalLoading?: boolean;
+  billingError?: string | null;
+  onSelectPlan: (tierId: string, billingCycle: BillingCycle) => void;
+  onManageBilling?: () => void;
 }
 
-type BillingCycle = 'monthly' | 'yearly';
-
-export function PricingSection({ t, onSelectPlan }: PricingSectionProps) {
+export function PricingSection({
+  t,
+  lang = 'en',
+  isAuthenticated = false,
+  currentTier = 'starter',
+  subscriptionStatus = '',
+  hasPaddleCustomer = false,
+  checkoutLoadingTier = null,
+  portalLoading = false,
+  billingError = null,
+  onSelectPlan,
+  onManageBilling,
+}: PricingSectionProps) {
   const { ref, isVisible } = useScrollReveal<HTMLDivElement>(0.15);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const [isPriceFading, setIsPriceFading] = useState(false);
@@ -95,11 +123,60 @@ export function PricingSection({ t, onSelectPlan }: PricingSectionProps) {
               {t.pricing.billingYearly}
             </button>
           </div>
+
+          {isAuthenticated && (
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-[#BAE6FD] bg-[#F0F9FF]/70 px-4 py-3 text-xs">
+              <span className="font-semibold text-[#475569]">
+                {lang === 'zh' ? '当前订阅方案：' : 'Active Plan:'}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#3B6E9C] px-3 py-1 font-bold text-white">
+                {t.pricing.tiers.find((item) => TIER_ID_TO_PLAN[item.id] === currentTier)?.name ||
+                  currentTier}
+              </span>
+              {subscriptionStatus && (
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
+                    subscriptionStatus === 'active' || subscriptionStatus === 'trialing'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : subscriptionStatus === 'past_due'
+                        ? 'border-amber-200 bg-amber-50 text-amber-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  {subscriptionStatus.replace(/_/g, ' ')}
+                </span>
+              )}
+              {hasPaddleCustomer && onManageBilling && (
+                <button
+                  type="button"
+                  disabled={portalLoading}
+                  onClick={onManageBilling}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B6E9C]/40 bg-white px-3.5 py-1.5 text-xs font-bold text-[#3B6E9C] shadow-2xs transition hover:border-[#3B6E9C] hover:bg-[#3B6E9C] hover:text-white disabled:opacity-60 cursor-pointer"
+                >
+                  {portalLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CreditCard className="h-3.5 w-3.5" />
+                  )}
+                  <span>{lang === 'zh' ? '管理账单与订阅' : 'Manage Billing'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {billingError && (
+            <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
+              {billingError}
+            </div>
+          )}
         </div>
 
         {/* 3-Tier Pricing Grid */}
         <div ref={ref} className="mt-10 grid gap-6 lg:grid-cols-3 lg:items-stretch">
           {t.pricing.tiers.map((tier, index) => {
+            const mappedPlan = TIER_ID_TO_PLAN[tier.id] || 'starter';
+            const isCurrentTier = isAuthenticated && currentTier === mappedPlan;
+            const isCheckingOut = checkoutLoadingTier === mappedPlan;
             const isPopular = Boolean(tier.popular);
             const displayPrice =
               isYearly && tier.yearlyPrice ? tier.yearlyPrice : tier.price;
@@ -131,11 +208,17 @@ export function PricingSection({ t, onSelectPlan }: PricingSectionProps) {
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-lg font-bold text-[#0F172A]">{tier.name}</h3>
-                      {tier.badge && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#3B6E9C] px-2.5 py-1 text-[11px] font-bold text-white">
-                          <Zap className="h-3 w-3" />
-                          {tier.badge}
+                      {isCurrentTier ? (
+                        <span className="inline-flex items-center rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white">
+                          {lang === 'zh' ? '当前方案' : 'Current Plan'}
                         </span>
+                      ) : (
+                        tier.badge && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#3B6E9C] px-2.5 py-1 text-[11px] font-bold text-white">
+                            <Zap className="h-3 w-3" />
+                            {tier.badge}
+                          </span>
+                        )
                       )}
                     </div>
 
@@ -192,16 +275,26 @@ export function PricingSection({ t, onSelectPlan }: PricingSectionProps) {
 
                   <button
                     type="button"
-                    onClick={onSelectPlan}
-                    className={`mt-8 w-full rounded-xl px-4 py-3 text-sm font-bold transition cursor-pointer ${
-                      isPopular
-                        ? 'bg-[#3B6E9C] text-white shadow-sm hover:bg-[#2F5A82]'
-                        : tier.id === 'multi-store'
-                          ? 'bg-[#0F172A] text-white shadow-sm hover:bg-[#1E293B]'
-                          : 'border border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-[#3B6E9C] hover:bg-[#F0F9FF] hover:text-[#3B6E9C]'
+                    disabled={isCheckingOut || (isCurrentTier && mappedPlan !== 'starter')}
+                    onClick={() => onSelectPlan(tier.id, billingCycle)}
+                    className={`mt-8 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition ${
+                      isCurrentTier && mappedPlan !== 'starter'
+                        ? 'cursor-default border border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : isPopular
+                          ? 'bg-[#3B6E9C] text-white shadow-sm hover:bg-[#2F5A82] cursor-pointer disabled:opacity-60'
+                          : tier.id === 'multi-store'
+                            ? 'bg-[#0F172A] text-white shadow-sm hover:bg-[#1E293B] cursor-pointer disabled:opacity-60'
+                            : 'border border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-[#3B6E9C] hover:bg-[#F0F9FF] hover:text-[#3B6E9C] cursor-pointer disabled:opacity-60'
                     }`}
                   >
-                    {tier.cta}
+                    {isCheckingOut && <Loader2 className="h-4 w-4 animate-spin" />}
+                    <span>
+                      {isCurrentTier
+                        ? lang === 'zh'
+                          ? '当前方案'
+                          : 'Current Plan'
+                        : tier.cta}
+                    </span>
                   </button>
                 </article>
               </div>

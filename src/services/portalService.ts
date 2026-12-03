@@ -1,7 +1,10 @@
 import {
+  GoogleAuthProvider,
+  OAuthProvider,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
 } from 'firebase/auth';
 import {
@@ -283,6 +286,43 @@ export async function signInAdmin(email: string, password: string) {
     { merge: true },
   ).catch((err) => {
     console.warn('[Auth] Post-login user profile sync warning:', err);
+  });
+  return cred.user;
+}
+
+export async function signInAdminWithGoogle() {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const cred = await signInWithPopup(auth, provider);
+  void setDoc(
+    doc(db, 'users', cred.user.uid),
+    {
+      role: 'administrator',
+      adminUid: cred.user.uid,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  ).catch((err) => {
+    console.warn('[Auth] Post-Google login user profile sync warning:', err);
+  });
+  return cred.user;
+}
+
+export async function signInAdminWithApple() {
+  const provider = new OAuthProvider('apple.com');
+  provider.addScope('email');
+  provider.addScope('name');
+  const cred = await signInWithPopup(auth, provider);
+  void setDoc(
+    doc(db, 'users', cred.user.uid),
+    {
+      role: 'administrator',
+      adminUid: cred.user.uid,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  ).catch((err) => {
+    console.warn('[Auth] Post-Apple login user profile sync warning:', err);
   });
   return cred.user;
 }
@@ -3263,6 +3303,59 @@ export async function savePausedRestockItems(
     });
     throw new RestockSyncError(details);
   }
+}
+
+export interface UserBillingProfile {
+  tier: PlanTier;
+  limits: { scanLimit: number; maxTotalDevices: number; maxStaffCodes: number };
+  subscriptionStatus: string;
+  hasPaddleCustomer: boolean;
+}
+
+export function subscribeToUserBillingProfile(
+  uid: string,
+  onUpdate: (profile: UserBillingProfile) => void,
+): () => void {
+  const safeUid = String(uid || auth.currentUser?.uid || '').trim();
+  if (!safeUid || isSigningOut) return () => {};
+  let disposed = false;
+  const unsub = onSnapshot(
+    doc(db, 'users', safeUid),
+    (snap) => {
+      if (disposed || isSigningOut) return;
+      if (!snap.exists()) {
+        onUpdate({
+          tier: 'starter',
+          limits: TIER_LIMITS.starter,
+          subscriptionStatus: '',
+          hasPaddleCustomer: false,
+        });
+        return;
+      }
+      const userData = snap.data() || {};
+      const tier = normalizeTier(
+        userData.tier ||
+          userData.plan ||
+          userData.subscriptionTier ||
+          userData.planTier,
+      );
+      onUpdate({
+        tier,
+        limits: TIER_LIMITS[tier],
+        subscriptionStatus: String(userData.subscriptionStatus || '').trim(),
+        hasPaddleCustomer: Boolean(
+          String(userData.paddleCustomerId || '').trim(),
+        ),
+      });
+    },
+    (err) => {
+      if (disposed || isSigningOut || err?.code === 'permission-denied') return;
+    },
+  );
+  return registerListener(() => {
+    disposed = true;
+    unsub();
+  });
 }
 
 export function subscribeToUserPlanTier(

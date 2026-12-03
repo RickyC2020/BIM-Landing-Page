@@ -1,12 +1,25 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Check, ShieldCheck, Smartphone, X, Zap } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  CreditCard,
+  Loader2,
+  ShieldCheck,
+  X,
+  Zap,
+} from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
 import type { PlanTier } from '../services/portalService';
+import {
+  openPaddleBillingPortal,
+  startPaddleCheckout,
+} from '../services/paddleService';
 
 interface PriceTiersModalProps {
   open: boolean;
   currentTier: PlanTier;
+  hasPaddleCustomer?: boolean;
   userEmail: string;
   lang: Language;
   onClose: () => void;
@@ -27,14 +40,14 @@ const TIER_RANK: Record<PlanTier, number> = {
 export function PriceTiersModal({
   open,
   currentTier,
-  userEmail,
+  hasPaddleCustomer = false,
   lang,
   onClose,
 }: PriceTiersModalProps) {
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
-  const [selectedPlan, setSelectedPlan] = useState<{ name: string; plan: PlanTier } | null>(
-    null,
-  );
+  const [loadingTier, setLoadingTier] = useState<PlanTier | null>(null);
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [billingError, setBillingError] = useState<string | null>(null);
 
   const t = translations[lang];
   const m = t.pricingModal;
@@ -42,7 +55,9 @@ export function PriceTiersModal({
 
   useEffect(() => {
     if (!open) return;
-    setSelectedPlan(null);
+    setBillingError(null);
+    setLoadingTier(null);
+    setPortalLoading(false);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -54,6 +69,49 @@ export function PriceTiersModal({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const handleSelectTier = async (mappedPlan: PlanTier) => {
+    setBillingError(null);
+    if (mappedPlan === 'starter' && hasPaddleCustomer) {
+      setPortalLoading(true);
+      try {
+        await openPaddleBillingPortal();
+      } catch (err) {
+        setBillingError(
+          err instanceof Error ? err.message : 'Unable to open billing portal.',
+        );
+      } finally {
+        setPortalLoading(false);
+      }
+      return;
+    }
+    setLoadingTier(mappedPlan);
+    try {
+      await startPaddleCheckout(mappedPlan, billingCycle, () => {
+        onClose();
+      });
+    } catch (err) {
+      setBillingError(
+        err instanceof Error ? err.message : 'Unable to start checkout.',
+      );
+    } finally {
+      setLoadingTier(null);
+    }
+  };
+
+  const handleOpenPortal = async () => {
+    setBillingError(null);
+    setPortalLoading(true);
+    try {
+      await openPaddleBillingPortal();
+    } catch (err) {
+      setBillingError(
+        err instanceof Error ? err.message : 'Unable to open billing portal.',
+      );
+    } finally {
+      setPortalLoading(false);
+    }
+  };
 
   return createPortal(
     <div
@@ -151,25 +209,9 @@ export function PriceTiersModal({
 
         {/* Body */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
-          {selectedPlan && (
-            <div className="mb-5 flex items-start gap-3 rounded-xl border border-[#3B6E9C]/30 bg-[#EFF6FF] p-4 text-xs text-[#0F172A]">
-              <Smartphone className="mt-0.5 h-5 w-5 shrink-0 text-[#3B6E9C]" />
-              <div className="flex-1">
-                <p className="font-bold text-[#0F172A]">
-                  {(TIER_RANK[selectedPlan.plan] < TIER_RANK[currentTier]
-                    ? m.selectedDowngradeTitle
-                    : m.selectedNoteTitle
-                  ).replace('{plan}', selectedPlan.name)}
-                </p>
-                <p className="mt-1 leading-relaxed text-[#475569]">
-                  {(TIER_RANK[selectedPlan.plan] < TIER_RANK[currentTier]
-                    ? m.selectedDowngradeBody
-                    : m.selectedNoteBody
-                  )
-                    .replace(/\{plan\}/g, selectedPlan.name)
-                    .replace('{email}', userEmail || '—')}
-                </p>
-              </div>
+          {billingError && (
+            <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
+              {billingError}
             </div>
           )}
 
@@ -255,22 +297,27 @@ export function PriceTiersModal({
 
                   <button
                     type="button"
-                    disabled={isCurrent}
-                    onClick={() => setSelectedPlan({ name: tier.name, plan: mappedPlan })}
-                    className={`mt-6 w-full rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                    disabled={isCurrent || loadingTier !== null || portalLoading}
+                    onClick={() => void handleSelectTier(mappedPlan)}
+                    className={`mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
                       isCurrent
                         ? 'cursor-default border border-[#E2E8F0] bg-[#F1F5F9] text-[#64748B]'
                         : isPopular
-                          ? 'bg-[#C88A2B] text-white shadow-xs hover:bg-[#B4771E] cursor-pointer'
-                          : 'bg-[#0F172A] text-white shadow-xs hover:bg-[#1E293B] cursor-pointer'
+                          ? 'bg-[#C88A2B] text-white shadow-xs hover:bg-[#B4771E] cursor-pointer disabled:opacity-60'
+                          : 'bg-[#0F172A] text-white shadow-xs hover:bg-[#1E293B] cursor-pointer disabled:opacity-60'
                     }`}
                   >
-                    {isCurrent
-                      ? m.currentPlanBadge
-                      : (TIER_RANK[mappedPlan] < TIER_RANK[currentTier]
-                          ? m.downgradePlanBtn
-                          : m.upgradePlanBtn
-                        ).replace('{plan}', tier.name)}
+                    {loadingTier === mappedPlan && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    <span>
+                      {isCurrent
+                        ? m.currentPlanBadge
+                        : (TIER_RANK[mappedPlan] < TIER_RANK[currentTier]
+                            ? m.downgradePlanBtn
+                            : m.upgradePlanBtn
+                          ).replace('{plan}', tier.name)}
+                    </span>
                   </button>
                 </div>
               );
@@ -284,7 +331,7 @@ export function PriceTiersModal({
         </div>
 
         {/* Footer */}
-        <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white px-4 py-3 sm:px-6 sm:py-4">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white px-4 py-3 sm:px-6 sm:py-4">
           <button
             type="button"
             onClick={onClose}
@@ -293,13 +340,30 @@ export function PriceTiersModal({
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>{m.backToProfileBtn}</span>
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#1E293B] cursor-pointer"
-          >
-            {m.closeBtn}
-          </button>
+          <div className="flex items-center gap-2">
+            {hasPaddleCustomer && (
+              <button
+                type="button"
+                disabled={portalLoading}
+                onClick={() => void handleOpenPortal()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B6E9C]/40 bg-[#F0F9FF] px-3.5 py-2 text-xs font-bold text-[#3B6E9C] transition hover:bg-[#3B6E9C] hover:text-white disabled:opacity-60 cursor-pointer"
+              >
+                {portalLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CreditCard className="h-3.5 w-3.5" />
+                )}
+                <span>{lang === 'zh' ? '管理账单' : 'Manage Billing'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#1E293B] cursor-pointer"
+            >
+              {m.closeBtn}
+            </button>
+          </div>
         </div>
       </div>
     </div>,

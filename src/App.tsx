@@ -9,15 +9,23 @@ import {
   resetPortalSignOutState,
   signOutAdmin,
   subscribeToActiveStaffCode,
+  subscribeToUserBillingProfile,
   teardownActiveListeners,
   validateStaffCodeInFirestore,
+  type PlanTier,
   type StoredStaffSession,
+  type UserBillingProfile,
 } from './services/portalService';
+import {
+  openPaddleBillingPortal,
+  startPaddleCheckout,
+} from './services/paddleService';
 import { translations, type Language } from './i18n/translations';
 import { Navbar } from './components/Navbar';
 import { HeroPreviewCard } from './components/HeroPreviewCard';
 import { FeaturesSection } from './components/FeaturesSection';
-import { PricingSection } from './components/PricingSection';
+import { PricingSection, type BillingCycle } from './components/PricingSection';
+import { RefundPolicyPage } from './components/RefundPolicyPage';
 import { InvoiceComparisonSlider } from './components/InvoiceComparisonSlider';
 import { WorkflowStrip } from './components/WorkflowStrip';
 import { SupportFaqSection } from './components/SupportFaqSection';
@@ -53,7 +61,7 @@ export function App() {
     const scanTitle = searchParams.get('title') || '';
     const scanLang: Language =
       searchParams.get('lang') === 'zh' ? 'zh' : 'en';
-    return (
+  return (
       <Suspense fallback={null}>
         <StandaloneImageViewer
           src={scanSrc}
@@ -125,6 +133,24 @@ export function App() {
   const [legalModalType, setLegalModalType] = useState<'privacy' | 'terms' | null>(null);
   const [portalRefreshKey, setPortalRefreshKey] = useState(0);
   const [portalRefreshing, setPortalRefreshing] = useState(false);
+  const [billingProfile, setBillingProfile] = useState<UserBillingProfile | null>(null);
+  const [pendingCheckout, setPendingCheckout] = useState<{
+    tier: PlanTier;
+    billingCycle: BillingCycle;
+    label: string;
+  } | null>(null);
+  const [checkoutLoadingTier, setCheckoutLoadingTier] = useState<PlanTier | null>(null);
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [billingError, setBillingError] = useState<string | null>(null);
+  const [checkoutBanner, setCheckoutBanner] = useState<'success' | 'cancelled' | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const val = params.get('checkout');
+      return val === 'success' || val === 'cancelled' ? val : null;
+    } catch {
+      return null;
+    }
+  });
 
   const t = translations[lang];
 
@@ -193,7 +219,7 @@ export function App() {
         setShowDashboard(false);
       }
     });
-    return () => {
+  return () => {
       active = false;
       unsub();
     };
@@ -215,7 +241,7 @@ export function App() {
         setModalOpen(true);
       },
     );
-    return () => unsub();
+  return () => unsub();
   }, [staffSession]);
 
   const handleOpenEarlyAccess = (
@@ -259,6 +285,16 @@ export function App() {
   };
 
   useEffect(() => {
+    if (!authUser) {
+      setBillingProfile(null);
+      return;
+    }
+    return subscribeToUserBillingProfile(authUser.uid, (profile) => {
+      setBillingProfile(profile);
+    });
+  }, [authUser]);
+
+  useEffect(() => {
     if (!supportModalOpen && !legalModalType) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -266,12 +302,141 @@ export function App() {
       else if (supportModalOpen) setSupportModalOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+  return () => window.removeEventListener('keydown', onKeyDown);
   }, [supportModalOpen, legalModalType]);
 
   useEffect(() => {
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   }, [lang]);
+
+  const [isRefundPolicyRoute, setIsRefundPolicyRoute] = useState(() => {
+    try {
+      return window.location.pathname.replace(/\/+$/, '') === '/refund-policy';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    const onPopState = () => {
+      try {
+        setIsRefundPolicyRoute(
+          window.location.pathname.replace(/\/+$/, '') === '/refund-policy',
+        );
+      } catch {
+        setIsRefundPolicyRoute(false);
+      }
+    };
+    const onHashChange = () => {
+      if (window.location.pathname.replace(/\/+$/, '') === '/refund-policy' && window.location.hash) {
+        setIsRefundPolicyRoute(false);
+        try {
+          window.history.replaceState({}, '', `/${window.location.hash}`);
+        } catch {
+          // Ignore history error
+        }
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, []);
+
+  const navigateToRefundPolicy = () => {
+    setShowDashboard(false);
+    setIsRefundPolicyRoute(true);
+    try {
+      if (window.location.pathname !== '/refund-policy') {
+        window.history.pushState({}, '', '/refund-policy');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      // Ignore history error
+    }
+  };
+
+  const navigateHome = () => {
+    setIsRefundPolicyRoute(false);
+    try {
+      if (window.location.pathname !== '/') {
+        window.history.pushState({}, '', '/');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      // Ignore history error
+    }
+  };
+
+  const PRICING_TIER_MAP: Record<string, PlanTier> = {
+    starter: 'starter',
+    'shop-pro': 'pro',
+    'multi-store': 'wholesale',
+  };
+
+  const runCheckout = async (tier: PlanTier, billingCycle: BillingCycle) => {
+    setBillingError(null);
+    setCheckoutLoadingTier(tier);
+    try {
+      await startPaddleCheckout(tier, billingCycle, () => {
+        setCheckoutBanner('success');
+      });
+    } catch (err) {
+      setBillingError(
+        err instanceof Error ? err.message : 'Unable to start Paddle Checkout.',
+      );
+    } finally {
+      setCheckoutLoadingTier(null);
+    }
+  };
+
+  const handleSelectPricingPlan = async (
+    tierId: string,
+    billingCycle: BillingCycle,
+  ) => {
+    setBillingError(null);
+    const mappedTier = PRICING_TIER_MAP[tierId] || 'starter';
+    const tierObj = t.pricing.tiers.find((item) => item.id === tierId);
+    const tierLabel = tierObj?.name || mappedTier;
+
+    if (!authUser) {
+      if (mappedTier === 'starter') {
+        setPendingCheckout(null);
+        handleOpenEarlyAccess('ios', 'register');
+        return;
+      }
+      setPendingCheckout({ tier: mappedTier, billingCycle, label: tierLabel });
+      handleOpenEarlyAccess('ios', 'signin');
+      return;
+    }
+
+    if (mappedTier === 'starter') {
+      if (billingProfile?.hasPaddleCustomer) {
+        await handleManageBilling();
+      } else {
+        setShowDashboard(true);
+      }
+      return;
+    }
+
+    await runCheckout(mappedTier, billingCycle);
+  };
+
+  const handleManageBilling = async () => {
+    setBillingError(null);
+    setPortalLoading(true);
+    try {
+      await openPaddleBillingPortal();
+    } catch (err) {
+      setBillingError(
+        err instanceof Error ? err.message : 'Unable to open Paddle Billing Portal.',
+      );
+    } finally {
+      setPortalLoading(false);
+    }
+  };
 
   return (
     <div className="min-h-dvh bg-white text-[#0F172A]">
@@ -298,6 +463,43 @@ export function App() {
         className={`overflow-x-clip pt-16 transition-opacity duration-150 motion-reduce:transition-none sm:pt-[68px] ${isLangFading ? 'opacity-40' : 'opacity-100'
           }`}
       >
+        {checkoutBanner && (
+          <div
+            className={`mx-auto mt-3 flex max-w-4xl items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-semibold sm:mx-auto ${
+              checkoutBanner === 'success'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-amber-200 bg-amber-50 text-amber-800'
+            }`}
+          >
+            <span>
+              {checkoutBanner === 'success'
+                ? lang === 'zh'
+                  ? '订阅支付成功！您的账号方案与额度已同步更新。'
+                  : 'Subscription confirmed! Your account plan and scan limits are now syncing.'
+                : lang === 'zh'
+                  ? '已取消结账。您可以随时在下方重新选择方案。'
+                  : 'Checkout cancelled. You can choose a plan anytime below.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setCheckoutBanner(null);
+                try {
+                  const url = new URL(window.location.href);
+                  url.searchParams.delete('checkout');
+                  url.searchParams.delete('session_id');
+                  window.history.replaceState({}, '', url.toString());
+                } catch {
+                  // Ignore history error
+                }
+              }}
+              aria-label={lang === 'zh' ? '关闭提示' : 'Dismiss'}
+              className="rounded-md p-1 hover:bg-black/5 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
         {authUser && showDashboard ? (
           <Suspense
             fallback={
@@ -321,11 +523,12 @@ export function App() {
               googlePlayUrl={GOOGLE_PLAY_URL}
               refreshTrigger={portalRefreshKey}
               onLoadingChange={setPortalRefreshing}
+              hasPaddleCustomer={Boolean(billingProfile?.hasPaddleCustomer)}
             />
             <footer className="border-t border-[#E2E8F0] bg-white py-6">
               <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 text-xs text-[#64748B] sm:px-6 lg:px-8">
                 <p>{t.footer.copyright}</p>
-                <div className="flex items-center gap-5 font-medium text-[#475569]">
+                <div className="flex flex-wrap items-center gap-5 font-medium text-[#475569]">
                   <button
                     type="button"
                     onClick={() => setLegalModalType('privacy')}
@@ -340,6 +543,16 @@ export function App() {
                   >
                     {lang === 'zh' ? t.nav.terms : 'Terms of Service'}
                   </button>
+                  <a
+                    href="/refund-policy"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToRefundPolicy();
+                    }}
+                    className="transition hover:text-[#3B6E9C]"
+                  >
+                    {lang === 'zh' ? '退款政策' : 'Refund Policy'}
+                  </a>
                   <button
                     type="button"
                     onClick={() => setSupportModalOpen(true)}
@@ -351,6 +564,8 @@ export function App() {
               </div>
             </footer>
           </Suspense>
+        ) : isRefundPolicyRoute ? (
+          <RefundPolicyPage lang={lang} onBackHome={navigateHome} />
         ) : (
           <>
             {/* Hero Section */}
@@ -395,7 +610,19 @@ export function App() {
             <InvoiceComparisonSlider lang={lang} />
             <WorkflowStrip lang={lang} />
             <FeaturesSection t={t} lang={lang} />
-            <PricingSection t={t} onSelectPlan={() => handleOpenEarlyAccess('ios')} />
+            <PricingSection
+              t={t}
+              lang={lang}
+              isAuthenticated={Boolean(authUser)}
+              currentTier={billingProfile?.tier || 'starter'}
+              subscriptionStatus={billingProfile?.subscriptionStatus || ''}
+              hasPaddleCustomer={Boolean(billingProfile?.hasPaddleCustomer)}
+              checkoutLoadingTier={checkoutLoadingTier}
+              portalLoading={portalLoading}
+              billingError={billingError}
+              onSelectPlan={handleSelectPricingPlan}
+              onManageBilling={handleManageBilling}
+            />
             <SupportFaqSection t={t} />
           </>
         )}
@@ -485,6 +712,18 @@ export function App() {
                     </li>
                     <li>
                       <a
+                        href="/refund-policy"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigateToRefundPolicy();
+                        }}
+                        className="transition-colors hover:text-[#3B6E9C]"
+                      >
+                        {lang === 'zh' ? '退款政策' : 'Refund Policy'}
+                      </a>
+                    </li>
+                    <li>
+                      <a
                         href="mailto:support@biminvoice.com"
                         className="transition-colors hover:text-[#3B6E9C]"
                       >
@@ -506,7 +745,10 @@ export function App() {
       <Suspense fallback={null}>
         <EarlyAccessModal
           isOpen={modalOpen}
-          onClose={() => setModalOpen(false)}
+          onClose={() => {
+            setModalOpen(false);
+            setPendingCheckout(null);
+          }}
           t={t}
           lang={lang}
           defaultPlatform={selectedPlatform}
@@ -514,7 +756,16 @@ export function App() {
           appStoreUrl={APP_STORE_URL}
           googlePlayUrl={GOOGLE_PLAY_URL}
           currentUser={authUser}
-          onAuthSuccess={() => setShowDashboard(true)}
+          pendingCheckoutLabel={pendingCheckout?.label || null}
+          onAuthSuccess={() => {
+            if (pendingCheckout) {
+              const target = pendingCheckout;
+              setPendingCheckout(null);
+              void runCheckout(target.tier, target.billingCycle);
+            } else {
+              setShowDashboard(true);
+            }
+          }}
         />
       </Suspense>
 
