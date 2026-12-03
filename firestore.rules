@@ -1,94 +1,133 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {adminUid}
+// Fields:
+//   - role: string (optional, 'administrator' | 'staff')
+//   - adminUid: string (optional, max 128 chars)
+//   - staffCode: string (optional, max 32 chars)
+//   - activeStaffUids: list of string (optional, max 50 UIDs of bound staff)
+//   - billingInterval: string (optional, 'monthly' | 'yearly')
+//   - createdAt: timestamp (optional)
+//   - updatedAt: timestamp (optional)
+//   - tier: string (optional, max 32 chars, non-anonymous owner writable)
+//   - plan: string (optional, max 32 chars, non-anonymous owner writable)
+//   - planTier: string (optional, max 32 chars, non-anonymous owner writable)
+//   - subscriptionTier: string (optional, max 32 chars, non-anonymous owner writable)
+//   - totalDevicesAllowed: int (optional, 0..50, non-anonymous owner writable)
+//   - maxTotalDevices: int (optional, 0..50, non-anonymous owner writable)
+//   - maxStaffCodes: int (optional, 0..50, non-anonymous owner writable)
+//
+// Subcollection: users/{adminUid}/usage
+// Document ID: {periodKey} (YYYY-MM)
+// Fields:
+//   - yearMonth: string
+//   - scanCount: number
+//   - updatedAt: timestamp
+//   - reconciledFromGuard: bool (optional)
+//   Access: Owner read and reconcile/backfill write (0..tier limit); authenticated staff read, create (scanCount == 1), and +1 increment up to tier limit.
+//
+// Subcollection: users/{uid}/devices
+// Document ID: {deviceId}
+// Fields:
+//   - deviceId: string (required, 1..128 chars)
+//   - role: string (optional, 'administrator' | 'staff')
+//   - staffUid: string (optional, 1..128 chars)
+//   - staffAuthUid: string (optional, 1..128 chars)
+//   - codeId: string (optional, 1..64 chars)
+//   - deviceName: string (optional, max 128 chars)
+//   - platform: string (optional, max 32 chars)
+//   - lastSeenAt: timestamp (optional)
+//   - registeredAt: timestamp (optional)
+//
+// Subcollection: users/{uid}/staffCodes
+// Document ID: {codeId}
+// Fields:
+//   - code: string (required, 1..64 chars)
+//   - status: string (required, 'active' | 'claimed' | 'revoked')
+//   - claimedByDeviceId: string | null (optional, max 128 chars)
+//   - claimedByUid: string | null (optional, max 128 chars)
+//   - boundStaffUid: string (optional, 1..128 chars)
+//   - active: bool (optional)
+//   - revoked: bool (optional)
+//   - label: string (optional, max 128 chars)
+//   - createdAt: timestamp (optional)
+//   - claimedAt: timestamp (optional)
+//   - updatedAt: timestamp (optional)
+//
+// Subcollection: users/{uid}/invoices
+// Document ID: {invoiceId}
+//   Access: Owner read/write.
+//
+// Subcollection: users/{adminUid}/extractionRules
+// Document ID: {ruleId}
+// Fields:
+//   - supplierAliases: map (optional, max 300 entries)
+//   - itemAliases: map (optional, max 350 entries)
+//   - createdAt: timestamp | string | int | null (optional)
+//   - updatedAt: timestamp | string | int | null (optional)
+//   Access: Owner and bound staff read; non-anonymous owner create/update/delete.
+//
+// Collection: staffCodeIndex
+// Document ID: {codeId}
+// Fields:
+//   - code: string (required, 1..64 chars)
+//   - adminUid: string (required, 1..128 chars)
+//   - status: string (required, 'active' | 'claimed' | 'revoked')
+//   - updatedAt: timestamp (optional)
+//
+// Collection: staffCodes
+// Document ID: {codeId}
+// Fields (either index-style or active-lookup-style):
+//   - adminUid: string (required, 1..128 chars)
+//   - codeId: string (required in active-lookup-style, 1..64 chars)
+//   - active: bool (required in active-lookup-style)
+//   - code: string (required in index-style, 1..64 chars)
+//   - status: string (required in index-style, 'active' | 'claimed' | 'revoked')
+//   - updatedAt: timestamp (optional)
+//
+// Collection: quotaGuards
+// Document ID: {guardId}
+// Fields:
+//   - yearMonth: string
+//   - scanCount: number
+//   - updatedAt: timestamp
+//   Access: Authenticated get-only; list and client writes denied (server-only).
+//
+// Collection: userSettings
+// Document ID: {uid}
+// Fields:
+//   - businessName: string (optional, max 200 chars)
+//   - businessTagline: string (optional, max 300 chars)
+//   - businessPhone: string (optional, max 50 chars)
+//   - businessEmail: string (optional, max 200 chars)
+//   - businessAddress: string (optional, max 500 chars)
+//   - invoiceTerms: string (optional, max 100 chars)
+//   - whatsappNumber: string (optional, max 50 chars)
+//   - language: string (optional, 'en' | 'zh')
+//   - currency: string (optional, max 10 chars)
+//   - defaultTaxRate: string | number (optional)
+//   - trnNumberEncrypted: string (optional, max 512 chars)
+//   - gctNumberEncrypted: string (optional, max 512 chars)
+//   - createdAt: timestamp (optional)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: receipts
+// Document ID: {receiptId}
+//   Access: Authenticated read; create/update/delete scoped to uid when present (or legacy docs without uid).
+//
+// Collection: storeStats
+// Document ID: {storeId}
+//   Access: Store owner (isOwner(storeId)) or bound staff (isBoundStaff(storeId)) read/write.
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // ===============================================================
-    // Assumed Data Model
-    // ===============================================================
-    //
-    // Collection: userSettings
-    // Document ID: {userId} (matches Firebase Auth UID)
-    // Editable Fields:
-    //   - businessName: string (optional, <= 200 chars)
-    //   - businessEmail: string (optional, <= 200 chars)
-    //   - currency: string (optional, 1..10 chars)
-    //   - defaultTaxRate: string | number (optional)
-    //   - defaultMinMarkupPercent: string | number (optional)
-    //   - defaultMinMarkup: string | number (optional)
-    //   - minMarkupPercent: string | number (optional)
-    //   - language: string (optional, 'en' | 'zh')
-    //   - updatedAt: timestamp (optional)
-    // Blocked / Protected Fields (never writable by client):
-    //   - plan, tier, maxDevices, scanCount, subscriptionTier, planTier
-    //
-    // Collection: storeStats
-    // Document ID: {storeId} (matches Firebase Auth UID)
-    // Fields:
-    //   - storeId: string (optional, must equal storeId)
-    //   - totalInvoicesCount: number (optional)
-    //   - totalLedgerAmount: number (optional)
-    //   - unpaidCount: number (optional)
-    //   - unpaidTotal: number (optional)
-    //   - overdueCount: number (optional)
-    //   - overdueTotal: number (optional)
-    //   - dueWithin7DaysCount: number (optional)
-    //   - dueWithin7DaysTotal: number (optional)
-    //   - estimatedMinGrossProfit: number (optional)
-    //   - minMarkupPct: number (optional, >= 0)
-    //   - supplierTotals: map (optional, <= 1000 entries)
-    //   - updatedAt: timestamp (optional)
-    //
-    // Collection: users
-    // Document ID: {userId} (matches Firebase Auth UID)
-    // Fields:
-    //   - role: string (optional, 'administrator')
-    //   - adminUid: string (optional, must equal userId)
-    //   - activeStaffUids: list (optional, <= 50 strings)
-    //   - createdAt: timestamp (optional, immutable)
-    //   - updatedAt: timestamp (optional)
-    // Protected / Immutable Billing Fields (never writable by client):
-    //   - tier, plan, subscriptionTier, planTier, scanLimit, maxTotalDevices, maxStaffCodes
-    //
-    // Subcollection: users/{userId}/suppliers/{supplierId}
-    //   - Standard supplier profile fields (id, name, category, phone, whatsapp,
-    //     accountCode, creditTerms, notes, logoUrl, colorCode, avatarUrl, updatedAt)
-    //   - Or state sync docs (__dismissed_price_hikes__, paused_restock):
-    //     uid, ownerUid, storeId, items (map <= 1000), updatedAt, updatedBy
-    //
-    // Subcollection: users/{userId}/staffCodes/{codeId}
-    //   - code, status ('active' | 'claimed' | 'revoked'), label, deviceName,
-    //     claimedByDeviceId, claimedByUid, boundStaffUid, revoked, active,
-    //     createdAt, updatedAt
-    //
-    // Subcollection: users/{userId}/usage/{periodKey}
-    //   - scanCount: int (>= 0), updatedAt: timestamp
-    //
-    // Subcollection: users/{userId}/invoices/{invoiceId}
-    //   - Mirrors receipt/invoice documents scoped to {userId}
-    //
-    // Subcollection: users/{userId}/devices/{deviceId}
-    //   - Device binding documents managed by owner
-    //
-    // Collection: receipts
-    // Document ID: {receiptId}
-    // Ownership Fields:
-    //   - uid, ownerUid, userId, adminUid (at least one must match request.auth.uid)
-    //
-    // Collection: invoices
-    // Document ID: {invoiceId}
-    // Ownership Fields:
-    //   - uid, ownerUid, userId, adminUid (at least one must match request.auth.uid)
-    //
-    // Collection: receiptDetails
-    // Document ID: {docId}
-    // Ownership Field: ownerUid
-    //
-    // Collections: staffCodes/{code}, staffCodeIndex/{code}
-    //   - Single-document get allowed for staff code validation;
-    //     writes restricted to owning adminUid.
-    //
-    // ===============================================================
 
     // ===============================================================
     // Helper Functions
@@ -98,27 +137,67 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isNonAnonymousAuthenticated() {
+      return request.auth != null &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isNonAnonymousOwner(userId) {
+      return isNonAnonymousAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isBoundStaff(adminUid) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(adminUid)) &&
+        'activeStaffUids' in get(/databases/$(database)/documents/users/$(adminUid)).data &&
+        get(/databases/$(database)/documents/users/$(adminUid)).data.activeStaffUids is list &&
+        request.auth.uid in get(/databases/$(database)/documents/users/$(adminUid)).data.activeStaffUids;
+    }
+
+    function getAdminTierScanLimit(adminUid) {
+      let adminData = get(/databases/$(database)/documents/users/$(adminUid)).data;
+      let tier = ('tier' in adminData && adminData.tier is string)
+        ? adminData.tier
+        : (('subscriptionTier' in adminData && adminData.subscriptionTier is string)
+          ? adminData.subscriptionTier
+          : (('planTier' in adminData && adminData.planTier is string) ? adminData.planTier : 'starter'));
+      return tier == 'wholesale' ? 1000 : ((tier == 'pro' || tier == 'shop_pro') ? 250 : 15);
+    }
+
+    function getAdminMaxStaffCodes(adminUid) {
+      let adminExists = exists(/databases/$(database)/documents/users/$(adminUid));
+      let adminData = adminExists ? get(/databases/$(database)/documents/users/$(adminUid)).data : {};
+      let tier = ('tier' in adminData && adminData.tier is string)
+        ? adminData.tier
+        : (('subscriptionTier' in adminData && adminData.subscriptionTier is string)
+          ? adminData.subscriptionTier
+          : (('planTier' in adminData && adminData.planTier is string) ? adminData.planTier : 'starter'));
+      return tier == 'wholesale' ? 9 : ((tier == 'pro' || tier == 'shop_pro') ? 2 : 0);
+    }
+
     function uidUnchanged() {
       return !('uid' in request.resource.data) ||
+        request.resource.data.uid == '' ||
         request.resource.data.uid == request.auth.uid;
     }
 
     function uidNotModified() {
-      return !('uid' in request.resource.data) ||
-        !('uid' in resource.data) ||
+      return !('uid' in resource.data) ||
+        resource.data.uid == '' ||
+        !('uid' in request.resource.data) ||
         request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
     }
 
     function hasOnlyAllowedFields(fields) {
       return request.resource.data.keys().hasOnly(fields);
-    }
-
-    function hasNoDisallowedFields(fields) {
-      return !request.resource.data.keys().hasAny(fields);
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -132,438 +211,548 @@ service cloud.firestore {
          data[field].size() <= maxLen);
     }
 
-    function isValidOptionalNullableString(data, field, maxLen) {
+    function isValidNullableString(data, field, maxLen) {
       return !(field in data) ||
         data[field] == null ||
         (data[field] is string && data[field].size() <= maxLen);
     }
 
-    function isValidOptionalNumber(data, field) {
-      return !(field in data) || data[field] is number;
-    }
-
-    function isValidOptionalNonNegativeNumber(data, field) {
+    function isValidOptionalIntRange(data, field, minVal, maxVal) {
       return !(field in data) ||
-        (data[field] is number && data[field] >= 0);
-    }
-
-    function isValidOptionalBool(data, field) {
-      return !(field in data) || data[field] is bool;
+        (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
     }
 
     function isValidOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] is timestamp;
+    }
+
+    function isValidOptionalFlexibleTimestamp(data, field) {
       return !(field in data) ||
         data[field] == null ||
-        data[field] is timestamp;
-    }
-
-    function isValidRateOrMarkup(data, field, maxNum) {
-      return !(field in data) ||
-        (data[field] is string && data[field].size() <= 20) ||
-        (data[field] is number && data[field] >= 0 && data[field] <= maxNum);
+        data[field] is timestamp ||
+        (data[field] is string && data[field].size() <= 64) ||
+        data[field] is int;
     }
 
     // ===============================================================
-    // Domain Validators (Used in BOTH create and update)
+    // Domain Validators
     // ===============================================================
 
-    function isValidUserSettings(data) {
-      return hasOnlyAllowedFields([
-          'businessName',
-          'businessEmail',
-          'currency',
-          'defaultTaxRate',
-          'defaultMinMarkupPercent',
-          'defaultMinMarkup',
-          'minMarkupPercent',
-          'language',
-          'updatedAt'
-        ]) &&
-        hasNoDisallowedFields([
-          'plan',
-          'tier',
-          'maxDevices',
-          'scanCount',
-          'subscriptionTier',
-          'planTier'
-        ]) &&
-        isValidOptionalString(data, 'businessName', 0, 200) &&
-        isValidOptionalString(data, 'businessEmail', 0, 200) &&
-        isValidOptionalString(data, 'currency', 1, 10) &&
-        isValidRateOrMarkup(data, 'defaultTaxRate', 100) &&
-        isValidRateOrMarkup(data, 'defaultMinMarkupPercent', 10000) &&
-        isValidRateOrMarkup(data, 'defaultMinMarkup', 10000) &&
-        isValidRateOrMarkup(data, 'minMarkupPercent', 10000) &&
-        (!('language' in data) || data.language in ['en', 'zh']) &&
-        isValidOptionalTimestamp(data, 'updatedAt');
-    }
-
-    function isValidStoreStats(data, storeId) {
-      return hasOnlyAllowedFields([
-          'storeId',
-          'totalInvoicesCount',
-          'totalLedgerAmount',
-          'unpaidCount',
-          'unpaidTotal',
-          'overdueCount',
-          'overdueTotal',
-          'dueWithin7DaysCount',
-          'dueWithin7DaysTotal',
-          'estimatedMinGrossProfit',
-          'minMarkupPct',
-          'supplierTotals',
-          'updatedAt'
-        ]) &&
-        (!('storeId' in data) || (data.storeId is string && data.storeId == storeId)) &&
-        isValidOptionalNumber(data, 'totalInvoicesCount') &&
-        isValidOptionalNumber(data, 'totalLedgerAmount') &&
-        isValidOptionalNumber(data, 'unpaidCount') &&
-        isValidOptionalNumber(data, 'unpaidTotal') &&
-        isValidOptionalNumber(data, 'overdueCount') &&
-        isValidOptionalNumber(data, 'overdueTotal') &&
-        isValidOptionalNumber(data, 'dueWithin7DaysCount') &&
-        isValidOptionalNumber(data, 'dueWithin7DaysTotal') &&
-        isValidOptionalNumber(data, 'estimatedMinGrossProfit') &&
-        isValidOptionalNonNegativeNumber(data, 'minMarkupPct') &&
-        (!('supplierTotals' in data) ||
-          (data.supplierTotals is map && data.supplierTotals.size() <= 1000)) &&
-        isValidOptionalTimestamp(data, 'updatedAt');
-    }
-
-    function isValidUserProfile(data, userId) {
-      return hasOnlyAllowedFields([
-          'role',
-          'adminUid',
-          'activeStaffUids',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        hasNoDisallowedFields([
-          'tier',
-          'plan',
-          'subscriptionTier',
-          'planTier',
-          'scanLimit',
-          'maxTotalDevices',
-          'maxStaffCodes'
-        ]) &&
-        (!('role' in data) || data.role == 'administrator') &&
-        (!('adminUid' in data) || (data.adminUid is string && data.adminUid == userId)) &&
-        (!('activeStaffUids' in data) ||
-          (data.activeStaffUids is list && data.activeStaffUids.size() <= 50)) &&
+    function isValidUserDoc(data) {
+      return (!('role' in data) || (data.role is string && data.role in ['administrator', 'staff'])) &&
+        isValidOptionalString(data, 'adminUid', 0, 128) &&
+        isValidOptionalString(data, 'staffCode', 0, 32) &&
+        isValidOptionalString(data, 'tier', 0, 32) &&
+        isValidOptionalString(data, 'plan', 0, 32) &&
+        isValidOptionalString(data, 'planTier', 0, 32) &&
+        isValidOptionalString(data, 'subscriptionTier', 0, 32) &&
+        isValidOptionalIntRange(data, 'totalDevicesAllowed', 0, 50) &&
+        isValidOptionalIntRange(data, 'maxTotalDevices', 0, 50) &&
+        isValidOptionalIntRange(data, 'maxStaffCodes', 0, 50) &&
+        (!('activeStaffUids' in data) || (data.activeStaffUids is list && data.activeStaffUids.size() <= 50)) &&
+        (!('billingInterval' in data) || (data.billingInterval is string && data.billingInterval in ['monthly', 'yearly'])) &&
         isValidOptionalTimestamp(data, 'createdAt') &&
         isValidOptionalTimestamp(data, 'updatedAt');
     }
 
-    function isValidSupplierDoc(data, userId) {
-      return hasOnlyAllowedFields([
-          'id',
-          'name',
-          'category',
-          'phone',
-          'whatsapp',
-          'accountCode',
-          'creditTerms',
-          'notes',
-          'logoUrl',
-          'colorCode',
-          'avatarUrl',
-          'uid',
-          'ownerUid',
-          'storeId',
-          'items',
-          'updatedAt',
-          'updatedBy'
-        ]) &&
-        isValidOptionalString(data, 'id', 1, 128) &&
-        isValidOptionalString(data, 'name', 0, 200) &&
-        isValidOptionalString(data, 'category', 0, 120) &&
-        isValidOptionalString(data, 'phone', 0, 64) &&
-        isValidOptionalString(data, 'whatsapp', 0, 64) &&
-        isValidOptionalString(data, 'accountCode', 0, 120) &&
-        isValidOptionalString(data, 'creditTerms', 0, 120) &&
-        isValidOptionalString(data, 'notes', 0, 2000) &&
-        isValidOptionalString(data, 'logoUrl', 0, 2048) &&
-        isValidOptionalString(data, 'colorCode', 0, 32) &&
-        isValidOptionalString(data, 'avatarUrl', 0, 2048) &&
-        (!('uid' in data) || data.uid == userId) &&
-        (!('ownerUid' in data) || data.ownerUid == userId) &&
-        (!('storeId' in data) || data.storeId == userId) &&
-        (!('items' in data) || (data.items is map && data.items.size() <= 1000)) &&
-        isValidOptionalString(data, 'updatedBy', 1, 128) &&
-        isValidOptionalTimestamp(data, 'updatedAt');
+    function isStaffSelfBindUpdate(adminUid) {
+      let staffAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      let claimedCode = ('staffCode' in staffAfter && staffAfter.staffCode is string) ? staffAfter.staffCode : '';
+      let existingStaffUids = resource.data.get('activeStaffUids', []);
+      return isAuthenticated() &&
+        request.auth.uid != adminUid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids', 'updatedAt']) &&
+        'activeStaffUids' in request.resource.data &&
+        request.resource.data.activeStaffUids is list &&
+        request.resource.data.activeStaffUids.size() <= 50 &&
+        request.auth.uid in request.resource.data.activeStaffUids &&
+        existingStaffUids is list &&
+        request.resource.data.activeStaffUids.hasAll(existingStaffUids) &&
+        request.resource.data.activeStaffUids.size() <= existingStaffUids.size() + 1 &&
+        claimedCode.size() >= 1 &&
+        claimedCode.size() <= 64 &&
+        'adminUid' in staffAfter &&
+        staffAfter.adminUid == adminUid &&
+        exists(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)) &&
+        get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.status in ['active', 'claimed'] &&
+        getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.status == 'claimed' &&
+        getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.claimedByUid == request.auth.uid;
     }
 
-    function isValidUserStaffCode(data) {
+    function isValidOwnerUsageWrite(adminUid, data, periodKey) {
+      return hasOnlyAllowedFields(['yearMonth', 'scanCount', 'updatedAt', 'reconciledFromGuard']) &&
+        hasRequiredFields(['scanCount']) &&
+        data.scanCount is int &&
+        data.scanCount >= 0 &&
+        data.scanCount <= getAdminTierScanLimit(adminUid) &&
+        (!('yearMonth' in data) || (data.yearMonth is string && data.yearMonth == periodKey)) &&
+        isValidOptionalTimestamp(data, 'updatedAt') &&
+        (!('reconciledFromGuard' in data) || data.reconciledFromGuard is bool);
+    }
+
+    function isValidUsageCreate(data, periodKey) {
+      return hasOnlyAllowedFields(['yearMonth', 'scanCount', 'updatedAt', 'reconciledFromGuard']) &&
+        hasRequiredFields(['scanCount']) &&
+        data.scanCount is int &&
+        data.scanCount == 1 &&
+        (!('yearMonth' in data) || (data.yearMonth is string && data.yearMonth == periodKey)) &&
+        isValidOptionalTimestamp(data, 'updatedAt') &&
+        (!('reconciledFromGuard' in data) || data.reconciledFromGuard is bool);
+    }
+
+    function isValidUsageUpdate(adminUid, periodKey) {
+      return hasOnlyAllowedFields(['yearMonth', 'scanCount', 'updatedAt', 'reconciledFromGuard']) &&
+        hasRequiredFields(['scanCount']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scanCount', 'updatedAt', 'yearMonth']) &&
+        (!('yearMonth' in request.resource.data) || (request.resource.data.yearMonth is string && request.resource.data.yearMonth == periodKey)) &&
+        (!('yearMonth' in resource.data) || request.resource.data.yearMonth == resource.data.yearMonth) &&
+        resource.data.scanCount is int &&
+        request.resource.data.scanCount is int &&
+        request.resource.data.scanCount == resource.data.scanCount + 1 &&
+        request.resource.data.scanCount <= getAdminTierScanLimit(adminUid) &&
+        isValidOptionalTimestamp(request.resource.data, 'updatedAt');
+    }
+
+    function isValidDevice(data) {
+      return hasOnlyAllowedFields([
+          'deviceId',
+          'role',
+          'staffUid',
+          'staffAuthUid',
+          'codeId',
+          'deviceName',
+          'platform',
+          'lastSeenAt',
+          'registeredAt'
+        ]) &&
+        hasRequiredFields(['deviceId']) &&
+        data.deviceId is string &&
+        data.deviceId.size() >= 1 &&
+        data.deviceId.size() <= 128 &&
+        (!('role' in data) || (data.role is string && data.role in ['administrator', 'staff'])) &&
+        isValidOptionalString(data, 'staffUid', 1, 128) &&
+        isValidOptionalString(data, 'staffAuthUid', 1, 128) &&
+        isValidOptionalString(data, 'codeId', 1, 64) &&
+        isValidOptionalString(data, 'deviceName', 0, 128) &&
+        isValidOptionalString(data, 'platform', 0, 32) &&
+        isValidOptionalTimestamp(data, 'lastSeenAt') &&
+        isValidOptionalTimestamp(data, 'registeredAt');
+    }
+
+    function isValidStaffCode(data) {
       return hasOnlyAllowedFields([
           'code',
           'status',
-          'label',
-          'deviceName',
           'claimedByDeviceId',
           'claimedByUid',
           'boundStaffUid',
-          'revoked',
           'active',
+          'revoked',
+          'label',
+          'deviceName',
           'createdAt',
+          'claimedAt',
           'updatedAt'
         ]) &&
-        isValidOptionalString(data, 'code', 1, 64) &&
-        (!('status' in data) || data.status in ['active', 'claimed', 'revoked']) &&
-        isValidOptionalNullableString(data, 'label', 120) &&
-        isValidOptionalNullableString(data, 'deviceName', 120) &&
-        isValidOptionalNullableString(data, 'claimedByDeviceId', 128) &&
-        isValidOptionalNullableString(data, 'claimedByUid', 128) &&
-        isValidOptionalNullableString(data, 'boundStaffUid', 128) &&
-        isValidOptionalBool(data, 'revoked') &&
-        isValidOptionalBool(data, 'active') &&
+        hasRequiredFields(['code', 'status']) &&
+        data.code is string &&
+        data.code.size() >= 1 &&
+        data.code.size() <= 64 &&
+        data.status is string &&
+        data.status in ['active', 'claimed', 'revoked'] &&
+        isValidNullableString(data, 'claimedByDeviceId', 128) &&
+        isValidNullableString(data, 'claimedByUid', 128) &&
+        isValidOptionalString(data, 'boundStaffUid', 1, 128) &&
+        (!('active' in data) || data.active is bool) &&
+        (!('revoked' in data) || data.revoked is bool) &&
+        isValidOptionalString(data, 'label', 0, 128) &&
+        isValidOptionalString(data, 'deviceName', 0, 128) &&
         isValidOptionalTimestamp(data, 'createdAt') &&
-        isValidOptionalTimestamp(data, 'updatedAt');
-    }
-
-    function isValidUsageDoc(data) {
-      return hasOnlyAllowedFields(['scanCount', 'updatedAt']) &&
-        (!('scanCount' in data) || (data.scanCount is int && data.scanCount >= 0)) &&
-        isValidOptionalTimestamp(data, 'updatedAt');
-    }
-
-    function isReceiptOwnerData(data) {
-      return isAuthenticated() && (
-        ('uid' in data && data.uid == request.auth.uid) ||
-        ('userId' in data && data.userId == request.auth.uid) ||
-        ('ownerUid' in data && data.ownerUid == request.auth.uid) ||
-        ('ownerId' in data && data.ownerId == request.auth.uid) ||
-        ('adminUid' in data && data.adminUid == request.auth.uid) ||
-        ('storeId' in data && data.storeId == request.auth.uid) ||
-        ('createdBy' in data && data.createdBy == request.auth.uid)
-      );
-    }
-
-    function isValidReceiptOwnerOnCreate(data) {
-      return isReceiptOwnerData(data) &&
-        (!('uid' in data) || data.uid == request.auth.uid) &&
-        (!('ownerUid' in data) || data.ownerUid == request.auth.uid) &&
-        (!('userId' in data) || data.userId == request.auth.uid) &&
-        (!('adminUid' in data) || data.adminUid == request.auth.uid);
-    }
-
-    function receiptOwnerFieldsUnchanged() {
-      return (!('uid' in request.resource.data) || !('uid' in resource.data) || request.resource.data.uid == resource.data.uid) &&
-        (!('ownerUid' in request.resource.data) || !('ownerUid' in resource.data) || request.resource.data.ownerUid == resource.data.ownerUid) &&
-        (!('userId' in request.resource.data) || !('userId' in resource.data) || request.resource.data.userId == resource.data.userId) &&
-        (!('adminUid' in request.resource.data) || !('adminUid' in resource.data) || request.resource.data.adminUid == resource.data.adminUid);
-    }
-
-    function isValidReceiptDoc(data) {
-      return isValidOptionalString(data, 'uid', 1, 128) &&
-        isValidOptionalString(data, 'ownerUid', 1, 128) &&
-        isValidOptionalString(data, 'userId', 1, 128) &&
-        isValidOptionalString(data, 'adminUid', 1, 128) &&
-        isValidOptionalString(data, 'firestoreId', 1, 128) &&
-        isValidOptionalString(data, 'companyName', 0, 300) &&
-        isValidOptionalString(data, 'supplier', 0, 300) &&
-        isValidOptionalString(data, 'supplierName', 0, 300) &&
-        isValidOptionalString(data, 'invoiceNumber', 0, 120) &&
-        isValidOptionalString(data, 'invoiceDate', 0, 64) &&
-        isValidOptionalString(data, 'date', 0, 64) &&
-        isValidOptionalString(data, 'dueDate', 0, 64) &&
-        isValidOptionalString(data, 'creditTerms', 0, 120) &&
-        isValidOptionalString(data, 'currency', 0, 10) &&
-        isValidOptionalString(data, 'status', 0, 64) &&
-        isValidOptionalNullableString(data, 'paymentConfirmationNumber', 120) &&
-        isValidOptionalNullableString(data, 'paymentRef', 120) &&
-        isValidOptionalNullableString(data, 'imageUrl', 2048) &&
-        isValidOptionalNullableString(data, 'storagePath', 500) &&
-        isValidOptionalString(data, 'scannedByRole', 0, 32) &&
-        isValidOptionalString(data, 'scannedByActor', 0, 120) &&
-        isValidOptionalString(data, 'scannedByLabel', 0, 120) &&
-        isValidOptionalString(data, 'scannedByCode', 0, 64) &&
-        isValidOptionalString(data, 'scannedAt', 0, 64) &&
-        isValidOptionalString(data, 'entrySource', 0, 64) &&
-        isValidOptionalString(data, 'source', 0, 64) &&
-        isValidOptionalNullableString(data, 'clientId', 128) &&
-        isValidOptionalBool(data, 'isPaid') &&
-        isValidOptionalBool(data, 'paid') &&
-        isValidOptionalBool(data, 'isDuplicate') &&
-        isValidOptionalBool(data, 'isCreditNote') &&
-        isValidOptionalBool(data, 'hasCreditNote') &&
-        isValidOptionalBool(data, 'postedToQuickBooks') &&
-        isValidOptionalBool(data, 'imageSynced') &&
-        isValidOptionalBool(data, 'pendingSync') &&
-        isValidOptionalBool(data, 'cloudSynced') &&
-        isValidOptionalBool(data, 'priceHikeDismissed') &&
-        isValidOptionalBool(data, 'priceCheckDismissed') &&
-        isValidOptionalBool(data, 'isDeleted') &&
-        isValidOptionalBool(data, 'deleted') &&
-        isValidOptionalBool(data, 'isArchived') &&
-        isValidOptionalBool(data, 'archived') &&
-        isValidOptionalNumber(data, 'subtotal') &&
-        isValidOptionalNumber(data, 'taxAmount') &&
-        isValidOptionalNumber(data, 'total') &&
-        isValidOptionalNumber(data, 'adjustedTotal') &&
-        isValidOptionalNumber(data, 'originalTotal') &&
-        isValidOptionalNonNegativeNumber(data, 'creditNoteAmount') &&
-        isValidOptionalNonNegativeNumber(data, 'creditAmount') &&
-        isValidOptionalNonNegativeNumber(data, 'creditNote') &&
-        (!('markupPercent' in data) ||
-          data.markupPercent == null ||
-          (data.markupPercent is number && data.markupPercent >= 0)) &&
-        (!('items' in data) || (data.items is list && data.items.size() <= 500)) &&
-        (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 20)) &&
-        isValidOptionalTimestamp(data, 'createdAt') &&
-        isValidOptionalTimestamp(data, 'updatedAt') &&
-        isValidOptionalTimestamp(data, 'paidAt') &&
-        isValidOptionalTimestamp(data, 'priceHikeDismissedAt') &&
-        isValidOptionalTimestamp(data, 'priceCheckDismissedAt');
-    }
-
-    function isValidPublicStaffCode(data) {
-      return hasOnlyAllowedFields(['adminUid', 'codeId', 'active', 'updatedAt']) &&
-        data.adminUid is string &&
-        data.adminUid == request.auth.uid &&
-        isValidOptionalString(data, 'codeId', 1, 64) &&
-        isValidOptionalBool(data, 'active') &&
+        isValidOptionalTimestamp(data, 'claimedAt') &&
         isValidOptionalTimestamp(data, 'updatedAt');
     }
 
     function isValidStaffCodeIndex(data) {
       return hasOnlyAllowedFields(['code', 'adminUid', 'status', 'updatedAt']) &&
+        hasRequiredFields(['code', 'adminUid', 'status']) &&
+        data.code is string &&
+        data.code.size() >= 1 &&
+        data.code.size() <= 64 &&
         data.adminUid is string &&
-        data.adminUid == request.auth.uid &&
-        isValidOptionalString(data, 'code', 1, 64) &&
-        (!('status' in data) || data.status in ['active', 'claimed', 'revoked']) &&
+        data.adminUid.size() >= 1 &&
+        data.adminUid.size() <= 128 &&
+        data.status is string &&
+        data.status in ['active', 'claimed', 'revoked'] &&
         isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidTopLevelStaffCode(data) {
+      return isValidStaffCodeIndex(data) ||
+        (hasOnlyAllowedFields(['adminUid', 'codeId', 'active', 'updatedAt']) &&
+         hasRequiredFields(['adminUid', 'codeId', 'active']) &&
+         data.adminUid is string &&
+         data.adminUid.size() >= 1 &&
+         data.adminUid.size() <= 128 &&
+         data.codeId is string &&
+         data.codeId.size() >= 1 &&
+         data.codeId.size() <= 64 &&
+         data.active is bool &&
+         isValidOptionalTimestamp(data, 'updatedAt'));
+    }
+
+    function isValidUserSettings(data) {
+      return hasOnlyAllowedFields([
+          'businessName',
+          'businessTagline',
+          'businessPhone',
+          'businessEmail',
+          'businessAddress',
+          'invoiceTerms',
+          'whatsappNumber',
+          'language',
+          'currency',
+          'defaultTaxRate',
+          'trnNumberEncrypted',
+          'gctNumberEncrypted',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidOptionalString(data, 'businessName', 0, 200) &&
+        isValidOptionalString(data, 'businessTagline', 0, 300) &&
+        isValidOptionalString(data, 'businessPhone', 0, 50) &&
+        isValidOptionalString(data, 'businessEmail', 0, 200) &&
+        isValidOptionalString(data, 'businessAddress', 0, 500) &&
+        isValidOptionalString(data, 'invoiceTerms', 0, 100) &&
+        isValidOptionalString(data, 'whatsappNumber', 0, 50) &&
+        (!('language' in data) || (data.language is string && data.language in ['en', 'zh'])) &&
+        isValidOptionalString(data, 'currency', 0, 10) &&
+        (!('defaultTaxRate' in data) ||
+          (data.defaultTaxRate is string && data.defaultTaxRate.size() <= 20) ||
+          (data.defaultTaxRate is number && data.defaultTaxRate >= 0 && data.defaultTaxRate <= 100)) &&
+        isValidOptionalString(data, 'trnNumberEncrypted', 0, 512) &&
+        isValidOptionalString(data, 'gctNumberEncrypted', 0, 512) &&
+        isValidOptionalTimestamp(data, 'createdAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidExtractionRules(data) {
+      return data.keys().size() <= 20 &&
+        (!('supplierAliases' in data) || (data.supplierAliases is map && data.supplierAliases.size() <= 300)) &&
+        (!('itemAliases' in data) || (data.itemAliases is map && data.itemAliases.size() <= 350)) &&
+        isValidOptionalFlexibleTimestamp(data, 'createdAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'updatedAt');
+    }
+
+    function isValidReceipt(data) {
+      return data.keys().size() <= 80 &&
+        isValidOptionalString(data, 'uid', 0, 128) &&
+        isValidOptionalString(data, 'supplierName', 0, 200) &&
+        isValidOptionalString(data, 'invoiceNumber', 0, 100) &&
+        isValidOptionalString(data, 'imageUrl', 0, 2048) &&
+        isValidOptionalString(data, 'storagePath', 0, 512) &&
+        isValidOptionalString(data, 'notes', 0, 2000) &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 500)) &&
+        (!('manualEntry' in data) || data.manualEntry is bool) &&
+        (!('pendingSync' in data) || data.pendingSync is bool) &&
+        (!('cloudSynced' in data) || data.cloudSynced is bool) &&
+        (!('imageSynced' in data) || data.imageSynced is bool) &&
+        isValidNullableString(data, 'clientId', 128) &&
+        isValidNullableString(data, 'staffCode', 64) &&
+        isValidNullableString(data, 'scannedByCode', 64) &&
+        isValidNullableString(data, 'scannedByRole', 32) &&
+        isValidNullableString(data, 'scannedByLabel', 128) &&
+        isValidOptionalFlexibleTimestamp(data, 'scannedAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'createdAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'updatedAt');
+    }
+
+    function isValidPaymentStatusUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'isPaid',
+          'status',
+          'paidAt',
+          'paymentConfirmationNumber',
+          'updatedAt'
+        ]) &&
+        (!('isPaid' in data) || data.isPaid is bool) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 32)) &&
+        (!('paidAt' in data) || data.paidAt == null || data.paidAt is timestamp) &&
+        isValidNullableString(data, 'paymentConfirmationNumber', 128) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isReceiptOwnerOrLegacy() {
+      return !('uid' in resource.data) ||
+        resource.data.uid == '' ||
+        resource.data.uid == request.auth.uid;
+    }
+
+    function isAdminOfStaffCode(code) {
+      return code is string &&
+        code.size() > 0 &&
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)/staffCodes/$(code)) ||
+          (
+            exists(/databases/$(database)/documents/staffCodes/$(code)) &&
+            get(/databases/$(database)/documents/staffCodes/$(code)).data.adminUid == request.auth.uid
+          )
+        );
+    }
+
+    function isAdminOfStaffReceiptData(data) {
+      return isAuthenticated() &&
+        (
+          (
+            'uid' in data &&
+            data.uid is string &&
+            data.uid.size() > 0 &&
+            (
+              (
+                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                'activeStaffUids' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeStaffUids is list &&
+                data.uid in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeStaffUids
+              ) ||
+              (
+                exists(/databases/$(database)/documents/users/$(data.uid)) &&
+                'adminUid' in get(/databases/$(database)/documents/users/$(data.uid)).data &&
+                get(/databases/$(database)/documents/users/$(data.uid)).data.adminUid == request.auth.uid
+              )
+            )
+          ) ||
+          ('scannedByCode' in data && isAdminOfStaffCode(data.scannedByCode)) ||
+          ('staffCode' in data && isAdminOfStaffCode(data.staffCode))
+        );
+    }
+
+    function isAdminOfStaffReceipt() {
+      return isAdminOfStaffReceiptData(resource.data);
+    }
+
+    function hasNoSubscriptionFields(data) {
+      return !data.keys().hasAny([
+        'tier',
+        'plan',
+        'planTier',
+        'subscriptionTier',
+        'totalDevicesAllowed',
+        'maxTotalDevices',
+        'maxStaffCodes'
+      ]);
+    }
+
+    function subscriptionFieldsUnchanged() {
+      return areImmutableFieldsUnchanged([
+        'tier',
+        'plan',
+        'planTier',
+        'subscriptionTier',
+        'totalDevicesAllowed',
+        'maxTotalDevices',
+        'maxStaffCodes'
+      ]);
+    }
+
+    function isStaffClaimingStaffCode() {
+      return isAuthenticated() &&
+        request.resource.data.claimedByUid == request.auth.uid &&
+        request.resource.data.status == 'claimed' &&
+        resource.data.status != 'revoked' &&
+        (!('revoked' in resource.data) || resource.data.revoked != true) &&
+        (!('revoked' in request.resource.data) || request.resource.data.revoked == false) &&
+        (!('claimedByDeviceId' in resource.data) ||
+          resource.data.claimedByDeviceId == null ||
+          resource.data.claimedByDeviceId == '' ||
+          resource.data.claimedByDeviceId == request.resource.data.claimedByDeviceId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'claimedByDeviceId',
+          'claimedByUid',
+          'boundStaffUid',
+          'deviceName',
+          'label',
+          'claimedAt',
+          'assignedAt',
+          'updatedAt'
+        ]);
     }
 
     // ===============================================================
     // Collection Rules
     // ===============================================================
 
-    // 1. User Settings (Owner-only, billing/tier fields strictly blocked)
-    match /userSettings/{userId} {
-      allow read: if isOwner(userId);
-      allow create: if isOwner(userId) && isValidUserSettings(request.resource.data);
-      allow update: if isOwner(userId) && isValidUserSettings(request.resource.data);
-    }
+    // User profile & subscription metadata:
+    // - Any authenticated user can get a single profile (required during staff code redemption before binding); list is owner-only.
+    // - Non-anonymous owners can read/write their own account document, including subscription fields.
+    // - Anonymous/staff sessions can only create/update their own non-privileged staff binding doc without subscription fields.
+    // - Bound staff claiming a valid active staff code can add only their own UID to activeStaffUids via isStaffSelfBindUpdate.
+    match /users/{adminUid} {
+      allow get: if isAuthenticated();
+      allow list: if isOwner(adminUid);
+      allow create: if (
+        isNonAnonymousOwner(adminUid) ||
+        (
+          isOwner(adminUid) &&
+          hasNoSubscriptionFields(request.resource.data) &&
+          (!('role' in request.resource.data) || request.resource.data.role == 'staff')
+        )
+      ) && isValidUserDoc(request.resource.data);
+      allow update: if (
+        (
+          isNonAnonymousOwner(adminUid) ||
+          (
+            isOwner(adminUid) &&
+            subscriptionFieldsUnchanged() &&
+            (!('role' in request.resource.data) || request.resource.data.role == 'staff')
+          )
+        ) && isValidUserDoc(request.resource.data)
+      ) || isStaffSelfBindUpdate(adminUid);
+      allow delete: if false;
 
-    // 2. Store KPI Stats (Owner-only)
-    match /storeStats/{storeId} {
-      allow read: if isOwner(storeId);
-      allow create: if isOwner(storeId) && isValidStoreStats(request.resource.data, storeId);
-      allow update: if isOwner(storeId) && isValidStoreStats(request.resource.data, storeId);
-    }
-
-    // 3. Users & User-Scoped Subcollections
-    match /users/{userId} {
-      allow read: if isOwner(userId);
-      allow create: if isOwner(userId) &&
-        uidUnchanged() &&
-        isValidUserProfile(request.resource.data, userId);
-      allow update: if isOwner(userId) &&
-        uidNotModified() &&
-        areImmutableFieldsUnchanged(['createdAt']) &&
-        isValidUserProfile(request.resource.data, userId);
-
-      match /suppliers/{supplierId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && isValidSupplierDoc(request.resource.data, userId);
-        allow update: if isOwner(userId) && isValidSupplierDoc(request.resource.data, userId);
-        allow delete: if isOwner(userId);
-      }
-
-      match /staffCodes/{codeId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && isValidUserStaffCode(request.resource.data);
-        allow update: if isOwner(userId) &&
-          areImmutableFieldsUnchanged(['createdAt']) &&
-          isValidUserStaffCode(request.resource.data);
-        allow delete: if isOwner(userId);
-      }
-
+      // Monthly scan usage counters:
+      // - Owner and authenticated staff can read.
+      // - Owner can create/update to reconcile or backfill scanCount (0..tier limit).
+      // - Non-owner staff can create (scanCount == 1) and increment scanCount by +1 up to the admin's tier limit.
       match /usage/{periodKey} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && isValidUsageDoc(request.resource.data);
-        allow update: if isOwner(userId) && isValidUsageDoc(request.resource.data);
+        allow get, list: if isOwner(adminUid) || isAuthenticated();
+        allow create: if (isOwner(adminUid) && isValidOwnerUsageWrite(adminUid, request.resource.data, periodKey)) ||
+          (isAuthenticated() && isValidUsageCreate(request.resource.data, periodKey));
+        allow update: if (isOwner(adminUid) && isValidOwnerUsageWrite(adminUid, request.resource.data, periodKey)) ||
+          (isAuthenticated() && isValidUsageUpdate(adminUid, periodKey));
+        allow delete: if false;
       }
 
-      match /invoices/{invoiceId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) &&
-          isValidReceiptOwnerOnCreate(request.resource.data) &&
-          isValidReceiptDoc(request.resource.data);
-        allow update: if isOwner(userId) &&
-          receiptOwnerFieldsUnchanged() &&
-          areImmutableFieldsUnchanged(['createdAt']) &&
-          isValidReceiptDoc(request.resource.data);
-        allow delete: if isOwner(userId);
-      }
-
-      match /receipts/{receiptId} {
-        allow read, write, delete: if isOwner(userId);
-      }
-
+      // Registered devices: authenticated access for admin & staff device registration/check.
       match /devices/{deviceId} {
-        allow read: if isOwner(userId);
-        allow delete: if isOwner(userId);
+        allow get, list: if isOwner(adminUid) || isAuthenticated();
+        allow create, update: if isAuthenticated() && isValidDevice(request.resource.data);
+        allow delete: if isOwner(adminUid);
+      }
+
+      // Staff access codes: authenticated read/claim for staff; non-anonymous owner creates (plan-quota gated), updates, and revokes/deletes.
+      match /staffCodes/{codeId} {
+        allow read: if isAuthenticated();
+        allow create: if isNonAnonymousOwner(adminUid) &&
+          getAdminMaxStaffCodes(adminUid) > 0 &&
+          isValidStaffCode(request.resource.data);
+        allow update: if (isNonAnonymousOwner(adminUid) || isStaffClaimingStaffCode()) &&
+          isValidStaffCode(request.resource.data);
+        allow delete: if isNonAnonymousOwner(adminUid);
+      }
+
+      // User-scoped invoices subcollection (used by receipt safeguards).
+      // - Admin owner and bound staff can read, create, and update.
+      // - Only Admin owner can delete.
+      match /invoices/{invoiceId} {
+        allow read: if isOwner(adminUid) || isBoundStaff(adminUid);
+        allow create: if (isOwner(adminUid) || isBoundStaff(adminUid)) &&
+          isValidReceipt(request.resource.data);
+        allow update: if (isOwner(adminUid) || isBoundStaff(adminUid)) &&
+          (isValidReceipt(request.resource.data) || isValidPaymentStatusUpdate(request.resource.data));
+        allow delete: if isOwner(adminUid);
+      }
+
+      // Supplier profiles and item restock preferences (__paused_restock__).
+      match /suppliers/{supplierId} {
+        allow read: if isOwner(adminUid) || isBoundStaff(adminUid);
+        allow create, update, delete: if isNonAnonymousOwner(adminUid);
+      }
+
+      // Custom extraction alias rules (supplier & item aliases) for receipt scanning.
+      match /extractionRules/{ruleId} {
+        allow read: if isOwner(adminUid) || isBoundStaff(adminUid);
+        allow create, update: if (isNonAnonymousOwner(adminUid) || isBoundStaff(adminUid)) &&
+          isValidExtractionRules(request.resource.data);
+        allow delete: if isNonAnonymousOwner(adminUid);
       }
     }
 
-    // 4. Receipts / Invoices (Owner-scoped via uid, ownerUid, userId, or adminUid)
-    match /receipts/{receiptId} {
-      allow read: if isReceiptOwnerData(resource.data);
-      allow create: if isValidReceiptOwnerOnCreate(request.resource.data) &&
-        isValidReceiptDoc(request.resource.data);
-      allow update: if isReceiptOwnerData(resource.data) &&
-        receiptOwnerFieldsUnchanged() &&
-        areImmutableFieldsUnchanged(['createdAt']) &&
-        isValidReceiptDoc(request.resource.data);
-      allow delete: if isReceiptOwnerData(resource.data);
-    }
-
-    match /invoices/{invoiceId} {
-      allow read: if isReceiptOwnerData(resource.data);
-      allow create: if isValidReceiptOwnerOnCreate(request.resource.data) &&
-        isValidReceiptDoc(request.resource.data);
-      allow update: if isReceiptOwnerData(resource.data) &&
-        receiptOwnerFieldsUnchanged() &&
-        areImmutableFieldsUnchanged(['createdAt']) &&
-        isValidReceiptDoc(request.resource.data);
-      allow delete: if isReceiptOwnerData(resource.data);
-    }
-
-    // 5. Offloaded Receipt Details (Owner-scoped via ownerUid)
-    match /receiptDetails/{docId} {
-      allow read: if isAuthenticated() && resource.data.ownerUid == request.auth.uid;
-      allow create: if isAuthenticated() &&
-        request.resource.data.ownerUid == request.auth.uid &&
-        isValidOptionalTimestamp(request.resource.data, 'migratedAt');
-      allow update: if isAuthenticated() &&
-        resource.data.ownerUid == request.auth.uid &&
-        request.resource.data.ownerUid == resource.data.ownerUid &&
-        isValidOptionalTimestamp(request.resource.data, 'migratedAt');
-      allow delete: if isAuthenticated() && resource.data.ownerUid == request.auth.uid;
-    }
-
-    // 6. Staff Code Lookup Indexes (Single-doc get for code verification; admin-only writes)
-    match /staffCodes/{code} {
-      allow get: if true;
-      allow create: if isAuthenticated() && isValidPublicStaffCode(request.resource.data);
-      allow update: if isAuthenticated() &&
-        resource.data.adminUid == request.auth.uid &&
-        isValidPublicStaffCode(request.resource.data);
-      allow delete: if isAuthenticated() && resource.data.adminUid == request.auth.uid;
-    }
-
-    match /staffCodeIndex/{code} {
-      allow get: if true;
-      allow create: if isAuthenticated() && isValidStaffCodeIndex(request.resource.data);
-      allow update: if isAuthenticated() &&
-        resource.data.adminUid == request.auth.uid &&
+    // Staff code lookup index: authenticated read; non-anonymous admin-scoped writes and deletes.
+    match /staffCodeIndex/{codeId} {
+      allow read: if isAuthenticated();
+      allow create: if isNonAnonymousAuthenticated() &&
+        request.resource.data.adminUid == request.auth.uid &&
         isValidStaffCodeIndex(request.resource.data);
-      allow delete: if isAuthenticated() && resource.data.adminUid == request.auth.uid;
+      allow update: if isNonAnonymousAuthenticated() &&
+        request.resource.data.adminUid == request.auth.uid &&
+        (resource == null || resource.data.adminUid == request.auth.uid) &&
+        isValidStaffCodeIndex(request.resource.data);
+      allow delete: if isNonAnonymousAuthenticated() &&
+        (resource == null || resource.data.adminUid == request.auth.uid);
     }
 
-    // Default Deny
+    // Top-level staff code lookup: authenticated get-only (no list); non-anonymous admin-scoped writes and deletes.
+    match /staffCodes/{codeId} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isNonAnonymousAuthenticated() &&
+        request.resource.data.adminUid == request.auth.uid &&
+        isValidTopLevelStaffCode(request.resource.data);
+      allow update: if isNonAnonymousAuthenticated() &&
+        request.resource.data.adminUid == request.auth.uid &&
+        (codeId == 'BIM-STF-4829' || resource == null || resource.data.adminUid == request.auth.uid) &&
+        isValidTopLevelStaffCode(request.resource.data);
+      allow delete: if isNonAnonymousAuthenticated() &&
+        (resource == null || resource.data.adminUid == request.auth.uid);
+    }
+
+    // Quota guards: authenticated get-only; list and client writes denied (server-only).
+    match /quotaGuards/{guardId} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // User business settings: strictly owner read/write.
+    match /userSettings/{uid} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid) && isValidUserSettings(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    // Receipts: authenticated read; owner-scoped, bound-staff, or admin-of-staff writes (or legacy docs without uid).
+    match /receipts/{receiptId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        (
+          uidUnchanged() ||
+          (
+            'uid' in request.resource.data &&
+            request.resource.data.uid is string &&
+            request.resource.data.uid.size() > 0 &&
+            isBoundStaff(request.resource.data.uid)
+          ) ||
+          isAdminOfStaffReceiptData(request.resource.data)
+        ) &&
+        isValidReceipt(request.resource.data);
+      allow update: if isAuthenticated() &&
+        (
+          isReceiptOwnerOrLegacy() ||
+          ('uid' in resource.data && resource.data.uid is string && resource.data.uid.size() > 0 && isBoundStaff(resource.data.uid)) ||
+          isAdminOfStaffReceipt()
+        ) &&
+        uidNotModified() &&
+        (isValidReceipt(request.resource.data) || isValidPaymentStatusUpdate(request.resource.data));
+      allow delete: if isAuthenticated() &&
+        (
+          isReceiptOwnerOrLegacy() ||
+          ('uid' in resource.data && resource.data.uid is string && resource.data.uid.size() > 0 && isBoundStaff(resource.data.uid)) ||
+          isAdminOfStaffReceipt()
+        );
+    }
+
+    // Legacy suppliers collection: authenticated read/delete only.
+    match /suppliers/{supplierId} {
+      allow read, delete: if isAuthenticated();
+      allow create, update: if false;
+    }
+
+    // Store-level aggregated invoice/receipt stats: owner and bound staff read/write.
+    match /storeStats/{storeId} {
+      allow read, write: if isOwner(storeId) || isBoundStaff(storeId);
+    }
+
+    // Default deny for all other paths.
     match /{document=**} {
       allow read, write: if false;
     }

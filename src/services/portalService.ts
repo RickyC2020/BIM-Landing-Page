@@ -4818,6 +4818,9 @@ export async function saveScannedInvoiceWithImage(
     imageSynced: Boolean(uploadedImageUrl && uploadedImageUrl.startsWith('http')),
     isDuplicate: Boolean(payload.isDuplicate),
     scannedByRole: 'admin',
+    actorRole: 'admin',
+    createdByUid: auth.currentUser?.uid || cleanUid,
+    updatedByUid: auth.currentUser?.uid || cleanUid,
     scannedByActor: 'Admin',
     scannedByLabel: 'Admin',
     scannedAt: nowIso,
@@ -5763,6 +5766,8 @@ export async function updateInvoiceRecord(
       Number.isFinite(Number(payload.markupPercent))
         ? Math.max(0, Number(payload.markupPercent))
         : deleteField(),
+    updatedByUid: auth.currentUser?.uid || '',
+    actorRole: 'admin',
     updatedAt: serverTimestamp(),
   };
 
