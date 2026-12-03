@@ -4631,21 +4631,25 @@ async function resolveAndBackfillDuplicateImage(
     .toLowerCase()
     .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
   const normInvNo = String(invoice.invoiceNumber || '').trim();
-  const targetTotal = Number(invoice.total);
 
   let sourceDocId = '';
   let sourceData: Record<string, unknown> | null = null;
 
   if (dupFromId) {
     const candidateRefs = [
-      ...(ownerUid ? [doc(db, 'users', ownerUid, 'invoices', dupFromId)] : []),
       doc(db, 'receipts', dupFromId),
+      ...(ownerUid ? [doc(db, 'users', ownerUid, 'invoices', dupFromId)] : []),
     ];
     for (const cRef of candidateRefs) {
       const snap = await getDoc(cRef).catch(() => null);
       if (snap && snap.exists()) {
         const d = snap.data() as Record<string, unknown>;
-        if (!d.deleted && !d.isDeleted) {
+        if (d.deleted || d.isDeleted) continue;
+        const hasCloud =
+          isRemoteOrStorageUrl(d.imageUrl) ||
+          (Array.isArray(d.imageUrls) && d.imageUrls.some((u) => isRemoteOrStorageUrl(u))) ||
+          (typeof d.storagePath === 'string' && d.storagePath.trim().length > 0);
+        if (hasCloud) {
           sourceDocId = snap.id;
           sourceData = d;
           break;
@@ -4655,54 +4659,69 @@ async function resolveAndBackfillDuplicateImage(
   }
 
   if (!sourceData && ownerUid && normInvNo && normInvNo !== '—') {
-    const [scopedSnap, rootSnap] = await Promise.all([
-      getDocs(
-        query(
-          collection(db, 'users', ownerUid, 'invoices'),
-          where('invoiceNumber', '==', normInvNo),
-          limit(10),
+    const normInvLower = normInvNo.toLowerCase();
+    const queryVariants = Array.from(
+      new Set([normInvNo, normInvNo.toUpperCase(), normInvLower]),
+    );
+    const [scopedSnaps, rootSnaps] = await Promise.all([
+      Promise.all(
+        queryVariants.map((invVal) =>
+          getDocs(
+            query(
+              collection(db, 'users', ownerUid, 'invoices'),
+              where('invoiceNumber', '==', invVal),
+              limit(10),
+            ),
+          ).catch(() => null),
         ),
-      ).catch(() => null),
-      getDocs(
-        query(
-          collection(db, 'receipts'),
-          where('uid', '==', ownerUid),
-          where('invoiceNumber', '==', normInvNo),
-          limit(10),
+      ),
+      Promise.all(
+        queryVariants.map((invVal) =>
+          getDocs(
+            query(
+              collection(db, 'receipts'),
+              where('uid', '==', ownerUid),
+              where('invoiceNumber', '==', invVal),
+              limit(10),
+            ),
+          ).catch(() => null),
         ),
-      ).catch(() => null),
+      ),
     ]);
     const candidates = [
-      ...(scopedSnap?.docs || []),
-      ...(rootSnap?.docs || []),
+      ...scopedSnaps.flatMap((s) => s?.docs || []),
+      ...rootSnaps.flatMap((s) => s?.docs || []),
     ];
+    let fallbackNoSupplierMatch: { id: string; data: Record<string, unknown> } | null = null;
     for (const d of candidates) {
       if (d.id === invoice.id) continue;
       const raw = (d.data() || {}) as Record<string, unknown>;
       if (raw.deleted || raw.isDeleted) continue;
+      const candInvLower = String(raw.invoiceNumber || '').trim().toLowerCase();
+      if (candInvLower !== normInvLower) continue;
+      const hasCloud =
+        isRemoteOrStorageUrl(raw.imageUrl) ||
+        (Array.isArray(raw.imageUrls) && raw.imageUrls.some((u) => isRemoteOrStorageUrl(u))) ||
+        (typeof raw.storagePath === 'string' && raw.storagePath.trim().length > 0);
+      if (!hasCloud) continue;
       const candSup = String(
         raw.companyName || raw.supplier || raw.supplierName || raw.storeName || '',
       )
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
-      const candTotal = Number(raw.adjustedTotal ?? raw.total ?? raw.grandTotal ?? 0);
-      if (
-        normSup &&
-        candSup === normSup &&
-        Number.isFinite(targetTotal) &&
-        Math.abs(candTotal - targetTotal) <= 0.02
-      ) {
-        const hasCloud =
-          isRemoteOrStorageUrl(raw.imageUrl) ||
-          (Array.isArray(raw.imageUrls) && raw.imageUrls.some((u) => isRemoteOrStorageUrl(u))) ||
-          (typeof raw.storagePath === 'string' && raw.storagePath.trim().length > 0);
-        if (hasCloud) {
-          sourceDocId = d.id;
-          sourceData = raw;
-          break;
-        }
+      if (normSup && candSup === normSup) {
+        sourceDocId = d.id;
+        sourceData = raw;
+        break;
       }
+      if (!fallbackNoSupplierMatch) {
+        fallbackNoSupplierMatch = { id: d.id, data: raw };
+      }
+    }
+    if (!sourceData && fallbackNoSupplierMatch) {
+      sourceDocId = fallbackNoSupplierMatch.id;
+      sourceData = fallbackNoSupplierMatch.data;
     }
   }
 

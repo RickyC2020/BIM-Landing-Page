@@ -452,10 +452,13 @@ service cloud.firestore {
         isValidOptionalString(data, 'storagePath', 0, 512) &&
         isValidOptionalString(data, 'notes', 0, 2000) &&
         (!('items' in data) || (data.items is list && data.items.size() <= 500)) &&
+        (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 20)) &&
         (!('manualEntry' in data) || data.manualEntry is bool) &&
         (!('pendingSync' in data) || data.pendingSync is bool) &&
         (!('cloudSynced' in data) || data.cloudSynced is bool) &&
         (!('imageSynced' in data) || data.imageSynced is bool) &&
+        (!('isDuplicatedImageRef' in data) || data.isDuplicatedImageRef is bool) &&
+        isValidNullableString(data, 'duplicatedFromInvoiceId', 200) &&
         isValidNullableString(data, 'clientId', 128) &&
         isValidNullableString(data, 'staffCode', 64) &&
         isValidNullableString(data, 'scannedByCode', 64) &&
