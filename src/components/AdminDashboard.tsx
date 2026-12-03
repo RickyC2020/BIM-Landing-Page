@@ -101,6 +101,7 @@ import {
 interface AdminDashboardProps {
   user: User;
   lang: Language;
+  storeName?: string;
   onToggleLang: (lang: Language) => void;
   onBackToLanding: () => void;
   onStoreNameLoaded?: (name: string) => void;
@@ -119,7 +120,7 @@ const CURRENCIES = ['USD', 'JMD', 'CAD', 'GBP', 'EUR', 'CNY'] as const;
 const portalCopy = {
   en: {
     backToHome: 'Back to Landing Page',
-    portalTitle: 'Admin Web Portal',
+    portalTitle: 'Web Portal',
     portalSub: 'Live synced with your BIM mobile & tablet workspace',
     permanentRoleNote:
       'Invoice scanning happens in the BIM mobile app. This portal is for viewing & exporting ledgers.',
@@ -192,7 +193,7 @@ const portalCopy = {
   },
   zh: {
     backToHome: '返回官网首页',
-    portalTitle: '管理员网页后台',
+    portalTitle: '网页端门户',
     portalSub: '与您的 BIM 手机及平板工作区实时云端同步',
     permanentRoleNote:
       '发票拍照扫描请在 BIM 手机应用中完成，网页端用于查看与导出对账单。',
@@ -264,6 +265,7 @@ const portalCopy = {
 export function AdminDashboard({
   user,
   lang,
+  storeName = '',
   onToggleLang,
   onBackToLanding,
   onStoreNameLoaded,
@@ -1951,7 +1953,17 @@ export function AdminDashboard({
               <span>{c.backToHome}</span>
             </button>
             <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
-              {c.portalTitle}
+              {(() => {
+                const resolvedName = (
+                  settingsForm.businessName ||
+                  storeName ||
+                  ''
+                ).trim();
+                if (!resolvedName) return c.portalTitle;
+                return lang === 'zh'
+                  ? `${resolvedName} 网页端门户`
+                  : `${resolvedName} Web Portal`;
+              })()}
             </h1>
           </div>
         </div>

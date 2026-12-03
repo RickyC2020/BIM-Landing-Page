@@ -299,6 +299,7 @@ export function App() {
             <AdminDashboard
               user={authUser}
               lang={lang}
+              storeName={storeName}
               onToggleLang={handleToggleLang}
               onBackToLanding={() => setShowDashboard(false)}
               onStoreNameLoaded={handleStoreNameLoaded}
