@@ -4,7 +4,6 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '../_lib/firebaseAdmin.js';
 import {
   getPaddleClient,
-  normalizeCheckoutTier,
   resolveTierFromPaddlePriceId,
   TIER_SPEC,
   type CanonicalTier,
@@ -49,24 +48,64 @@ async function resolveFirebaseUid(
   return snap.docs[0].id;
 }
 
-async function syncUserSubscription(params: {
+async function syncUserSubscriptionIdempotent(params: {
+  eventId: string;
+  eventType: string;
+  occurredAt: string;
   firebaseUid: string;
   tier: CanonicalTier;
   subscriptionStatus: string;
   paddleCustomerId: string | null;
   paddleSubscriptionId: string | null;
-}): Promise<void> {
+}): Promise<'applied' | 'duplicate' | 'stale'> {
+  const db = getAdminDb();
+  const eventRef = db.collection('paddleWebhookEvents').doc(params.eventId);
+  const userRef = db.collection('users').doc(params.firebaseUid);
+  const parsedMs = Date.parse(params.occurredAt);
+  const eventOccurredAtMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
+
   const isInactive =
     params.subscriptionStatus === 'canceled' ||
     params.subscriptionStatus === 'paused';
   const effectiveTier: CanonicalTier = isInactive ? 'starter' : params.tier;
   const spec = TIER_SPEC[effectiveTier];
 
-  const db = getAdminDb();
-  await db
-    .collection('users')
-    .doc(params.firebaseUid)
-    .set(
+  return db.runTransaction(async (tx) => {
+    const [eventSnap, userSnap] = await Promise.all([
+      tx.get(eventRef),
+      tx.get(userRef),
+    ]);
+
+    if (eventSnap.exists) {
+      return 'duplicate';
+    }
+
+    const existingLastMs = Number(userSnap.data()?.lastPaddleEventAtMs);
+    if (Number.isFinite(existingLastMs) && eventOccurredAtMs < existingLastMs) {
+      tx.set(eventRef, {
+        eventId: params.eventId,
+        eventType: params.eventType,
+        firebaseUid: params.firebaseUid,
+        occurredAt: params.occurredAt,
+        occurredAtMs: eventOccurredAtMs,
+        outcome: 'ignored_stale',
+        processedAt: FieldValue.serverTimestamp(),
+      });
+      return 'stale';
+    }
+
+    tx.set(eventRef, {
+      eventId: params.eventId,
+      eventType: params.eventType,
+      firebaseUid: params.firebaseUid,
+      occurredAt: params.occurredAt,
+      occurredAtMs: eventOccurredAtMs,
+      outcome: 'applied',
+      processedAt: FieldValue.serverTimestamp(),
+    });
+
+    tx.set(
+      userRef,
       {
         plan: effectiveTier,
         tier: effectiveTier,
@@ -83,10 +122,16 @@ async function syncUserSubscription(params: {
         ...(params.paddleSubscriptionId !== undefined
           ? { paddleSubscriptionId: params.paddleSubscriptionId }
           : {}),
+        lastPaddleEventId: params.eventId,
+        lastPaddleEventAt: params.occurredAt,
+        lastPaddleEventAtMs: eventOccurredAtMs,
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true },
     );
+
+    return 'applied';
+  });
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
@@ -116,7 +161,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const rawBody = await readRawBody(req);
     event = await paddle.webhooks.unmarshal(rawBody, webhookSecret, signature);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Invalid Paddle webhook signature.';
+    const msg =
+      err instanceof Error ? err.message : 'Invalid Paddle webhook signature.';
     return sendJson(res, 400, { error: msg });
   }
 
@@ -130,7 +176,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           id?: string;
           status?: string;
           customerId?: string | null;
-          customData?: { firebaseUid?: string; tier?: string } | null;
+          customData?: { firebaseUid?: string } | null;
           items?: Array<{ price?: { id?: string | null } | null }>;
         };
         const customerId = sub.customerId ? String(sub.customerId) : null;
@@ -138,12 +184,32 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           sub.customData?.firebaseUid,
           customerId,
         );
-        if (!firebaseUid) break;
+        if (!firebaseUid) {
+          console.error('[Paddle Webhook] Missing firebaseUid for subscription event', {
+            eventId: event.eventId,
+            eventType: event.eventType,
+            customerId,
+            subscriptionId: sub.id || null,
+          });
+          return sendJson(res, 500, {
+            error: 'Unable to resolve firebaseUid for Paddle subscription event.',
+          });
+        }
 
         const priceId = sub.items?.[0]?.price?.id || null;
-        const resolvedTier =
-          resolveTierFromPaddlePriceId(priceId) ||
-          normalizeCheckoutTier(sub.customData?.tier);
+        const resolvedTier = resolveTierFromPaddlePriceId(priceId);
+        if (!resolvedTier) {
+          console.error('[Paddle Webhook] Unmapped Paddle priceId', {
+            eventId: event.eventId,
+            eventType: event.eventType,
+            priceId,
+            firebaseUid,
+          });
+          return sendJson(res, 500, {
+            error: `Unmapped Paddle priceId: ${priceId || 'missing'}`,
+          });
+        }
+
         const status =
           event.eventType === EventName.SubscriptionCanceled
             ? 'canceled'
@@ -151,7 +217,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
               ? 'past_due'
               : String(sub.status || 'active');
 
-        await syncUserSubscription({
+        const outcome = await syncUserSubscriptionIdempotent({
+          eventId: event.eventId,
+          eventType: event.eventType,
+          occurredAt: event.occurredAt,
           firebaseUid,
           tier: resolvedTier,
           subscriptionStatus: status,
@@ -161,14 +230,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
               ? null
               : sub.id || null,
         });
-        break;
+        return sendJson(res, 200, { received: true, outcome });
       }
 
       case EventName.TransactionCompleted: {
         const tx = event.data as unknown as {
           customerId?: string | null;
           subscriptionId?: string | null;
-          customData?: { firebaseUid?: string; tier?: string } | null;
+          customData?: { firebaseUid?: string } | null;
           items?: Array<{ price?: { id?: string | null } | null }>;
         };
         const customerId = tx.customerId ? String(tx.customerId) : null;
@@ -176,30 +245,68 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           tx.customData?.firebaseUid,
           customerId,
         );
-        if (!firebaseUid) break;
+        if (!firebaseUid) {
+          console.error('[Paddle Webhook] Missing firebaseUid for transaction.completed', {
+            eventId: event.eventId,
+            eventType: event.eventType,
+            customerId,
+            subscriptionId: tx.subscriptionId || null,
+          });
+          return sendJson(res, 500, {
+            error: 'Unable to resolve firebaseUid for Paddle transaction event.',
+          });
+        }
 
-        const priceId = tx.items?.[0]?.price?.id || null;
-        const resolvedTier =
-          resolveTierFromPaddlePriceId(priceId) ||
-          normalizeCheckoutTier(tx.customData?.tier);
+        let priceId = tx.items?.[0]?.price?.id || null;
+        let confirmedStatus = 'completed';
+        if (tx.subscriptionId) {
+          const liveSub = await paddle.subscriptions.get(tx.subscriptionId);
+          confirmedStatus = String(liveSub.status || 'active');
+          priceId = priceId || liveSub.items?.[0]?.price?.id || null;
+        }
 
-        await syncUserSubscription({
+        const resolvedTier = resolveTierFromPaddlePriceId(priceId);
+        if (!resolvedTier) {
+          console.error('[Paddle Webhook] Unmapped Paddle priceId on transaction.completed', {
+            eventId: event.eventId,
+            eventType: event.eventType,
+            priceId,
+            firebaseUid,
+          });
+          return sendJson(res, 500, {
+            error: `Unmapped Paddle priceId: ${priceId || 'missing'}`,
+          });
+        }
+
+        // Only update entitlement if transaction is tied to an active/trialing subscription
+        // (or non-subscription purchase), avoiding overwriting past_due/canceled states.
+        if (tx.subscriptionId && confirmedStatus !== 'active' && confirmedStatus !== 'trialing') {
+          return sendJson(res, 200, {
+            received: true,
+            outcome: 'deferred_to_subscription_status',
+            subscriptionStatus: confirmedStatus,
+          });
+        }
+
+        const outcome = await syncUserSubscriptionIdempotent({
+          eventId: event.eventId,
+          eventType: event.eventType,
+          occurredAt: event.occurredAt,
           firebaseUid,
           tier: resolvedTier,
-          subscriptionStatus: 'active',
+          subscriptionStatus: tx.subscriptionId ? confirmedStatus : 'active',
           paddleCustomerId: customerId,
           paddleSubscriptionId: tx.subscriptionId || null,
         });
-        break;
+        return sendJson(res, 200, { received: true, outcome });
       }
 
       default:
-        break;
+        return sendJson(res, 200, { received: true, ignored: event.eventType });
     }
-
-    return sendJson(res, 200, { received: true });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Paddle webhook handler failed.';
+    const msg =
+      err instanceof Error ? err.message : 'Paddle webhook handler failed.';
     return sendJson(res, 500, { error: msg });
   }
 }

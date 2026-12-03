@@ -19,6 +19,7 @@ import {
 import {
   openPaddleBillingPortal,
   startPaddleCheckout,
+  subscribeToPaddleCheckoutCompleted,
 } from './services/paddleService';
 import { translations, type Language } from './i18n/translations';
 import { Navbar } from './components/Navbar';
@@ -284,6 +285,12 @@ export function App() {
     setLang(nextLang);
     setTimeout(() => setIsLangFading(false), 150);
   };
+
+  useEffect(() => {
+    return subscribeToPaddleCheckoutCompleted(() => {
+      setCheckoutBanner('success');
+    });
+  }, []);
 
   useEffect(() => {
     if (!authUser) {

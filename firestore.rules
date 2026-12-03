@@ -22,6 +22,16 @@ rules_version = '2';
 //   - maxTotalDevices: int (optional, 0..50, non-anonymous owner writable)
 //   - maxStaffCodes: int (optional, 0..50, non-anonymous owner writable)
 //
+// Subcollection: users/{adminUid}/public
+// Document ID: {docId} (e.g., 'limits')
+// Fields:
+//   - subscriptionTier: string (optional, max 32 chars)
+//   - tier: string (optional, max 32 chars)
+//   - maxTotalDevices: int (optional, 0..50)
+//   - maxStaffCodes: int (optional, 0..50)
+//   - updatedAt: timestamp | string | int | null (optional)
+//   Access: Authenticated get; owner list/delete; non-anonymous owner create/update.
+//
 // Subcollection: users/{adminUid}/usage
 // Document ID: {periodKey} (YYYY-MM)
 // Fields:
@@ -276,9 +286,18 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids']) &&
         request.resource.data.activeStaffUids is list &&
         request.auth.uid in request.resource.data.activeStaffUids &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.adminUid == adminUid &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'staff';
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.adminUid == adminUid &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'staff';
+    }
+
+    function isValidPublicLimitsDoc(data) {
+      return hasOnlyAllowedFields(['subscriptionTier', 'tier', 'maxTotalDevices', 'maxStaffCodes', 'updatedAt']) &&
+        isValidOptionalString(data, 'subscriptionTier', 0, 32) &&
+        isValidOptionalString(data, 'tier', 0, 32) &&
+        isValidOptionalIntRange(data, 'maxTotalDevices', 0, 50) &&
+        isValidOptionalIntRange(data, 'maxStaffCodes', 0, 50) &&
+        isValidOptionalFlexibleTimestamp(data, 'updatedAt');
     }
 
     function isValidOwnerUsageWrite(adminUid, data, periodKey) {
@@ -713,12 +732,12 @@ service cloud.firestore {
     // ===============================================================
 
     // User profile & subscription metadata:
-    // - Any authenticated user can get a single profile (required during staff code redemption before binding); list is owner-only.
+    // - Owner and bound staff can get the user profile; list is owner-only.
     // - Non-anonymous owners can read/write their own account document, excluding subscription/billing fields (managed server-side).
     // - Anonymous/staff sessions can only create/update their own non-privileged staff binding doc without subscription fields.
     // - Bound staff claiming a valid active staff code can add only their own UID to activeStaffUids via isStaffSelfBindUpdate.
     match /users/{adminUid} {
-      allow get: if isAuthenticated();
+      allow get: if isOwner(adminUid) || isBoundStaff(adminUid);
       allow list: if isOwner(adminUid);
       allow create: if (
         isNonAnonymousOwner(adminUid) ||
@@ -743,12 +762,21 @@ service cloud.firestore {
       ) || isStaffSelfBindUpdate(adminUid);
       allow delete: if false;
 
+      // Public non-PII plan/device limits readable during staff code redemption before binding.
+      match /public/{docId} {
+        allow get: if isAuthenticated();
+        allow list: if isOwner(adminUid);
+        allow create, update: if isNonAnonymousOwner(adminUid) &&
+          isValidPublicLimitsDoc(request.resource.data);
+        allow delete: if isOwner(adminUid);
+      }
+
       // Monthly scan usage counters:
-      // - Owner and authenticated staff can read.
+      // - Owner and bound staff can read.
       // - Owner can create/update to reconcile or backfill scanCount (0..tier limit).
       // - Non-owner staff can create (scanCount == 1) and increment scanCount by +1 up to the admin's tier limit.
       match /usage/{periodKey} {
-        allow get, list: if isOwner(adminUid) || isAuthenticated();
+        allow get, list: if isOwner(adminUid) || isBoundStaff(adminUid);
         allow create: if (isOwner(adminUid) && isValidOwnerUsageWrite(adminUid, request.resource.data, periodKey)) ||
           (isAuthenticated() && isValidUsageCreate(request.resource.data, periodKey));
         allow update: if (isOwner(adminUid) && isValidOwnerUsageWrite(adminUid, request.resource.data, periodKey)) ||
@@ -756,9 +784,9 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Registered devices: authenticated access for admin & staff device registration/check.
+      // Registered devices: owner and bound staff read access; authenticated device registration/check.
       match /devices/{deviceId} {
-        allow get, list: if isOwner(adminUid) || isAuthenticated();
+        allow get, list: if isOwner(adminUid) || isBoundStaff(adminUid);
         allow create: if isAuthenticated() && isValidDevice(request.resource.data);
         allow update: if isAuthenticated() &&
           isValidDeviceUpdate(request.resource.data) &&

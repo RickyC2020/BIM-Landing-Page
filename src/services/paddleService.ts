@@ -4,8 +4,36 @@ import { auth } from '../firebase';
 export type CheckoutTier = 'starter' | 'pro' | 'wholesale';
 export type CheckoutBillingCycle = 'monthly' | 'yearly';
 
+export const PADDLE_CHECKOUT_COMPLETED_EVENT = 'bim:paddle-checkout-completed';
+
 let paddlePromise: Promise<Paddle | undefined> | null = null;
-let checkoutCompletedHandler: (() => void) | null = null;
+const checkoutCompletedListeners = new Set<() => void>();
+
+export function subscribeToPaddleCheckoutCompleted(
+  listener: () => void,
+): () => void {
+  checkoutCompletedListeners.add(listener);
+  return () => {
+    checkoutCompletedListeners.delete(listener);
+  };
+}
+
+function notifyCheckoutCompleted(): void {
+  checkoutCompletedListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // Ignore individual listener errors
+    }
+  });
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent(PADDLE_CHECKOUT_COMPLETED_EVENT));
+    } catch {
+      // Ignore CustomEvent errors
+    }
+  }
+}
 
 function resolveClientPriceId(
   tier: CheckoutTier,
@@ -48,7 +76,7 @@ async function getPaddleInstance(): Promise<Paddle> {
       environment,
       eventCallback: (event) => {
         if (event.name === 'checkout.completed') {
-          checkoutCompletedHandler?.();
+          notifyCheckoutCompleted();
         }
       },
     });
@@ -79,24 +107,37 @@ export async function startPaddleCheckout(
     );
   }
 
-  checkoutCompletedHandler = onCompleted || null;
-  const paddle = await getPaddleInstance();
-  const successUrl = `${window.location.origin}/?checkout=success`;
+  let unsubOnce: (() => void) | null = null;
+  if (onCompleted) {
+    unsubOnce = subscribeToPaddleCheckoutCompleted(() => {
+      unsubOnce?.();
+      unsubOnce = null;
+      onCompleted();
+    });
+  }
 
-  paddle.Checkout.open({
-    items: [{ priceId, quantity: 1 }],
-    ...(user.email ? { customer: { email: user.email } } : {}),
-    customData: {
-      firebaseUid: user.uid,
-      tier,
-      billingCycle,
-    },
-    settings: {
-      displayMode: 'overlay',
-      allowLogout: false,
-      successUrl,
-    },
-  });
+  try {
+    const paddle = await getPaddleInstance();
+    const successUrl = `${window.location.origin}/?checkout=success`;
+
+    paddle.Checkout.open({
+      items: [{ priceId, quantity: 1 }],
+      ...(user.email ? { customer: { email: user.email } } : {}),
+      customData: {
+        firebaseUid: user.uid,
+        tier,
+        billingCycle,
+      },
+      settings: {
+        displayMode: 'overlay',
+        allowLogout: false,
+        successUrl,
+      },
+    });
+  } catch (err) {
+    unsubOnce?.();
+    throw err;
+  }
 }
 
 export async function openPaddleBillingPortal(): Promise<void> {
