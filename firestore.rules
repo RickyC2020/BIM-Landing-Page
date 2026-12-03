@@ -262,11 +262,16 @@ service cloud.firestore {
     }
 
     function isStaffSelfBindUpdate(adminUid) {
-      let staffAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-      let claimedCode = ('staffCode' in staffAfter && staffAfter.staffCode is string) ? staffAfter.staffCode : '';
+      let staffDocExists = exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      let staffDoc = staffDocExists ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data : {};
+      let claimedCode = ('staffCode' in staffDoc && staffDoc.staffCode is string) ? staffDoc.staffCode : '';
       let existingStaffUids = ('activeStaffUids' in resource.data && resource.data.activeStaffUids is list) ? resource.data.activeStaffUids : [];
+      let codePathExists = claimedCode.size() >= 1 && claimedCode.size() <= 64 &&
+        exists(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode));
+      let codeDoc = codePathExists ? get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data : {};
       return isAuthenticated() &&
         request.auth.uid != adminUid &&
+        staffDocExists &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids', 'updatedAt']) &&
         'activeStaffUids' in request.resource.data &&
         request.resource.data.activeStaffUids is list &&
@@ -277,14 +282,14 @@ service cloud.firestore {
         request.resource.data.activeStaffUids.size() <= existingStaffUids.size() + 1 &&
         claimedCode.size() >= 1 &&
         claimedCode.size() <= 64 &&
-        'adminUid' in staffAfter &&
-        staffAfter.adminUid == adminUid &&
-        exists(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)) &&
-        get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.status in ['active', 'pending', 'unused', 'claimed'] &&
-        getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.status == 'claimed' &&
-        (getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.claimedByUid == request.auth.uid ||
-          getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.boundUid == request.auth.uid ||
-          getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.boundStaffUid == request.auth.uid);
+        'adminUid' in staffDoc &&
+        staffDoc.adminUid == adminUid &&
+        codePathExists &&
+        'status' in codeDoc &&
+        codeDoc.status == 'claimed' &&
+        (('claimedByUid' in codeDoc && codeDoc.claimedByUid == request.auth.uid) ||
+          ('boundUid' in codeDoc && codeDoc.boundUid == request.auth.uid) ||
+          ('boundStaffUid' in codeDoc && codeDoc.boundStaffUid == request.auth.uid));
     }
 
     function isValidOwnerUsageWrite(adminUid, data, periodKey) {
@@ -766,7 +771,14 @@ service cloud.firestore {
                 ('codeId' in resource.data && resource.data.codeId == request.resource.data.codeId) ||
                 (
                   exists(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(request.resource.data.codeId)) &&
-                  getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(request.resource.data.codeId)).data.claimedByUid == request.auth.uid
+                  (
+                    ('claimedByUid' in get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(request.resource.data.codeId)).data &&
+                      get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(request.resource.data.codeId)).data.claimedByUid == request.auth.uid) ||
+                    ('boundUid' in get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(request.resource.data.codeId)).data &&
+                      get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(request.resource.data.codeId)).data.boundUid == request.auth.uid) ||
+                    ('boundStaffUid' in get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(request.resource.data.codeId)).data &&
+                      get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(request.resource.data.codeId)).data.boundStaffUid == request.auth.uid)
+                  )
                 )
               )
             )
