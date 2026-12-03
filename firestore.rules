@@ -257,14 +257,14 @@ service cloud.firestore {
         isValidNullableString(data, 'deviceId', 128) &&
         isValidOptionalFlexibleTimestamp(data, 'redeemedAt') &&
         isValidOptionalFlexibleTimestamp(data, 'lastLoginAt') &&
-        isValidOptionalTimestamp(data, 'createdAt') &&
-        isValidOptionalTimestamp(data, 'updatedAt');
+        isValidOptionalFlexibleTimestamp(data, 'createdAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'updatedAt');
     }
 
     function isStaffSelfBindUpdate(adminUid) {
       let staffAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
       let claimedCode = ('staffCode' in staffAfter && staffAfter.staffCode is string) ? staffAfter.staffCode : '';
-      let existingStaffUids = resource.data.get('activeStaffUids', []);
+      let existingStaffUids = ('activeStaffUids' in resource.data && resource.data.activeStaffUids is list) ? resource.data.activeStaffUids : [];
       return isAuthenticated() &&
         request.auth.uid != adminUid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids', 'updatedAt']) &&
@@ -345,10 +345,49 @@ service cloud.firestore {
         isValidOptionalTimestamp(data, 'registeredAt');
     }
 
+    function isValidDeviceUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'deviceId',
+          'role',
+          'staffUid',
+          'staffAuthUid',
+          'codeId',
+          'deviceName',
+          'platform',
+          'lastSeenAt',
+          'registeredAt',
+          'appVersion',
+          'osVersion',
+          'pushToken',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(['deviceId']) &&
+        data.deviceId is string &&
+        data.deviceId.size() >= 1 &&
+        data.deviceId.size() <= 128 &&
+        (!('role' in data) || (data.role is string && data.role in ['administrator', 'staff'])) &&
+        isValidOptionalString(data, 'staffUid', 1, 128) &&
+        isValidOptionalString(data, 'staffAuthUid', 1, 128) &&
+        isValidOptionalString(data, 'codeId', 1, 64) &&
+        isValidOptionalString(data, 'deviceName', 0, 128) &&
+        isValidOptionalString(data, 'platform', 0, 32) &&
+        isValidOptionalFlexibleTimestamp(data, 'lastSeenAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'registeredAt') &&
+        isValidNullableString(data, 'appVersion', 64) &&
+        isValidNullableString(data, 'osVersion', 64) &&
+        isValidNullableString(data, 'pushToken', 512) &&
+        isValidOptionalFlexibleTimestamp(data, 'updatedAt');
+    }
+
     function isValidStaffCode(data) {
       return hasOnlyAllowedFields([
           'code',
           'status',
+          'adminUid',
+          'createdBy',
+          'maxUses',
+          'usedCount',
+          'role',
           'claimedByDeviceId',
           'claimedByUid',
           'boundUid',
@@ -362,6 +401,7 @@ service cloud.firestore {
           'deviceName',
           'createdAt',
           'claimedAt',
+          'assignedAt',
           'redeemedAt',
           'lastLoginAt',
           'expiresAt',
@@ -373,6 +413,11 @@ service cloud.firestore {
         data.code.size() <= 64 &&
         data.status is string &&
         data.status in ['active', 'claimed', 'revoked'] &&
+        isValidNullableString(data, 'adminUid', 128) &&
+        isValidNullableString(data, 'createdBy', 128) &&
+        (!('maxUses' in data) || data.maxUses == null || (data.maxUses is int && data.maxUses >= 0 && data.maxUses <= 1000)) &&
+        (!('usedCount' in data) || data.usedCount == null || (data.usedCount is int && data.usedCount >= 0 && data.usedCount <= 1000)) &&
+        isValidNullableString(data, 'role', 32) &&
         isValidNullableString(data, 'claimedByDeviceId', 128) &&
         isValidNullableString(data, 'claimedByUid', 128) &&
         isValidNullableString(data, 'boundUid', 128) &&
@@ -386,9 +431,28 @@ service cloud.firestore {
         isValidNullableString(data, 'deviceName', 128) &&
         isValidOptionalFlexibleTimestamp(data, 'createdAt') &&
         isValidOptionalFlexibleTimestamp(data, 'claimedAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'assignedAt') &&
         isValidOptionalFlexibleTimestamp(data, 'redeemedAt') &&
         isValidOptionalFlexibleTimestamp(data, 'lastLoginAt') &&
         isValidOptionalFlexibleTimestamp(data, 'expiresAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'updatedAt');
+    }
+
+    function isValidStaffCodeClaimFields(data) {
+      return data.status == 'claimed' &&
+        isValidNullableString(data, 'claimedByDeviceId', 128) &&
+        isValidNullableString(data, 'claimedByUid', 128) &&
+        isValidNullableString(data, 'boundUid', 128) &&
+        isValidNullableString(data, 'boundStaffUid', 128) &&
+        isValidNullableString(data, 'staffEmail', 200) &&
+        isValidNullableString(data, 'staffName', 128) &&
+        isValidNullableString(data, 'deviceId', 128) &&
+        isValidNullableString(data, 'deviceName', 128) &&
+        isValidNullableString(data, 'label', 128) &&
+        isValidOptionalFlexibleTimestamp(data, 'claimedAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'assignedAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'redeemedAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'lastLoginAt') &&
         isValidOptionalFlexibleTimestamp(data, 'updatedAt');
     }
 
@@ -678,7 +742,8 @@ service cloud.firestore {
       // Registered devices: authenticated access for admin & staff device registration/check.
       match /devices/{deviceId} {
         allow get, list: if isOwner(adminUid) || isAuthenticated();
-        allow create, update: if isAuthenticated() && isValidDevice(request.resource.data);
+        allow create: if isAuthenticated() && isValidDevice(request.resource.data);
+        allow update: if isAuthenticated() && isValidDeviceUpdate(request.resource.data);
         allow delete: if isOwner(adminUid);
       }
 
@@ -688,8 +753,8 @@ service cloud.firestore {
         allow create: if isNonAnonymousOwner(adminUid) &&
           getAdminMaxStaffCodes(adminUid) > 0 &&
           isValidStaffCode(request.resource.data);
-        allow update: if (isNonAnonymousOwner(adminUid) || isStaffClaimingStaffCode()) &&
-          isValidStaffCode(request.resource.data);
+        allow update: if (isNonAnonymousOwner(adminUid) && isValidStaffCode(request.resource.data)) ||
+          (isStaffClaimingStaffCode() && isValidStaffCodeClaimFields(request.resource.data));
         allow delete: if isNonAnonymousOwner(adminUid);
       }
 
