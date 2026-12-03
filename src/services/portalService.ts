@@ -92,6 +92,8 @@ export interface InvoiceRecord {
   imageUrl: string | null;
   imageUrls?: string[];
   storagePath: string | null;
+  hasLocalPhoto?: boolean;
+  imageSynced?: boolean;
   isDuplicatedImageRef?: boolean;
   duplicatedFromInvoiceId?: string | null;
   creditTerms?: string;
@@ -823,6 +825,12 @@ function hydrateSummaryReceiptRecord(
       imageUrl: directUrl,
       ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
       storagePath,
+      ...(data.hasLocalPhoto !== undefined
+        ? { hasLocalPhoto: Boolean(data.hasLocalPhoto) }
+        : {}),
+      ...(data.imageSynced !== undefined
+        ? { imageSynced: Boolean(data.imageSynced) }
+        : {}),
       ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
       ...(data.duplicatedFromInvoiceId
         ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }
@@ -2861,6 +2869,12 @@ export async function fetchStoreDashboardData(
         imageUrl: directUrl,
         ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
         storagePath,
+        ...(data.hasLocalPhoto !== undefined
+          ? { hasLocalPhoto: Boolean(data.hasLocalPhoto) }
+          : {}),
+        ...(data.imageSynced !== undefined
+          ? { imageSynced: Boolean(data.imageSynced) }
+          : {}),
         ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
         ...(data.duplicatedFromInvoiceId
           ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }
@@ -4869,6 +4883,8 @@ export interface CreateInvoicePayload extends UpdateInvoicePayload {
   imageUrl?: string | null;
   imageUrls?: string[];
   storagePath?: string | null;
+  hasLocalPhoto?: boolean;
+  imageSynced?: boolean;
   isDuplicatedImageRef?: boolean;
   duplicatedFromInvoiceId?: string | null;
   creditTerms?: string;
@@ -4933,10 +4949,13 @@ export async function createInvoiceRecord(
   const hasImageRef = Boolean(
     cleanImageUrl || effectiveImageUrls.length > 0 || cleanStoragePath,
   );
+  const hasLocalPhoto = Boolean(payload.hasLocalPhoto);
+  const imageSynced = hasImageRef;
   const isDuplicatedImageRef = Boolean(payload.isDuplicatedImageRef && hasImageRef);
-  const duplicatedFromInvoiceId = isDuplicatedImageRef
-    ? String(payload.duplicatedFromInvoiceId || '').trim() || null
-    : null;
+  const duplicatedFromInvoiceId =
+    isDuplicatedImageRef || hasLocalPhoto || payload.imageSynced === false
+      ? String(payload.duplicatedFromInvoiceId || '').trim() || null
+      : null;
 
   const newReceiptDoc = {
     uid: cleanUid,
@@ -4975,7 +4994,8 @@ export async function createInvoiceRecord(
     imageUrl: cleanImageUrl,
     imageUrls: effectiveImageUrls,
     storagePath: cleanStoragePath,
-    imageSynced: hasImageRef,
+    imageSynced,
+    ...(hasLocalPhoto ? { hasLocalPhoto: true } : {}),
     ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
     ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
     isDuplicate: Boolean(payload.isDuplicate),
@@ -5013,6 +5033,8 @@ export async function createInvoiceRecord(
     imageUrl: cleanImageUrl || null,
     ...(effectiveImageUrls.length > 0 ? { imageUrls: effectiveImageUrls } : {}),
     storagePath: cleanStoragePath || null,
+    imageSynced,
+    ...(hasLocalPhoto ? { hasLocalPhoto: true } : {}),
     ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
     ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
     creditTerms: payload.creditTerms,
@@ -5435,6 +5457,12 @@ export function subscribeToStoreReceipts(
           imageUrl: directUrl,
           ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
           storagePath,
+          ...(data.hasLocalPhoto !== undefined
+            ? { hasLocalPhoto: Boolean(data.hasLocalPhoto) }
+            : {}),
+          ...(data.imageSynced !== undefined
+            ? { imageSynced: Boolean(data.imageSynced) }
+            : {}),
           ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
           ...(data.duplicatedFromInvoiceId
             ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }

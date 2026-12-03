@@ -391,6 +391,10 @@ export function InvoiceEditModal({
           imageUrl: invoice.imageUrl,
           imageUrls: invoice.imageUrls,
           storagePath: invoice.storagePath,
+          hasLocalPhoto: Boolean(invoice.hasLocalPhoto),
+          imageSynced: Boolean(
+            invoice.imageUrl || invoice.imageUrls?.length || invoice.storagePath,
+          ),
           isDuplicatedImageRef: Boolean(
             invoice.imageUrl || invoice.imageUrls?.length || invoice.storagePath,
           ),

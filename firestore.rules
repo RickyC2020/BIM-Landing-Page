@@ -457,6 +457,7 @@ service cloud.firestore {
         (!('pendingSync' in data) || data.pendingSync is bool) &&
         (!('cloudSynced' in data) || data.cloudSynced is bool) &&
         (!('imageSynced' in data) || data.imageSynced is bool) &&
+        (!('hasLocalPhoto' in data) || data.hasLocalPhoto is bool) &&
         (!('isDuplicatedImageRef' in data) || data.isDuplicatedImageRef is bool) &&
         isValidNullableString(data, 'duplicatedFromInvoiceId', 200) &&
         isValidNullableString(data, 'clientId', 128) &&

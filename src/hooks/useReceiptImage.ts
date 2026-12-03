@@ -9,6 +9,7 @@ const SLOW_LOAD_MS = 6000;
 export interface ReceiptImageState {
   imageUrl: string | null;
   hasStoredImage: boolean;
+  isPendingMobileSync: boolean;
   loading: boolean;
   imageError: boolean;
   slowLoad: boolean;
@@ -49,13 +50,18 @@ export function useReceiptImage(
   const invoiceKey = invoice
     ? `${invoice.id}:${firstImageUrl}:${invoice.storagePath || ''}`
     : '';
+  const hasDirectCloudRef = Boolean(
+    firstImageUrl || String(invoice?.storagePath || '').trim(),
+  );
   const hasStoredImage = Boolean(
     invoice &&
-      (firstImageUrl ||
-        String(invoice.storagePath || '').trim() ||
+      (hasDirectCloudRef ||
         invoice.duplicatedFromInvoiceId ||
         invoice.isDuplicatedImageRef ||
         invoice.isDuplicate),
+  );
+  const isPendingMobileSync = Boolean(
+    invoice?.hasLocalPhoto && !hasDirectCloudRef && !imageUrl,
   );
 
   const clearSlowTimer = useCallback(() => {
@@ -98,7 +104,7 @@ export function useReceiptImage(
         if (!url) {
           clearSlowTimer();
           setImageUrl(null);
-          setImageError(true);
+          setImageError(!(invoice.hasLocalPhoto && !hasDirectCloudRef));
           return;
         }
         setImageUrl(url);
@@ -108,7 +114,7 @@ export function useReceiptImage(
         clearSlowTimer();
         setResolvingUrl(false);
         setImageUrl(null);
-        setImageError(true);
+        setImageError(!(invoice.hasLocalPhoto && !hasDirectCloudRef));
       });
 
     return () => {
@@ -165,6 +171,7 @@ export function useReceiptImage(
   return {
     imageUrl,
     hasStoredImage,
+    isPendingMobileSync,
     loading,
     imageError,
     slowLoad,

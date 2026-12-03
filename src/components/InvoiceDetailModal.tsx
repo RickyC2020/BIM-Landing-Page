@@ -55,6 +55,9 @@ const viewerCopy = {
     noImageTitle: 'No receipt photo attached',
     noImageSub:
       'This record was entered manually or the original photo has not finished syncing.',
+    pendingSyncTitle: 'Photo syncing from mobile device…',
+    pendingSyncSub:
+      'The receipt photo will appear here automatically as soon as your mobile upload finishes.',
     imageErrorTitle: 'Could not load invoice image',
     imageErrorSub: 'Check your connection or open the original link.',
     detailsTitle: 'Extracted Invoice Details',
@@ -94,6 +97,8 @@ const viewerCopy = {
     retryBtn: '重试',
     noImageTitle: '暂无附带发票照片',
     noImageSub: '该记录为手动录入，或原图尚未同步至云端。',
+    pendingSyncTitle: '照片正在从手机端同步…',
+    pendingSyncSub: '手机端上传完成后，发票照片将自动显示在此处。',
     imageErrorTitle: '无法加载发票照片',
     imageErrorSub: '请检查网络连接，或尝试直接打开原图链接。',
     detailsTitle: '提取的发票详情',
@@ -139,6 +144,7 @@ export function InvoiceDetailModal({
   const {
     imageUrl,
     hasStoredImage,
+    isPendingMobileSync,
     loading: loadingImage,
     imageError,
     slowLoad,
@@ -511,7 +517,20 @@ export function InvoiceDetailModal({
                   )}
                 </div>
               )}
-              {!loadingImage && !hasStoredImage && (
+              {!loadingImage && isPendingMobileSync && !imageUrl && !imageError && (
+                <div className="max-w-xs text-center">
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border border-[#BAE6FD] bg-[#F0F9FF] text-[#3B6E9C]">
+                    <RotateCw className="h-5 w-5 animate-spin" />
+                  </div>
+                  <p className="mt-2.5 text-sm font-bold text-[#0F172A]">
+                    {c.pendingSyncTitle}
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
+                    {c.pendingSyncSub}
+                  </p>
+                </div>
+              )}
+              {!loadingImage && !isPendingMobileSync && !hasStoredImage && (
                 <div className="max-w-xs text-center">
                   <FileImage className="mx-auto h-10 w-10 text-[#94A3B8]" />
                   <p className="mt-2 text-sm font-bold text-[#0F172A]">
@@ -522,7 +541,7 @@ export function InvoiceDetailModal({
                   </p>
                 </div>
               )}
-              {!loadingImage && hasStoredImage && (imageError || !imageUrl) && (
+              {!loadingImage && !isPendingMobileSync && hasStoredImage && (imageError || !imageUrl) && (
                 <div className="max-w-xs text-center">
                   <FileImage className="mx-auto h-10 w-10 text-rose-400" />
                   <p className="mt-2 text-sm font-bold text-[#0F172A]">
