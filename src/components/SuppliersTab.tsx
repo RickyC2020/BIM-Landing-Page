@@ -1504,31 +1504,35 @@ export function SuppliersTab({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:border-l sm:border-[#E2E8F0] sm:pl-2">
-            <select
-              value={sortField}
-              onChange={(e) => {
-                const next = e.target.value as
-                  | 'owing'
-                  | 'total'
-                  | 'invoices'
-                  | 'name';
-                setSortField(next);
-                setSortDirection(next === 'name' ? 'asc' : 'desc');
-              }}
-              className="h-8 rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 text-[11px] font-semibold text-[#0F172A] transition hover:border-[#3B6E9C] focus:border-[#3B6E9C] focus:bg-white focus:outline-none cursor-pointer"
-            >
-              <option value="owing">{s.sortOwing}</option>
-              <option value="total">{s.sortTotal}</option>
-              <option value="invoices">{s.sortInvoices}</option>
-              <option value="name">{s.sortName}</option>
-            </select>
+            <div className="relative inline-flex items-center">
+              <select
+                value={sortField}
+                aria-label={lang === 'zh' ? '排序方式' : 'Sort suppliers by'}
+                onChange={(e) => {
+                  const next = e.target.value as
+                    | 'owing'
+                    | 'total'
+                    | 'invoices'
+                    | 'name';
+                  setSortField(next);
+                  setSortDirection(next === 'name' ? 'asc' : 'desc');
+                }}
+                className="h-8 appearance-none whitespace-nowrap rounded-lg border border-[#E2E8F0] bg-white pl-3 pr-8 text-[11px] font-bold text-[#0F172A] transition hover:border-[#CBD5E1] focus:border-[#3B6E9C] focus:outline-none cursor-pointer"
+              >
+                <option value="owing">{s.sortOwing}</option>
+                <option value="total">{s.sortTotal}</option>
+                <option value="invoices">{s.sortInvoices}</option>
+                <option value="name">{s.sortName}</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+            </div>
             <button
               type="button"
               onClick={() =>
                 setSortDirection((prev) => (prev === 'desc' ? 'asc' : 'desc'))
               }
               aria-label={sortDirection === 'desc' ? 'Sort descending' : 'Sort ascending'}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#3B6E9C]/30 bg-[#F0F9FF] text-[#3B6E9C] transition hover:bg-[#3B6E9C] hover:text-white cursor-pointer"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#3B6E9C]/30 bg-[#F0F9FF] text-[#3B6E9C] transition hover:bg-[#3B6E9C] hover:text-white cursor-pointer"
             >
               {sortDirection === 'desc' ? (
                 <ArrowDown className="h-3.5 w-3.5" />
