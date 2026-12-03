@@ -185,11 +185,6 @@ export const LedgerRow = memo(function LedgerRow({
         </td>
         <td className="py-2.5 px-1.5 xl:px-2 text-left font-mono text-[#475569]">
           <span>{normalizeInvoiceNumberDisplay(inv.invoiceNumber)}</span>
-          {inv.isDuplicate && (
-            <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-              {lang === 'zh' ? '重复' : 'Duplicate'}
-            </span>
-          )}
         </td>
         <td className="py-2.5 px-1.5 xl:px-2 text-left">
           <div className="flex items-center gap-1.5">

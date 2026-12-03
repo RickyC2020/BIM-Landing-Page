@@ -215,6 +215,7 @@ export function SuppliersTab({
   onViewInvoice,
 }: SuppliersTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [balanceFilter, setBalanceFilter] = useState<
     'all' | 'owing' | 'overdue' | 'settled' | 'hidden'
   >('all');
@@ -493,7 +494,37 @@ export function SuppliersTab({
               .trim()
               .toUpperCase()
               .replace(/[^A-Z0-9]/g, '');
-            if (aliasedClean) cleanedSku = aliasedClean;
+            if (aliasedClean) {
+              const existingAliased = itemMap.get(`code:${aliasedClean}`);
+              if (!existingAliased) {
+                cleanedSku = aliasedClean;
+              } else {
+                const existingName =
+                  existingAliased.nameEn || existingAliased.nameZh || '';
+                const stripPack = (toks: string[]) =>
+                  toks.filter(
+                    (t) =>
+                      !/^\d+[X×]\d+/.test(t) &&
+                      !/^\d+(?:\.\d+)?(?:ML|L|G|KG|OZ|LB|PK|CT|PCS)$/.test(t),
+                  );
+                const coreA = stripPack(
+                  tokenizeProductName(it.nameEn || it.nameZh),
+                );
+                const coreB = stripPack(tokenizeProductName(existingName));
+                const setB = new Set(coreB);
+                let overlap = 0;
+                for (const t of coreA) {
+                  if (setB.has(t)) overlap += 1;
+                }
+                const coreSim =
+                  coreA.length > 0 && coreB.length > 0
+                    ? (2 * overlap) / (coreA.length + coreB.length)
+                    : 0;
+                if (coreSim >= 0.75) {
+                  cleanedSku = aliasedClean;
+                }
+              }
+            }
           }
           let itemKey = cleanedSku
             ? `code:${cleanedSku}`
@@ -1521,12 +1552,26 @@ export function SuppliersTab({
         <div className="relative w-full min-w-0 lg:max-w-xs lg:flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={s.searchPlaceholder}
-            className="h-8 w-full min-w-0 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8.5 pr-3 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+            className="h-8 w-full min-w-0 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8.5 pr-9 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
           />
+          {searchQuery.length > 0 && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setSearchQuery('');
+                searchInputRef.current?.focus();
+              }}
+              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-600 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="flex w-full flex-wrap items-center justify-between gap-2 lg:w-auto lg:justify-end">
@@ -2119,19 +2164,19 @@ export function SuppliersTab({
                         </p>
                       ) : (
                         <div className="w-full min-w-0 max-h-[65vh] overflow-auto rounded-xl border border-[#E2E8F0] bg-white">
-                          <table className="w-full min-w-[720px] text-left text-xs">
+                          <table className="w-full min-w-[720px] table-fixed text-left text-xs">
                             <thead className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
                               <tr>
-                                <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] px-3 py-2.5 text-left">
+                                <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] w-28 px-3 py-2.5 text-left">
                                   {l.colDate}
                                 </th>
-                                <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] px-3 py-2.5 text-left">
+                                <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] w-32 px-3 py-2.5 text-left">
                                   {l.colInvoiceNo}
                                 </th>
                                 <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] px-3 py-2.5 text-left">
                                   {l.colStatus}
                                 </th>
-                                <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] px-3 py-2.5 text-left">
+                                <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] w-32 px-3 py-2.5 text-left">
                                   {l.colTotal}
                                 </th>
                                 <th className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[inset_0_-1px_0_#E2E8F0] w-24 px-3 py-2.5 text-left">
@@ -2159,14 +2204,14 @@ export function SuppliersTab({
                                       onClick={() => onViewInvoice(inv)}
                                       className="cursor-pointer transition-colors hover:bg-[#F8FAFC]"
                                     >
-                                      <td className="px-3 py-2.5 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
+                                      <td className="w-28 px-3 py-2.5 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
                                         {formatDisplayDate(inv.date)}
                                       </td>
-                                      <td className="px-3 py-2.5 text-left font-mono text-[#475569]">
+                                      <td className="w-32 truncate px-3 py-2.5 text-left font-mono text-[#475569]">
                                         {inv.invoiceNumber}
                                       </td>
                                       <td className="px-3 py-2.5 text-left">
-                                        <div className="flex flex-wrap items-center gap-1.5">
+                                        <div className="flex flex-wrap items-center justify-start gap-1.5">
                                           {(() => {
                                             const trimmedConf =
                                               inv.paymentConfirmationNumber?.trim() || '';
@@ -2231,7 +2276,7 @@ export function SuppliersTab({
                                           })()}
                                         </div>
                                       </td>
-                                      <td className="px-3 py-2.5 text-left font-mono font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
+                                      <td className="w-32 px-3 py-2.5 text-left font-mono font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
                                         {fmtMoney(
                                           convertCurrency(
                                             inv.total,
@@ -2302,19 +2347,19 @@ export function SuppliersTab({
                                             </p>
                                           ) : (
                                             <div className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
-                                              <table className="w-full text-left text-xs">
+                                              <table className="w-full table-fixed text-left text-xs">
                                                 <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10px] font-bold uppercase text-[#64748B]">
                                                   <tr>
                                                     <th className="px-3 py-1.5 text-left">
                                                       {l.colDescription}
                                                     </th>
-                                                    <th className="px-3 py-1.5 text-left">
+                                                    <th className="w-24 px-3 py-1.5 text-left">
                                                       {l.colQty}
                                                     </th>
-                                                    <th className="px-3 py-1.5 text-left">
+                                                    <th className="w-32 px-3 py-1.5 text-left">
                                                       {l.colUnitPrice}
                                                     </th>
-                                                    <th className="px-3 py-1.5 text-left">
+                                                    <th className="w-32 px-3 py-1.5 text-left">
                                                       {l.colLineTotal}
                                                     </th>
                                                   </tr>
@@ -2324,17 +2369,17 @@ export function SuppliersTab({
                                                     <tr
                                                       key={`${inv.id}-sub-${idx}`}
                                                     >
-                                                      <td className="px-3 py-1.5 font-medium text-[#0F172A]">
+                                                      <td className="px-3 py-1.5 text-left font-medium text-[#0F172A]">
                                                         {lang === 'zh'
                                                           ? it.nameZh ||
                                                           it.nameEn
                                                           : it.nameEn ||
                                                           it.nameZh}
                                                       </td>
-                                                      <td className="px-3 py-1.5 text-right font-mono text-[#64748B] tabular-nums whitespace-nowrap">
+                                                      <td className="w-24 px-3 py-1.5 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
                                                         {it.quantity}
                                                       </td>
-                                                      <td className="px-3 py-1.5 text-right font-mono text-[#64748B] tabular-nums whitespace-nowrap">
+                                                      <td className="w-32 px-3 py-1.5 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
                                                         {fmtMoney(
                                                           convertCurrency(
                                                             it.unitPrice,
@@ -2344,7 +2389,7 @@ export function SuppliersTab({
                                                           ),
                                                         )}
                                                       </td>
-                                                      <td className="px-3 py-1.5 text-right font-mono font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
+                                                      <td className="w-32 px-3 py-1.5 text-left font-mono font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
                                                         {fmtMoney(
                                                           convertCurrency(
                                                             it.totalPrice,
@@ -2845,8 +2890,18 @@ export function SuppliersTab({
                           ? '搜索供应商名称...'
                           : 'Search supplier name...'
                       }
-                      className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-3 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                      className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-8 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                     />
+                    {mergeSearchQuery.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setMergeSearchQuery('')}
+                        aria-label="Clear search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[#94A3B8] transition hover:bg-[#E2E8F0] hover:text-[#475569] cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
 
                   <div className="mt-2 max-h-56 divide-y divide-[#F1F5F9] overflow-y-auto rounded-xl border border-[#E2E8F0]">
