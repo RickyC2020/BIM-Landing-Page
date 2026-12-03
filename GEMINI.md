@@ -28,3 +28,7 @@ These invariants are mandatory for all edits across **BIM-Landing-Page** (Web) a
 7. **Reactive, Non-Blocking Forecasting, Price Hike & Check Price Pipeline:**
    - Reorder Forecasting (`computeReorderForecast`), Price Hike detection, and Check Price SKU lookups must derive reactively via `useMemo` from the deduplicated canonical invoice state on every invoice or line-item add, edit, status change, or delete—never from stale cached item prices or un-updated secondary invoice lists.
    - Invoice save/edit handlers must update canonical in-memory state and invalidate/update local caches immediately, while secondary mirror writes and store stats delta updates run asynchronously in the background without blocking save UI responsiveness.
+
+8. **Store-Level Extraction Memory (`users/{ownerUid}/extractionRules/default`):**
+   - Manual corrections to an invoice's `supplier` or line-item descriptions during edit (`InvoiceEditModal` on Web, `ReceiptHistoryScreen` on Mobile) must persist `{ normalizedRaw -> canonical }` mappings asynchronously into `users/{ownerUid}/extractionRules/default` (`supplierAliases` and `itemAliases`, capped at 300 `itemAliases` entries) without blocking the Save button.
+   - New Gemini invoice extractions must inject the store's known supplier names into the prompt and apply `applyExtractionMemory` to normalize `supplierAliases` and `itemAliases` immediately after JSON parsing.

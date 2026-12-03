@@ -1,6 +1,7 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore, initializeFirestore } from 'firebase/firestore';
+import { getFunctions } from 'firebase/functions';
 import { getStorage } from 'firebase/storage';
 
 const firebaseConfig = {
@@ -21,5 +22,6 @@ try {
   db = getFirestore(app);
 }
 const storage = getStorage(app, 'gs://supermarket-receipt-bot.firebasestorage.app');
+const functions = getFunctions(app, 'us-east4');
 
-export { app, auth, db, storage };
+export { app, auth, db, storage, functions };

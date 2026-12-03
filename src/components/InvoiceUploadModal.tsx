@@ -23,6 +23,11 @@ import {
   type PreparedReceiptImage,
 } from '../services/invoiceScannerService';
 import {
+  applyExtractionMemory,
+  buildKnownSuppliersPromptHint,
+  loadExtractionRules,
+} from '../services/extractionMemoryService';
+import {
   DEFAULT_MIN_MARKUP_PCT,
   calculateEstMinProfit,
   formatDisplayDate,
@@ -219,12 +224,20 @@ export function InvoiceUploadModal({
     );
 
     try {
-      const extracted = await extractInvoiceFromImage(
+      const rules = await loadExtractionRules(ownerUid).catch(() => null);
+      if (controller.signal.aborted) return;
+      const knownSuppliersHint = buildKnownSuppliersPromptHint(
+        existingSuppliers,
+        rules,
+      );
+      const rawExtracted = await extractInvoiceFromImage(
         prepared,
         defaultCurrency || 'JMD',
         controller.signal,
+        { knownSuppliersHint },
       );
       if (controller.signal.aborted) return;
+      const extracted = applyExtractionMemory(rawExtracted, rules);
       setSupplier(extracted.companyName || '');
       setInvoiceNumber(extracted.invoiceNumber || '');
       setDate(extracted.invoiceDate || new Date().toISOString().slice(0, 10));
@@ -262,7 +275,9 @@ export function InvoiceUploadModal({
     } catch (aiErr) {
       if (controller.signal.aborted) return;
       const msg =
-        aiErr instanceof Error && aiErr.message.includes('VITE_GEMINI_API_KEY')
+        aiErr instanceof Error &&
+        (aiErr.message.includes('failed-precondition') ||
+          aiErr.message.includes('not configured'))
           ? lang === 'zh'
             ? '未配置自动扫描，请手动核对并填写发票信息。'
             : 'Auto-scan is not configured. Please enter the invoice fields manually.'

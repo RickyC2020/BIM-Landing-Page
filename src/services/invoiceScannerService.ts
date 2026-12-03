@@ -1,3 +1,6 @@
+import { httpsCallable } from 'firebase/functions';
+import { functions } from '../firebase';
+
 export interface ExtractedLineItem {
   itemCode: string;
   nameEn: string;
@@ -27,10 +30,6 @@ export interface PreparedReceiptImage {
   mimeType: string;
   previewUrl: string;
 }
-
-const GEMINI_API_KEY = String(import.meta.env.VITE_GEMINI_API_KEY || '').trim();
-const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
 
 const OCR_LINE_ITEM_RULES =
   'CRITICAL LINE-ITEM RULES FOR WHOLESALE INVOICES (e.g. Jamaica Biscuit Co. / Excelsior, Wisynco): ' +
@@ -268,16 +267,21 @@ export async function extractInvoiceFromImage(
   prepared: PreparedReceiptImage,
   defaultCurrency = 'JMD',
   signal?: AbortSignal,
+  options?: { knownSuppliersHint?: string },
 ): Promise<ExtractedInvoiceData> {
-  if (!GEMINI_API_KEY) {
-    throw new Error('Missing VITE_GEMINI_API_KEY');
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
   }
 
-  const payload = JSON.stringify({
+  const promptText = options?.knownSuppliersHint
+    ? `${RECEIPT_OCR_PROMPT}${options.knownSuppliersHint}`
+    : RECEIPT_OCR_PROMPT;
+
+  const requestPayload = {
     contents: [
       {
         parts: [
-          { text: RECEIPT_OCR_PROMPT },
+          { text: promptText },
           {
             inline_data: {
               mime_type: prepared.mimeType,
@@ -293,43 +297,55 @@ export async function extractInvoiceFromImage(
       maxOutputTokens: 8192,
       temperature: 0.1,
     },
-  });
+  };
 
-  let response: Response | null = null;
+  const scanCallable = httpsCallable<
+    typeof requestPayload,
+    {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    }
+  >(functions, 'scanInvoiceWithGemini');
+
+  let json: {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  } | null = null;
   const maxRetries = 3;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    response = await fetch(
-      `${GEMINI_ENDPOINT}?key=${encodeURIComponent(GEMINI_API_KEY)}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: payload,
-        signal,
-      },
-    );
-    if (
-      (response.status === 503 || response.status === 429) &&
-      attempt < maxRetries
-    ) {
-      const delayMs = 2000 * Math.pow(2, attempt);
-      await new Promise((r) => setTimeout(r, delayMs));
-      continue;
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
     }
-    break;
+    try {
+      const result = await scanCallable(requestPayload);
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      json = result.data;
+      break;
+    } catch (err: unknown) {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const code = String((err as { code?: string })?.code || '');
+      const isTransient =
+        code.includes('unavailable') || code.includes('resource-exhausted');
+      if (isTransient && attempt < maxRetries) {
+        const delayMs = 2000 * Math.pow(2, attempt);
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      const message =
+        err instanceof Error ? err.message : 'Gemini extraction failed.';
+      throw new Error(code ? `${message} (${code})` : message);
+    }
   }
 
-  if (!response) {
-    throw new Error('No response from Gemini API.');
+  if (!json) {
+    throw new Error('No response from Gemini extraction service.');
   }
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(`Gemini extraction failed (${response.status}): ${errText}`);
-  }
-
-  const json = await response.json();
   const rawText =
     json?.candidates?.[0]?.content?.parts
       ?.map((p: { text?: string }) => p?.text || '')

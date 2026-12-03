@@ -27,6 +27,7 @@ import {
   type InvoiceRecord,
 } from '../services/portalService';
 import { ScannedInvoiceViewer } from './ScannedInvoiceViewer';
+import { recordExtractionCorrections } from '../services/extractionMemoryService';
 
 interface InvoiceEditModalProps {
   invoice: InvoiceRecord | null;
@@ -418,6 +419,21 @@ export function InvoiceEditModal({
         markupPercent: parsedMarkupOverride,
         defaultMinMarkupPercent,
       });
+
+      if (ownerUid) {
+        const origItems = Array.isArray(invoice.items) ? invoice.items : [];
+        const itemPairs = cleanItems.map((editedIt, idx) => ({
+          originalName: String(
+            origItems[idx]?.nameEn || origItems[idx]?.nameZh || '',
+          ).trim(),
+          correctedName: editedIt.nameEn,
+        }));
+        void recordExtractionCorrections(ownerUid, {
+          originalSupplier: invoice.supplier,
+          correctedSupplier: cleanSupplier,
+          itemPairs,
+        }).catch(() => {});
+      }
 
       onSaved({
         ...invoice,
