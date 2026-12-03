@@ -389,7 +389,12 @@ export function InvoiceEditModal({
           defaultMinMarkupPercent,
           currency: invoice.currency,
           imageUrl: invoice.imageUrl,
+          imageUrls: invoice.imageUrls,
           storagePath: invoice.storagePath,
+          isDuplicatedImageRef: Boolean(
+            invoice.imageUrl || invoice.imageUrls?.length || invoice.storagePath,
+          ),
+          duplicatedFromInvoiceId: invoice.id,
           creditTerms: invoice.creditTerms,
           scannedByActor: invoice.scannedByActor || 'Admin',
           isDuplicate: allowDuplicate,
@@ -487,7 +492,9 @@ export function InvoiceEditModal({
     await executePersist(false);
   };
 
-  const hasScan = Boolean(invoice.imageUrl || invoice.storagePath);
+  const hasScan = Boolean(
+    invoice.imageUrl || invoice.imageUrls?.length || invoice.storagePath,
+  );
 
   return (
     <div

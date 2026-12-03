@@ -89,7 +89,10 @@ export interface InvoiceRecord {
   taxAmount: number;
   currency: string;
   imageUrl: string | null;
+  imageUrls?: string[];
   storagePath: string | null;
+  isDuplicatedImageRef?: boolean;
+  duplicatedFromInvoiceId?: string | null;
   creditTerms?: string;
   scannedByActor?: string;
   scannedByCode?: string;
@@ -816,7 +819,12 @@ function hydrateSummaryReceiptRecord(
       taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
       currency: String(data.currency || defaultCurrency),
       imageUrl: directUrl,
+      ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
       storagePath,
+      ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
+      ...(data.duplicatedFromInvoiceId
+        ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }
+        : {}),
       creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
       scannedByActor,
       ...(staffCode ? { scannedByCode: staffCode } : {}),
@@ -1756,6 +1764,85 @@ function buildInvoiceCandidatePaths(
   return Array.from(paths);
 }
 
+export async function safeDeleteInvoiceStorageImage(
+  ownerUid: string,
+  deletedInvoiceId: string,
+  storagePaths: Array<string | null | undefined>,
+): Promise<void> {
+  const cleanUid = String(ownerUid || '').trim();
+  const cleanDeletedId = String(deletedInvoiceId || '').trim();
+  const uniquePaths = Array.from(
+    new Set(
+      (Array.isArray(storagePaths) ? storagePaths : [])
+        .map((p) => String(p || '').trim())
+        .filter((p) => p.length > 0 && !p.startsWith('http')),
+    ),
+  );
+  if (!cleanUid || uniquePaths.length === 0) return;
+
+  await Promise.all(
+    uniquePaths.map(async (targetPath) => {
+      try {
+        const [scopedPathSnap, scopedArrSnap, rootPathSnap, rootArrSnap] =
+          await Promise.all([
+            getDocs(
+              query(
+                collection(db, 'users', cleanUid, 'invoices'),
+                where('storagePath', '==', targetPath),
+                limit(5),
+              ),
+            ).catch(() => null),
+            getDocs(
+              query(
+                collection(db, 'users', cleanUid, 'invoices'),
+                where('storagePaths', 'array-contains', targetPath),
+                limit(5),
+              ),
+            ).catch(() => null),
+            getDocs(
+              query(
+                collection(db, 'receipts'),
+                where('uid', '==', cleanUid),
+                where('storagePath', '==', targetPath),
+                limit(5),
+              ),
+            ).catch(() => null),
+            getDocs(
+              query(
+                collection(db, 'receipts'),
+                where('uid', '==', cleanUid),
+                where('storagePaths', 'array-contains', targetPath),
+                limit(5),
+              ),
+            ).catch(() => null),
+          ]);
+
+        const hasOtherReference = [
+          scopedPathSnap,
+          scopedArrSnap,
+          rootPathSnap,
+          rootArrSnap,
+        ].some((snap) =>
+          Boolean(
+            snap?.docs.some((d) => {
+              if (d.id === cleanDeletedId) return false;
+              const data = d.data() || {};
+              return !data.deleted && !data.isDeleted;
+            }),
+          ),
+        );
+
+        if (hasOtherReference) {
+          return;
+        }
+        await deleteObject(ref(storage, targetPath)).catch(() => {});
+      } catch {
+        // Non-blocking storage cleanup
+      }
+    }),
+  );
+}
+
 export async function deleteInvoiceRecord(
   invoiceId: string,
   ownerUid?: string,
@@ -1921,6 +2008,28 @@ export async function deleteInvoiceRecord(
       '',
   ).trim();
   if (cleanUid) {
+    const candidateStoragePaths: string[] = [];
+    for (const [, entry] of entriesToDelete) {
+      const snap = entry.snapData;
+      if (!snap) continue;
+      if (typeof snap.storagePath === 'string' && snap.storagePath.trim()) {
+        candidateStoragePaths.push(snap.storagePath.trim());
+      }
+      if (Array.isArray(snap.storagePaths)) {
+        for (const p of snap.storagePaths) {
+          if (typeof p === 'string' && p.trim()) {
+            candidateStoragePaths.push(p.trim());
+          }
+        }
+      }
+    }
+    if (candidateStoragePaths.length > 0) {
+      void safeDeleteInvoiceStorageImage(
+        cleanUid,
+        cleanId,
+        candidateStoragePaths,
+      ).catch(() => {});
+    }
     const idsToSync = Array.from(
       new Set(
         [
@@ -2747,7 +2856,12 @@ export async function fetchStoreDashboardData(
         taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
         currency: String(data.currency || settings.currency || 'JMD'),
         imageUrl: directUrl,
+        ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
         storagePath,
+        ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
+        ...(data.duplicatedFromInvoiceId
+          ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }
+          : {}),
         creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
         scannedByActor,
         ...(staffCode ? { scannedByCode: staffCode } : {}),
@@ -4523,6 +4637,21 @@ export async function resolveInvoiceImageUrl(
         const resolved = await getDownloadURL(ref(storage, rawUrl));
         return appendCacheBust(resolved, cacheBust);
       } catch {
+        // Fall through to imageUrls / storagePath
+      }
+    }
+  }
+
+  if (Array.isArray(invoice.imageUrls) && invoice.imageUrls.length > 0) {
+    const firstUrl = String(invoice.imageUrls[0] || '').trim();
+    if (firstUrl.startsWith('http')) {
+      return appendCacheBust(firstUrl, cacheBust);
+    }
+    if (firstUrl.startsWith('gs://')) {
+      try {
+        const resolved = await getDownloadURL(ref(storage, firstUrl));
+        return appendCacheBust(resolved, cacheBust);
+      } catch {
         // Fall through to storagePath
       }
     }
@@ -4560,7 +4689,10 @@ export interface CreateInvoicePayload extends UpdateInvoicePayload {
   dueDate?: string;
   currency?: string;
   imageUrl?: string | null;
+  imageUrls?: string[];
   storagePath?: string | null;
+  isDuplicatedImageRef?: boolean;
+  duplicatedFromInvoiceId?: string | null;
   creditTerms?: string;
   scannedByActor?: string;
   isDuplicate?: boolean;
@@ -4606,6 +4738,26 @@ export async function createInvoiceRecord(
         ? ''
         : cleanDate;
 
+  const cleanImageUrls = Array.isArray(payload.imageUrls)
+    ? payload.imageUrls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+    : [];
+  const cleanImageUrl =
+    String(payload.imageUrl || cleanImageUrls[0] || '').trim();
+  const effectiveImageUrls =
+    cleanImageUrls.length > 0
+      ? cleanImageUrls
+      : cleanImageUrl
+        ? [cleanImageUrl]
+        : [];
+  const cleanStoragePath = String(payload.storagePath || '').trim();
+  const hasImageRef = Boolean(
+    cleanImageUrl || effectiveImageUrls.length > 0 || cleanStoragePath,
+  );
+  const isDuplicatedImageRef = Boolean(payload.isDuplicatedImageRef && hasImageRef);
+  const duplicatedFromInvoiceId = isDuplicatedImageRef
+    ? String(payload.duplicatedFromInvoiceId || '').trim() || null
+    : null;
+
   const newReceiptDoc = {
     uid: cleanUid,
     userId: cleanUid,
@@ -4640,9 +4792,12 @@ export async function createInvoiceRecord(
     Number.isFinite(Number(payload.markupPercent))
       ? { markupPercent: Math.max(0, Number(payload.markupPercent)) }
       : {}),
-    imageUrl: payload.imageUrl || '',
-    storagePath: payload.storagePath || '',
-    imageSynced: Boolean(payload.imageUrl && payload.imageUrl.startsWith('http')),
+    imageUrl: cleanImageUrl,
+    imageUrls: effectiveImageUrls,
+    storagePath: cleanStoragePath,
+    imageSynced: hasImageRef,
+    ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
+    ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
     isDuplicate: Boolean(payload.isDuplicate),
     scannedByRole: 'admin',
     scannedByLabel: payload.scannedByActor || 'Admin',
@@ -4675,8 +4830,11 @@ export async function createInvoiceRecord(
     total,
     taxAmount,
     currency: cleanCurrency,
-    imageUrl: payload.imageUrl || null,
-    storagePath: payload.storagePath || null,
+    imageUrl: cleanImageUrl || null,
+    ...(effectiveImageUrls.length > 0 ? { imageUrls: effectiveImageUrls } : {}),
+    storagePath: cleanStoragePath || null,
+    ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
+    ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
     creditTerms: payload.creditTerms,
     scannedByActor: payload.scannedByActor || 'Admin',
     scannedDate: cleanDate,
@@ -5094,7 +5252,12 @@ export function subscribeToStoreReceipts(
           taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
           currency: String(data.currency || defaultCurrency),
           imageUrl: directUrl,
+          ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
           storagePath,
+          ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
+          ...(data.duplicatedFromInvoiceId
+            ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }
+            : {}),
           creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
           scannedByActor,
           scannedDate: scannedDate !== '—' ? scannedDate : '',
