@@ -420,7 +420,29 @@ export function SuppliersTab({
     });
 
     byKey.forEach((entry) => {
-      const sortedInvoices = [...entry.invoices].sort((a, b) => {
+      // Post-merge invoice deduplication: collapse mirror docs & exclude duplicates
+      // after supplier merge/alias resolution has resolved the canonical supplier.
+      const dedupedInvoices: InvoiceRecord[] = [];
+      const seenInvKeys = new Set<string>();
+      const seenAmtKeys = new Set<string>();
+      for (const inv of entry.invoices) {
+        if (!inv || inv.isDuplicate === true) continue;
+        const invNo = String(inv.invoiceNumber || '')
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '');
+        const invDate = String(inv.date || '').trim();
+        const totalCents = Math.round((Number(inv.total) || 0) * 100);
+        const invKey = invNo && invDate && invDate !== '—' ? `${invNo}|${invDate}` : '';
+        const amtKey = !invNo && totalCents > 0 && invDate && invDate !== '—' ? `${totalCents}|${invDate}` : '';
+        if (invKey && seenInvKeys.has(invKey)) continue;
+        if (amtKey && seenAmtKeys.has(amtKey)) continue;
+        if (invKey) seenInvKeys.add(invKey);
+        if (amtKey) seenAmtKeys.add(amtKey);
+        dedupedInvoices.push(inv);
+      }
+
+      const sortedInvoices = [...dedupedInvoices].sort((a, b) => {
         const diff = parseInvoiceMs(b.date) - parseInvoiceMs(a.date);
         if (diff !== 0) return diff;
         const createdDiff = (b.createdAtMs || 0) - (a.createdAtMs || 0);

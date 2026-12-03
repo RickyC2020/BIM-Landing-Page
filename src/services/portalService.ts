@@ -5,6 +5,10 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
+  extractPackSizeToken,
+  tokenizeProductName,
+} from '../utils/priceCheck';
+import {
   Timestamp,
   type QueryDocumentSnapshot,
   addDoc,
@@ -4073,6 +4077,110 @@ export async function restoreDeletedSupplier({
     ),
   ]);
 
+  // Step 4b: Prune stale skuAliases on surviving suppliers and stale pausedRestockItems keys on unmerge
+  try {
+    const revertedSet = new Set(revertedReceiptUpdates.map((u) => u.id));
+    const remainingReceipts = (Array.isArray(receipts) ? receipts : []).filter(
+      (r) => r && !revertedSet.has(r.id),
+    );
+    const activeSkusBySupKey = new Map<string, Set<string>>();
+    for (const r of remainingReceipts) {
+      const sk = normalizeSupplierLookupKey(r.supplier);
+      if (!sk) continue;
+      let skuSet = activeSkusBySupKey.get(sk);
+      if (!skuSet) {
+        skuSet = new Set<string>();
+        activeSkusBySupKey.set(sk, skuSet);
+      }
+      for (const it of Array.isArray(r.items) ? r.items : []) {
+        const rawCode = String(it.sku || it.itemCode || '').trim();
+        const cleanCode = rawCode.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (cleanCode) skuSet.add(cleanCode);
+        if (rawCode) skuSet.add(rawCode.toLowerCase());
+      }
+    }
+
+    const supSnap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
+    const cleanupPromises: Promise<unknown>[] = [];
+    supSnap.forEach((d) => {
+      if (d.id === '__deleted_suppliers__' || d.id === '__dismissed_price_hikes__') {
+        return;
+      }
+      if (d.id === 'paused_restock') {
+        const rawItems = d.data()?.items;
+        if (rawItems && typeof rawItems === 'object') {
+          const nextPaused: Record<string, number> = {};
+          let changed = false;
+          for (const [k, v] of Object.entries(rawItems as Record<string, number>)) {
+            const sep = k.indexOf('::');
+            const supPart = sep > 0 ? k.slice(0, sep) : '';
+            if (supPart && normalizeSupplierLookupKey(supPart) === cleanKey) {
+              changed = true;
+              continue;
+            }
+            nextPaused[k] = v;
+          }
+          if (changed) {
+            try {
+              localStorage.setItem(
+                'bim_paused_restock_items_v1',
+                JSON.stringify(nextPaused),
+              );
+            } catch {
+              // ignore
+            }
+            cleanupPromises.push(
+              setDoc(
+                doc(db, 'users', safeUid, 'suppliers', 'paused_restock'),
+                { items: nextPaused, updatedAt: serverTimestamp() },
+                { merge: true },
+              ),
+            );
+          }
+        }
+        return;
+      }
+      const data = d.data() || {};
+      const supNameKey = normalizeSupplierLookupKey(String(data.name || ''));
+      if (!supNameKey || supNameKey === cleanKey) return;
+      const rawSkuAliases = data.skuAliases;
+      if (rawSkuAliases && typeof rawSkuAliases === 'object') {
+        const activeSkus = activeSkusBySupKey.get(supNameKey);
+        if (activeSkus && activeSkus.size > 0) {
+          const nextSkuAliases: Record<string, string> = {};
+          let aliasChanged = false;
+          for (const [srcSku, tgtSku] of Object.entries(
+            rawSkuAliases as Record<string, string>,
+          )) {
+            const srcClean = String(srcSku).toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (
+              activeSkus.has(srcClean) ||
+              activeSkus.has(String(srcSku).toLowerCase())
+            ) {
+              nextSkuAliases[srcSku] = tgtSku;
+            } else {
+              aliasChanged = true;
+            }
+          }
+          if (aliasChanged) {
+            cleanupPromises.push(
+              setDoc(
+                doc(db, 'users', safeUid, 'suppliers', d.id),
+                { skuAliases: nextSkuAliases, updatedAt: serverTimestamp() },
+                { merge: true },
+              ),
+            );
+          }
+        }
+      }
+    });
+    if (cleanupPromises.length > 0) {
+      await Promise.allSettled(cleanupPromises);
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+
   return {
     cleanKey,
     revertedReceiptIds: revertedReceiptUpdates.map((u) => u.id),
@@ -4126,6 +4234,63 @@ export async function mergeSupplierProfiles({
     ),
   );
 
+  const filterSafeSkuAliases = (
+    srcAliases: Record<string, string> | undefined,
+    tgtAliases: Record<string, string> | undefined,
+  ): Record<string, string> | undefined => {
+    const skuNameMap = new Map<string, string>();
+    for (const r of receipts) {
+      for (const it of Array.isArray(r.items) ? r.items : []) {
+        const rawCode = String(it.sku || it.itemCode || '').trim();
+        const cleanCode = rawCode.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const itemName = String(it.nameEn || it.nameZh || '').trim();
+        if (cleanCode && itemName && !skuNameMap.has(cleanCode)) {
+          skuNameMap.set(cleanCode, itemName);
+        }
+      }
+    }
+    const coreScore = (nameA: string, nameB: string): number => {
+      const packA = extractPackSizeToken(nameA);
+      const packB = extractPackSizeToken(nameB);
+      if (packA && packB && packA !== packB) return 0;
+      const stripPack = (toks: string[]) =>
+        toks.filter(
+          (t) =>
+            !/^\d+[X×]\d+/.test(t) &&
+            !/^\d+(?:\.\d+)?(?:ML|L|G|KG|OZ|LB|PK|CT|PCS)$/.test(t),
+        );
+      const coreA = stripPack(tokenizeProductName(nameA));
+      const coreB = stripPack(tokenizeProductName(nameB));
+      if (coreA.length === 0 || coreB.length === 0) return 0;
+      const setB = new Set(coreB);
+      let overlap = 0;
+      for (const t of coreA) {
+        if (setB.has(t)) overlap += 1;
+      }
+      return (2 * overlap) / (coreA.length + coreB.length);
+    };
+
+    const merged: Record<string, string> = { ...(tgtAliases || {}) };
+    if (srcAliases && typeof srcAliases === 'object') {
+      for (const [srcSku, tgtSku] of Object.entries(srcAliases)) {
+        const srcClean = String(srcSku).toLowerCase().replace(/[^a-z0-9]/g, '');
+        const tgtClean = String(tgtSku).toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!srcClean || !tgtClean) continue;
+        const srcName = skuNameMap.get(srcClean) || srcSku;
+        const tgtName = skuNameMap.get(tgtClean) || tgtSku;
+        if (coreScore(srcName, tgtName) >= 0.75) {
+          merged[srcSku] = tgtSku;
+        }
+      }
+    }
+    return Object.keys(merged).length > 0 ? merged : undefined;
+  };
+
+  const mergedSkuAliases = filterSafeSkuAliases(
+    sourceSupplier.skuAliases,
+    targetSupplier.skuAliases,
+  );
+
   await setDoc(
     doc(db, 'users', safeUid, 'suppliers', targetId),
     {
@@ -4141,6 +4306,7 @@ export async function mergeSupplierProfiles({
       logoUrl: String(targetSupplier.logoUrl || '').trim(),
       colorCode: String(targetSupplier.colorCode || '').trim(),
       ...(aliasKeys.length > 0 ? { aliases: arrayUnion(...aliasKeys) } : {}),
+      ...(mergedSkuAliases ? { skuAliases: mergedSkuAliases } : {}),
       updatedAt: serverTimestamp(),
     },
     { merge: true },

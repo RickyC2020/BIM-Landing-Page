@@ -14,3 +14,8 @@ These invariants are mandatory for all edits across **BIM-Landing-Page** (Web) a
 
 4. **Web & Mobile 1:1 Parity:**
    - Any change to invoice deduplication, `computeReorderForecast`, or `pausedRestockItems` / `Dormant` urgency handling in `BIM-Landing-Page` (`src/services/portalService.ts`, `src/services/reorderForecast.ts`, `src/components/SuppliersTab.tsx`) must be mirrored identically in `ReceiptScannerApp` (`services/reorderForecast.js`, `components/SuppliersScreen.js`).
+
+5. **Supplier Merge & Unmerge Hygiene:**
+   - Always run cross-collection invoice deduplication **after** supplier merge/alias mapping resolves the canonical supplier name, and exclude `isDuplicate === true` invoices from `computeReorderForecast`.
+   - When merging suppliers, filter `skuAliases` through `coreMatchScore >= 0.75` and pack-size compatibility before copying to the target supplier.
+   - When unmerging a supplier, prune stale `skuAliases` whose source SKU no longer exists in the surviving supplier's invoices and prune stale `pausedRestockItems` keys (`{supplierName}::{itemKey}`) for the restored supplier.
