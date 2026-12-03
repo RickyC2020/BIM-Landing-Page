@@ -376,20 +376,20 @@ service cloud.firestore {
         isValidNullableString(data, 'claimedByDeviceId', 128) &&
         isValidNullableString(data, 'claimedByUid', 128) &&
         isValidNullableString(data, 'boundUid', 128) &&
-        isValidOptionalString(data, 'boundStaffUid', 1, 128) &&
+        isValidNullableString(data, 'boundStaffUid', 128) &&
         isValidNullableString(data, 'staffEmail', 200) &&
         isValidNullableString(data, 'staffName', 128) &&
         isValidNullableString(data, 'deviceId', 128) &&
-        (!('active' in data) || data.active is bool) &&
-        (!('revoked' in data) || data.revoked is bool) &&
-        isValidOptionalString(data, 'label', 0, 128) &&
-        isValidOptionalString(data, 'deviceName', 0, 128) &&
-        isValidOptionalTimestamp(data, 'createdAt') &&
-        isValidOptionalTimestamp(data, 'claimedAt') &&
+        (!('active' in data) || data.active == null || data.active is bool) &&
+        (!('revoked' in data) || data.revoked == null || data.revoked is bool) &&
+        isValidNullableString(data, 'label', 128) &&
+        isValidNullableString(data, 'deviceName', 128) &&
+        isValidOptionalFlexibleTimestamp(data, 'createdAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'claimedAt') &&
         isValidOptionalFlexibleTimestamp(data, 'redeemedAt') &&
         isValidOptionalFlexibleTimestamp(data, 'lastLoginAt') &&
         isValidOptionalFlexibleTimestamp(data, 'expiresAt') &&
-        isValidOptionalTimestamp(data, 'updatedAt');
+        isValidOptionalFlexibleTimestamp(data, 'updatedAt');
     }
 
     function isValidStaffCodeIndex(data) {
