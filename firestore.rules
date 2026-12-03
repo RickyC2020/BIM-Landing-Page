@@ -282,7 +282,9 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)) &&
         get(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.status in ['active', 'claimed'] &&
         getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.status == 'claimed' &&
-        getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.claimedByUid == request.auth.uid;
+        (getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.claimedByUid == request.auth.uid ||
+          getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.boundUid == request.auth.uid ||
+          getAfter(/databases/$(database)/documents/users/$(adminUid)/staffCodes/$(claimedCode)).data.boundStaffUid == request.auth.uid);
     }
 
     function isValidOwnerUsageWrite(adminUid, data, periodKey) {
@@ -673,7 +675,7 @@ service cloud.firestore {
         request.resource.data.status == 'claimed' &&
         resource.data.status != 'revoked' &&
         (!('revoked' in resource.data) || resource.data.revoked != true) &&
-        (!('revoked' in request.resource.data) || request.resource.data.revoked == false) &&
+        (!('revoked' in request.resource.data) || request.resource.data.revoked == null || request.resource.data.revoked == false) &&
         (isInitialRedemption || isReturningStaff) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'status',
