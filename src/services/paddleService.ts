@@ -9,6 +9,35 @@ export const PADDLE_CHECKOUT_COMPLETED_EVENT = 'bim:paddle-checkout-completed';
 let paddlePromise: Promise<Paddle | undefined> | null = null;
 const checkoutCompletedListeners = new Set<() => void>();
 
+const PADDLE_MOBILE_BACKDROP_ID = 'paddle-mobile-backdrop';
+
+function showPaddleMobileBackdrop(): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.style.overflow = 'hidden';
+  document.body.style.overflow = 'hidden';
+
+  if (!document.getElementById(PADDLE_MOBILE_BACKDROP_ID)) {
+    const backdrop = document.createElement('div');
+    backdrop.id = PADDLE_MOBILE_BACKDROP_ID;
+    backdrop.style.position = 'fixed';
+    backdrop.style.inset = '0';
+    backdrop.style.width = '100vw';
+    backdrop.style.minHeight = '100vh';
+    backdrop.style.height = '100dvh';
+    backdrop.style.backgroundColor = '#F4F5F7';
+    backdrop.style.zIndex = '9998';
+    backdrop.style.pointerEvents = 'none';
+    document.body.appendChild(backdrop);
+  }
+}
+
+function hidePaddleMobileBackdrop(): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.style.overflow = '';
+  document.body.style.overflow = '';
+  document.getElementById(PADDLE_MOBILE_BACKDROP_ID)?.remove();
+}
+
 export function subscribeToPaddleCheckoutCompleted(
   listener: () => void,
 ): () => void {
@@ -75,7 +104,12 @@ async function getPaddleInstance(): Promise<Paddle> {
       token,
       environment,
       eventCallback: (event) => {
-        if (event.name === 'checkout.completed') {
+        if (event.name === 'checkout.loaded') {
+          showPaddleMobileBackdrop();
+        } else if (event.name === 'checkout.closed') {
+          hidePaddleMobileBackdrop();
+        } else if (event.name === 'checkout.completed') {
+          hidePaddleMobileBackdrop();
           notifyCheckoutCompleted();
         }
       },
@@ -117,6 +151,7 @@ export async function startPaddleCheckout(
   }
 
   try {
+    showPaddleMobileBackdrop();
     const paddle = await getPaddleInstance();
     const successUrl = `${window.location.origin}/?checkout=success`;
 
@@ -137,6 +172,7 @@ export async function startPaddleCheckout(
       },
     });
   } catch (err) {
+    hidePaddleMobileBackdrop();
     unsubOnce?.();
     throw err;
   }
