@@ -7,7 +7,6 @@ import {
   Loader2,
   ShieldCheck,
   X,
-  Zap,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
 import type { PlanTier } from '../services/portalService';
@@ -257,8 +256,7 @@ export function PriceTiersModal({
                       </span>
                     ) : (
                       isPopular && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-800">
-                          <Zap className="h-3 w-3" />
+                        <span className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-800">
                           {tier.badge || m.recommendedBadge}
                         </span>
                       )

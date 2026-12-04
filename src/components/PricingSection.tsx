@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Check, CreditCard, Loader2, ShieldCheck, Zap } from 'lucide-react';
+import { Check, CreditCard, Loader2, ShieldCheck } from 'lucide-react';
 import type { Language, TranslationContent } from '../i18n/translations';
 import type { PlanTier } from '../services/portalService';
 import { useScrollReveal } from '../hooks/useScrollReveal';
@@ -214,8 +214,7 @@ export function PricingSection({
                         </span>
                       ) : (
                         tier.badge && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#3B6E9C] px-2.5 py-1 text-[11px] font-bold text-white">
-                            <Zap className="h-3 w-3" />
+                          <span className="inline-flex items-center rounded-full bg-[#3B6E9C] px-2.5 py-1 text-[11px] font-bold text-white">
                             {tier.badge}
                           </span>
                         )

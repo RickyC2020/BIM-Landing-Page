@@ -559,7 +559,7 @@ export const translations: Record<Language, TranslationContent> = {
         },
       ],
       trustNote:
-        'Prices listed in USD. Apple App Store and Google Play automatically convert to your local currency at checkout. Catching just one hidden supplier price hike can pay for months of BIM.',
+        'Prices listed in USD. Paddle securely processes checkout and handles applicable taxes and currency conversion. Catching just one hidden supplier price hike can pay for months of BIM.',
     },
     pricingModal: {
       title: 'Choose Your Plan Tier',
@@ -1096,7 +1096,7 @@ export const translations: Record<Language, TranslationContent> = {
         },
       ],
       trustNote:
-        '以上价格以美元 (USD) 标示，Apple App Store 和 Google Play 将在结账时自动换算为您的当地货币。只需发现一次供应商隐性涨价，即可省回几个月的订阅费用。',
+        '以上价格以美元 (USD) 标示，由 Paddle 安全处理结账、适用税费及当地货币换算。只需发现一次供应商隐性涨价，即可省回几个月的订阅费用。',
     },
     pricingModal: {
       title: '选择您的订阅方案',
