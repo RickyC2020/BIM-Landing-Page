@@ -114,7 +114,7 @@ export function PriceTiersModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/65 p-3 sm:p-6"
+      className="fixed inset-0 z-[60] flex h-[100lvh] min-h-screen w-screen items-stretch justify-center bg-white p-0 sm:h-auto sm:min-h-0 sm:w-auto sm:items-center sm:bg-slate-900/65 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="price-tiers-modal-title"
@@ -123,7 +123,7 @@ export function PriceTiersModal({
       }}
     >
       <div
-        className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] shadow-2xl"
+        className="relative flex h-[100dvh] max-h-[100dvh] w-full flex-col overflow-hidden bg-[#F8FAFC] sm:h-auto sm:max-h-[90dvh] sm:max-w-5xl sm:rounded-2xl sm:border sm:border-[#E2E8F0] sm:shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -207,7 +207,7 @@ export function PriceTiersModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6">
           {billingError && (
             <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
               {billingError}
@@ -329,7 +329,7 @@ export function PriceTiersModal({
         </div>
 
         {/* Footer */}
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white px-4 py-3 sm:px-6 sm:py-4">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
           <button
             type="button"
             onClick={onClose}
