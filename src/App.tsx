@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
-import { Clock3, FileText, Mail, MessageCircle, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, Clock3, FileText, Globe, Mail, MessageCircle, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { auth, db } from './firebase';
 import {
   clearStoredStaffSession,
@@ -32,7 +32,6 @@ import { InvoiceComparisonSlider } from './components/InvoiceComparisonSlider';
 import { WorkflowStrip } from './components/WorkflowStrip';
 import { SupportFaqSection } from './components/SupportFaqSection';
 import type { AuthMode } from './components/EarlyAccessModal';
-import { StoreBadges, type StorePlatform } from './components/StoreBadges';
 const EarlyAccessModal = lazy(() =>
   import('./components/EarlyAccessModal').then((m) => ({
     default: m.EarlyAccessModal,
@@ -48,10 +47,6 @@ const StandaloneImageViewer = lazy(() =>
     default: m.StandaloneImageViewer,
   })),
 );
-
-// Replace '#' with your live App Store & Google Play URLs once approved
-const APP_STORE_URL = '#';
-const GOOGLE_PLAY_URL = '#';
 
 export function App() {
   const searchParams =
@@ -77,7 +72,6 @@ export function App() {
   const [lang, setLang] = useState<Language>('en');
   const [isLangFading, setIsLangFading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [selectedPlatform, setSelectedPlatform] = useState<StorePlatform>('ios');
   const [selectedAuthMode, setSelectedAuthMode] = useState<AuthMode>('register');
 
   const CACHED_STORE_PROFILE_KEY = 'bim_cached_store_profile';
@@ -247,10 +241,8 @@ export function App() {
   }, [staffSession]);
 
   const handleOpenEarlyAccess = (
-    platform: StorePlatform = 'ios',
     authMode: AuthMode = 'register',
   ) => {
-    setSelectedPlatform(platform);
     setSelectedAuthMode(authMode);
     setModalOpen(true);
   };
@@ -421,11 +413,11 @@ export function App() {
     if (!authUser) {
       if (mappedTier === 'starter') {
         setPendingCheckout(null);
-        handleOpenEarlyAccess('ios', 'register');
+        handleOpenEarlyAccess('register');
         return;
       }
       setPendingCheckout({ tier: mappedTier, billingCycle, label: tierLabel });
-      handleOpenEarlyAccess('ios', 'signin');
+      handleOpenEarlyAccess('signin');
       return;
     }
 
@@ -461,7 +453,7 @@ export function App() {
         lang={lang}
         onToggleLang={handleToggleLang}
         t={t}
-        onOpenAuth={(mode) => handleOpenEarlyAccess('ios', mode)}
+        onOpenAuth={(mode) => handleOpenEarlyAccess(mode)}
         isAuthenticated={Boolean(authUser)}
         storeName={storeName}
         profileLoading={authLoading || profileLoading}
@@ -536,8 +528,6 @@ export function App() {
               profileModalOpen={profileModalOpen}
               onCloseProfileModal={() => setProfileModalOpen(false)}
               onSignOut={handleSignOut}
-              appStoreUrl={APP_STORE_URL}
-              googlePlayUrl={GOOGLE_PLAY_URL}
               refreshTrigger={portalRefreshKey}
               onLoadingChange={setPortalRefreshing}
               hasPaddleCustomer={Boolean(billingProfile?.hasPaddleCustomer)}
@@ -618,14 +608,32 @@ export function App() {
                       {t.hero.subtitle}
                     </p>
 
-                    {/* Official Store Badges */}
+                    {/* Primary Web Portal CTA */}
                     <div className="mt-8">
-                      <StoreBadges
-                        lang={lang}
-                        appStoreUrl={APP_STORE_URL}
-                        googlePlayUrl={GOOGLE_PLAY_URL}
-                        onFallbackClick={handleOpenEarlyAccess}
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          authUser
+                            ? setShowDashboard(true)
+                            : handleOpenEarlyAccess('register')
+                        }
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1C608C] px-6 py-3.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#164E73] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C608C] cursor-pointer"
+                      >
+                        <span>
+                          {lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
+                        </span>
+                        <ArrowRight className="h-4 w-4 shrink-0" />
+                      </button>
+
+                      <p className="mt-3.5 flex flex-wrap items-center gap-2 text-xs font-medium text-[#64748B]">
+                        <Globe className="h-3.5 w-3.5 shrink-0 text-[#1C608C]" />
+                        <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+                        <span>
+                          {lang === 'zh'
+                            ? '网页端现已开放使用 • iOS 与 Android 应用即将上线'
+                            : 'Available now on Web • iOS & Android apps coming soon'}
+                        </span>
+                      </p>
                     </div>
                   </div>
 
@@ -674,13 +682,38 @@ export function App() {
                 <p className="mt-3 max-w-md text-sm leading-relaxed text-[#64748B]">
                   {t.footer.description}
                 </p>
-                <div className="mt-4">
-                  <StoreBadges
-                    lang={lang}
-                    appStoreUrl={APP_STORE_URL}
-                    googlePlayUrl={GOOGLE_PLAY_URL}
-                    onFallbackClick={handleOpenEarlyAccess}
-                  />
+                <div className="mt-4 flex flex-col items-start gap-2.5">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#475569]">
+                    <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#1C608C]" />
+                    <span>
+                      {lang === 'zh'
+                        ? 'iOS 与 Android 应用 — 即将上线'
+                        : 'iOS & Android Apps — Coming Soon'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748B]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        authUser
+                          ? setShowDashboard(true)
+                          : handleOpenEarlyAccess('signin')
+                      }
+                      className="font-semibold text-[#1C608C] transition-colors hover:underline cursor-pointer"
+                    >
+                      {lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {lang === 'zh' ? '移动端内测申请：' : 'Early mobile beta access: '}
+                      <a
+                        href="mailto:support@biminvoice.com"
+                        className="font-medium text-[#475569] transition-colors hover:text-[#1C608C] hover:underline"
+                      >
+                        support@biminvoice.com
+                      </a>
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -787,10 +820,7 @@ export function App() {
           }}
           t={t}
           lang={lang}
-          defaultPlatform={selectedPlatform}
           defaultAuthMode={selectedAuthMode}
-          appStoreUrl={APP_STORE_URL}
-          googlePlayUrl={GOOGLE_PLAY_URL}
           currentUser={authUser}
           pendingCheckoutLabel={pendingCheckout?.label || null}
           onAuthSuccess={() => {

@@ -489,7 +489,7 @@ export const translations: Record<Language, TranslationContent> = {
     pricing: {
       eyebrow: 'Simple Pricing',
       title: 'Start free, upgrade when your store grows',
-      subtitle: 'Transparent monthly or yearly plans billed securely through the App Store or Google Play.',
+      subtitle: 'Transparent monthly or yearly plans billed securely via Paddle. Cancel anytime.',
       billingMonthly: 'Monthly',
       billingYearly: 'Yearly',
       billingSavingsPill: 'Save ~17%',
@@ -1026,7 +1026,7 @@ export const translations: Record<Language, TranslationContent> = {
     pricing: {
       eyebrow: '清晰透明的方案',
       title: '免费起步，随门店增长随时升级',
-      subtitle: '支持按月或按年透明计费，通过 App Store 或 Google Play 安全订阅。',
+      subtitle: '支持按月或按年透明计费，通过 Paddle 安全结算，随时可取消。',
       billingMonthly: '按月付费',
       billingYearly: '按年付费',
       billingSavingsPill: '省 ~17%',

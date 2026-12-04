@@ -23,6 +23,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const userData = userSnap.data() || {};
     const paddleCustomerId = String(userData.paddleCustomerId || '').trim();
     const paddleSubscriptionId = String(userData.paddleSubscriptionId || '').trim();
+    const subscriptionStatus = String(userData.subscriptionStatus || '')
+      .trim()
+      .toLowerCase();
 
     if (!paddleCustomerId) {
       return sendJson(res, 404, {
@@ -30,10 +33,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       });
     }
 
+    const activePortalSubStatuses = new Set(['active', 'trialing', 'past_due']);
+    const subscriptionIds =
+      paddleSubscriptionId && activePortalSubStatuses.has(subscriptionStatus)
+        ? [paddleSubscriptionId]
+        : [];
+
     const paddle = getPaddleClient();
     const session = await paddle.customerPortalSessions.create(
       paddleCustomerId,
-      paddleSubscriptionId ? [paddleSubscriptionId] : [],
+      subscriptionIds,
     );
 
     const url = session.urls?.general?.overview;
