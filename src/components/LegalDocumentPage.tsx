@@ -57,14 +57,35 @@ export function LegalDocumentPage({
           </p>
 
           <div className="mt-6 space-y-6 border-t border-[#E2E8F0] pt-6 text-sm leading-relaxed text-[#334155]">
-            {doc.clauses.map((clause) => (
-              <section key={clause.heading}>
-                <h2 className="text-base font-bold text-[#0F172A]">
-                  {clause.heading}
-                </h2>
-                <p className="mt-2">{clause.body}</p>
-              </section>
-            ))}
+            {doc.clauses.map((clause) => {
+              const buyerTermsUrl = 'https://www.paddle.com/legal/buyer-terms';
+              const hasBuyerTermsLink = clause.body.includes(buyerTermsUrl);
+              return (
+                <section key={clause.heading}>
+                  <h2 className="text-base font-bold text-[#0F172A]">
+                    {clause.heading}
+                  </h2>
+                  <p className="mt-2">
+                    {hasBuyerTermsLink ? (
+                      <>
+                        {clause.body.split(buyerTermsUrl)[0]}
+                        <a
+                          href={buyerTermsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#3B6E9C] hover:underline"
+                        >
+                          {buyerTermsUrl}
+                        </a>
+                        {clause.body.split(buyerTermsUrl)[1]}
+                      </>
+                    ) : (
+                      clause.body
+                    )}
+                  </p>
+                </section>
+              );
+            })}
           </div>
         </article>
       </div>

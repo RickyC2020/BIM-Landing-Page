@@ -660,7 +660,11 @@ export const translations: Record<Language, TranslationContent> = {
             body: 'We do not sell, rent, or trade your supplier lists, purchase prices, or invoice records to third parties, advertisers, or competitors. Third-party infrastructure providers (such as cloud storage and OCR processing) act strictly as data processors under confidentiality obligations.',
           },
           {
-            heading: '5. Your Rights & Contact',
+            heading: '5. Cookies & Browser Storage',
+            body: 'Business Invoice Manager (BIM) uses only strictly necessary cookies and local browser storage required to operate the service: maintaining user authentication sessions via Firebase, saving interface preferences (such as language selection between EN and 中文), and securing subscription checkout and billing sessions via Paddle. BIM does not use advertising, cross-site behavioral tracking, or third-party analytics cookies.',
+          },
+          {
+            heading: '6. Your Rights & Contact',
             body: 'You may access, correct, export, or delete your account information at any time. For privacy inquiries or deletion requests, email support@biminvoice.com.',
           },
         ],
@@ -668,27 +672,31 @@ export const translations: Record<Language, TranslationContent> = {
       terms: {
         title: 'Terms of Service',
         intro:
-          'By downloading, accessing, or using BIM (Business Invoice Manager), you agree to these Terms of Service on behalf of yourself and the business entity you represent.',
+          'Business Invoice Manager ("BIM") is operated by Ricardo Campbell (St. James, Jamaica). By downloading, accessing, or using BIM, you agree to these Terms of Service on behalf of yourself and the business entity you represent.',
         clauses: [
           {
             heading: '1. License & Permitted Use',
-            body: 'BIM grants you a limited, non-exclusive, non-transferable license to use the application on iPhone, iPad, and Android phones & tablets for managing your internal wholesale or retail invoices, receipts, and supplier workflows.',
+            body: 'BIM grants you a limited, non-exclusive, non-transferable license to use the application on Web, iPhone, iPad, and Android devices for managing your internal wholesale or retail invoices, receipts, and supplier workflows.',
           },
           {
-            heading: '2. Accuracy of Scanned Data & Tax Compliance',
+            heading: '2. Subscriptions, Billing & Merchant of Record',
+            body: 'Our order process is conducted by our online reseller Paddle.com. Paddle.com is the Merchant of Record for all our orders. Paddle provides all customer service inquiries and handles returns. Paid subscriptions (Shop Pro and Wholesale & Multi-Store) renew automatically on a recurring monthly or yearly cycle until canceled via the billing portal, and all purchases are subject to Paddle’s Buyer Terms (https://www.paddle.com/legal/buyer-terms).',
+          },
+          {
+            heading: '3. Accuracy of Scanned Data & Tax Compliance',
             body: 'While BIM uses automated scanning to extract line items, totals, and local tax figures, you are responsible for reviewing scanned entries before relying on them for supplier payments, accounting, or local tax filings. BIM is a workflow tool and does not provide legal or tax advice.',
           },
           {
-            heading: '3. Account Responsibility',
-            body: 'You are responsible for maintaining the security of your Apple ID, device passcodes, and workspace credentials, as well as for all activity performed by staff granted access to your merchant account.',
+            heading: '4. Account Responsibility',
+            body: 'You are responsible for maintaining the security of your account login, device passcodes, and workspace credentials, as well as for all activity performed by staff granted access to your merchant account.',
           },
           {
-            heading: '4. Availability & Limitation of Liability',
-            body: 'We strive for high availability and reliable cloud sync, but services are provided on an "as is" and "as available" basis. To the maximum extent permitted by law, BIM shall not be liable for indirect, incidental, or consequential damages, including lost profits or missed supplier discounts.',
+            heading: '5. Availability & Limitation of Liability',
+            body: 'We strive for high availability and reliable cloud sync, but services are provided on an "as is" and "as available" basis. To the maximum extent permitted by law, Business Invoice Manager and Ricardo Campbell shall not be liable for indirect, incidental, or consequential damages, including lost profits or missed supplier discounts.',
           },
           {
-            heading: '5. Updates & Governing Contact',
-            body: 'We may update these Terms from time to time and will reflect the revised effective date on this page. Questions regarding these Terms may be directed to support@biminvoice.com.',
+            heading: '6. Updates & Operator Contact',
+            body: 'We may update these Terms from time to time and will reflect the revised effective date on this page. Business Invoice Manager is operated by Ricardo Campbell (St. James, Jamaica). Support and legal inquiries may be directed to support@biminvoice.com.',
           },
         ],
       },
@@ -736,7 +744,8 @@ export const translations: Record<Language, TranslationContent> = {
       description:
         'Business Invoice Manager (BIM) helps Jamaican wholesale and retail merchants digitize supplier invoices, control credit terms, and protect margins.',
       linksTitle: 'Navigation',
-      copyright: '© 2026 BIM (Business Invoice Manager). All rights reserved.',
+      copyright:
+        '© 2026 Business Invoice Manager. Operated by Ricardo Campbell. Payments and order processing are conducted by our online reseller and Merchant of Record, Paddle.com.',
     },
     portalLedger: {
       totalInvoicesLabel: 'Invoices Shown',
@@ -1197,7 +1206,11 @@ export const translations: Record<Language, TranslationContent> = {
             body: '我们绝不会向第三方、广告商或竞争对手出售、出租或交易您的供应商名单、采购价格或发票记录。云存储与 OCR 处理等第三方基础设施提供商均受严格保密协议约束，仅作为数据处理方运作。',
           },
           {
-            heading: '5. 您的权利与联系方式',
+            heading: '5. Cookie 与浏览器存储',
+            body: 'Business Invoice Manager (BIM) 仅使用运行本服务所严格必需的 Cookie 与浏览器本地存储：通过 Firebase 维持用户登录认证会话、保存界面偏好设置（如 EN 与中文之间的语言选择），以及通过 Paddle 保障订阅结账与账单会话安全。BIM 不使用任何广告 Cookie、跨站行为追踪 Cookie 或第三方分析追踪 Cookie。',
+          },
+          {
+            heading: '6. 您的权利与联系方式',
             body: '您有权随时访问、更正、导出或删除您的账户信息。如有隐私相关疑问或数据删除请求，请发送邮件至 support@biminvoice.com。',
           },
         ],
@@ -1205,27 +1218,31 @@ export const translations: Record<Language, TranslationContent> = {
       terms: {
         title: '服务条款 (Terms of Service)',
         intro:
-          '下载、访问或使用 BIM（商业发票管家 / Business Invoice Manager），即表示您代表您本人及您所代表的商业实体同意遵守本服务条款。',
+          'Business Invoice Manager（“BIM”）由 Ricardo Campbell（St. James, Jamaica）运营。下载、访问或使用 BIM，即表示您代表您本人及您所代表的商业实体同意遵守本服务条款。',
         clauses: [
           {
             heading: '1. 许可与允许的使用范围',
-            body: 'BIM 授予您有限的、非排他性的、不可转让的许可，允许您在 iPhone、iPad 以及 Android 手机和平板电脑上使用本应用管理您内部批发或零售业务的发票、收据及供应商工作流。',
+            body: 'BIM 授予您有限的、非排他性的、不可转让的许可，允许您在网页端、iPhone、iPad 以及 Android 设备上使用本应用管理您内部批发或零售业务的发票、收据及供应商工作流。',
           },
           {
-            heading: '2. 扫描数据准确性与税务合规责任',
+            heading: '2. 订阅、计费与记录商户',
+            body: '我们的订单流程由在线授权经销商 Paddle.com 处理。Paddle.com 是我们所有订单的记录商户（Merchant of Record），负责处理所有客户服务咨询及退换货。付费订阅（Shop Pro 与 Wholesale & Multi-Store）将按月度或年度周期自动续费，直至您通过账单门户取消订阅；所有购买均受 Paddle 买家条款（https://www.paddle.com/legal/buyer-terms）约束。',
+          },
+          {
+            heading: '3. 扫描数据准确性与税务合规责任',
             body: '尽管 BIM 采用自动识别技术提取商品明细、总额及本地税额，您在依据该数据进行供应商付款、财务记账或当地税务申报前，仍需自行核对扫描结果。BIM 是一款效率工具，不构成法律或税务建议。',
           },
           {
-            heading: '3. 账户安全责任',
-            body: '您有责任妥善保管您的 Apple ID、设备锁屏密码及工作区凭据，并对获授权访问您商户账户的员工所执行的所有操作负责。',
+            heading: '4. 账户安全责任',
+            body: '您有责任妥善保管您的登录凭据、设备锁屏密码及工作区账号，并对获授权访问您商户账户的员工所执行的所有操作负责。',
           },
           {
-            heading: '4. 服务可用性与责任限制',
-            body: '我们致力于提供高可用性与稳定的云端同步服务，但服务按“现状”及“可用”基础提供。在法律允许的最大范围内，BIM 不对任何间接、附带或后果性损害（包括利润损失或错失供应商折扣）承担责任。',
+            heading: '5. 服务可用性与责任限制',
+            body: '我们致力于提供高可用性与稳定的云端同步服务，但服务按“现状”及“可用”基础提供。在法律允许的最大范围内，Business Invoice Manager 及 Ricardo Campbell 不对任何间接、附带或后果性损害（包括利润损失或错失供应商折扣）承担责任。',
           },
           {
-            heading: '5. 条款更新与联系方式',
-            body: '我们可能会不时更新本条款，并在本页面更新生效日期。如对本条款有任何疑问，请联系 support@biminvoice.com。',
+            heading: '6. 条款更新与运营方联系方式',
+            body: '我们可能会不时更新本条款，并在本页面更新生效日期。Business Invoice Manager 由 Ricardo Campbell（St. James, Jamaica）运营。如有客服或法律相关疑问，请联系 support@biminvoice.com。',
           },
         ],
       },
@@ -1272,7 +1289,8 @@ export const translations: Record<Language, TranslationContent> = {
       description:
         '商业发票管家 (BIM) 助力牙买加批发与零售商户实现供应商发票数字化、精准把控账期并守护利润空间。',
       linksTitle: '页面导航',
-      copyright: '© 2026 BIM (Business Invoice Manager). 保留所有权利。',
+      copyright:
+        '© 2026 Business Invoice Manager. 由 Ricardo Campbell 运营。付款与订单处理由我们的在线授权经销商及记录商户 Paddle.com 负责。',
     },
     portalLedger: {
       totalInvoicesLabel: '当前发票数',

@@ -50,9 +50,33 @@ export function RefundPolicyPage({ lang, onBackHome }: RefundPolicyPageProps) {
                 {isZh ? '1. 记录商户 (Merchant of Record)' : '1. Merchant of Record'}
               </h2>
               <p className="mt-2">
-                {isZh
-                  ? 'Business Invoice Manager (BIM) 的所有付费订阅与交易均由我们的在线授权经销商与记录商户 Paddle.com 负责处理。Paddle 负责所有订单的支付处理、开票、本地货币换算以及适用的销售税或增值税（VAT）。'
-                  : 'All paid subscriptions and transactions for Business Invoice Manager (BIM) are processed by our online reseller and Merchant of Record, Paddle.com. Paddle handles payment processing, invoicing, local currency conversion, and applicable sales tax or VAT for all orders.'}
+                {isZh ? (
+                  <>
+                    Business Invoice Manager (BIM) 由 Ricardo Campbell（St. James, Jamaica）运营。我们的订单流程由在线授权经销商 Paddle.com 处理。Paddle.com 是我们所有订单的记录商户（Merchant of Record），负责处理所有客户服务咨询、退换货、本地货币换算以及适用的销售税或增值税（VAT）。所有交易均受{' '}
+                    <a
+                      href="https://www.paddle.com/legal/buyer-terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#3B6E9C] hover:underline"
+                    >
+                      Paddle 买家条款
+                    </a>
+                    约束。
+                  </>
+                ) : (
+                  <>
+                    Business Invoice Manager (&quot;BIM&quot;) is operated by Ricardo Campbell (St. James, Jamaica). Our order process is conducted by our online reseller Paddle.com. Paddle.com is the Merchant of Record for all our orders. Paddle provides all customer service inquiries and handles returns, local currency conversion, and applicable sales tax or VAT. All purchases are subject to{' '}
+                    <a
+                      href="https://www.paddle.com/legal/buyer-terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#3B6E9C] hover:underline"
+                    >
+                      Paddle’s Buyer Terms
+                    </a>
+                    .
+                  </>
+                )}
               </p>
             </section>
 
@@ -75,8 +99,8 @@ export function RefundPolicyPage({ lang, onBackHome }: RefundPolicyPageProps) {
               </h2>
               <p className="mt-2">
                 {isZh
-                  ? '付费方案（包括 Real Plan、Shop Pro 以及 Wholesale & Multi-Store）将按月度周期自动循环扣费，除非您在续费日期前主动取消。'
-                  : 'Paid plans (including Real Plan, Shop Pro, and Wholesale & Multi-Store) bill automatically on a recurring monthly cycle unless canceled before your renewal date.'}
+                  ? '付费方案（包括 Shop Pro 与 Wholesale & Multi-Store）将按月度或年度周期自动循环扣费，除非您在续费日期前通过账单门户主动取消。'
+                  : 'Paid subscriptions (Shop Pro and Wholesale & Multi-Store) renew automatically on a recurring monthly or yearly cycle until canceled via the billing portal.'}
               </p>
               <ul className="mt-2 list-disc space-y-1.5 pl-5">
                 <li>
