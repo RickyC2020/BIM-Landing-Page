@@ -14,17 +14,19 @@ const PADDLE_MOBILE_BACKDROP_ID = 'paddle-mobile-backdrop';
 function showPaddleMobileBackdrop(): void {
   if (typeof document === 'undefined') return;
   document.documentElement.style.overflow = 'hidden';
+  document.documentElement.style.backgroundColor = '#FFFFFF';
   document.body.style.overflow = 'hidden';
 
   if (!document.getElementById(PADDLE_MOBILE_BACKDROP_ID)) {
     const backdrop = document.createElement('div');
     backdrop.id = PADDLE_MOBILE_BACKDROP_ID;
     backdrop.style.position = 'fixed';
-    backdrop.style.inset = '0';
-    backdrop.style.width = '100vw';
-    backdrop.style.minHeight = '100vh';
-    backdrop.style.height = '100dvh';
-    backdrop.style.backgroundColor = '#F4F5F7';
+    backdrop.style.top = '-60px';
+    backdrop.style.left = '0';
+    backdrop.style.right = '0';
+    backdrop.style.minHeight = 'calc(100vh + 160px)';
+    backdrop.style.height = 'calc(100lvh + 160px)';
+    backdrop.style.backgroundColor = '#FFFFFF';
     backdrop.style.zIndex = '9998';
     backdrop.style.pointerEvents = 'none';
     document.body.appendChild(backdrop);
@@ -34,6 +36,7 @@ function showPaddleMobileBackdrop(): void {
 function hidePaddleMobileBackdrop(): void {
   if (typeof document === 'undefined') return;
   document.documentElement.style.overflow = '';
+  document.documentElement.style.backgroundColor = '';
   document.body.style.overflow = '';
   document.getElementById(PADDLE_MOBILE_BACKDROP_ID)?.remove();
 }
