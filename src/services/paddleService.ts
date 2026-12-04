@@ -130,6 +130,8 @@ export async function startPaddleCheckout(
       },
       settings: {
         displayMode: 'overlay',
+        variant: 'one-page',
+        theme: 'light',
         allowLogout: false,
         successUrl,
       },
