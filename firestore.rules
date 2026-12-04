@@ -268,6 +268,9 @@ service cloud.firestore {
         isValidOptionalString(data, 'subscriptionStatus', 0, 64) &&
         isValidOptionalString(data, 'paddleCustomerId', 0, 128) &&
         isValidOptionalString(data, 'paddleSubscriptionId', 0, 128) &&
+        isValidOptionalString(data, 'lastPaddleEventId', 0, 128) &&
+        isValidOptionalString(data, 'lastPaddleEventAt', 0, 64) &&
+        (!('lastPaddleEventAtMs' in data) || data.lastPaddleEventAtMs is int) &&
         (!('activeStaffUids' in data) || data.activeStaffUids is list) &&
         (!('billingInterval' in data) || (data.billingInterval is string && data.billingInterval in ['monthly', 'yearly'])) &&
         isValidNullableString(data, 'email', 200) &&
@@ -634,36 +637,39 @@ service cloud.firestore {
       return isAdminOfStaffReceiptData(resource.data);
     }
 
-    function hasNoSubscriptionFields(data) {
-      return !data.keys().hasAny([
-        'tier',
+    function billingFields() {
+      return [
         'plan',
+        'tier',
         'planTier',
         'subscriptionTier',
-        'totalDevicesAllowed',
-        'maxTotalDevices',
-        'maxStaffCodes',
-        'monthlyScanLimit',
         'subscriptionStatus',
+        'maxStaffCodes',
+        'maxTotalDevices',
+        'totalDevicesAllowed',
+        'monthlyScanLimit',
         'paddleCustomerId',
-        'paddleSubscriptionId'
-      ]);
+        'paddleSubscriptionId',
+        'lastPaddleEventId',
+        'lastPaddleEventAt',
+        'lastPaddleEventAtMs'
+      ];
+    }
+
+    function doesNotTouchBillingFieldsOnCreate(data) {
+      return !data.keys().hasAny(billingFields());
+    }
+
+    function doesNotTouchBillingFields() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(billingFields());
+    }
+
+    function hasNoSubscriptionFields(data) {
+      return doesNotTouchBillingFieldsOnCreate(data);
     }
 
     function subscriptionFieldsUnchanged() {
-      return areImmutableFieldsUnchanged([
-        'tier',
-        'plan',
-        'planTier',
-        'subscriptionTier',
-        'totalDevicesAllowed',
-        'maxTotalDevices',
-        'maxStaffCodes',
-        'monthlyScanLimit',
-        'subscriptionStatus',
-        'paddleCustomerId',
-        'paddleSubscriptionId'
-      ]);
+      return doesNotTouchBillingFields();
     }
 
     function isStaffClaimingStaffCode() {
@@ -745,7 +751,7 @@ service cloud.firestore {
           isOwner(adminUid) &&
           (!('role' in request.resource.data) || request.resource.data.role == 'staff')
         )
-      ) && hasNoSubscriptionFields(request.resource.data) && isValidUserDoc(request.resource.data);
+      ) && doesNotTouchBillingFieldsOnCreate(request.resource.data) && isValidUserDoc(request.resource.data);
       allow update: if (
         (
           isNonAnonymousOwner(adminUid) ||
@@ -753,7 +759,7 @@ service cloud.firestore {
             isOwner(adminUid) &&
             (!('role' in request.resource.data) || request.resource.data.role == 'staff')
           )
-        ) && subscriptionFieldsUnchanged() && isValidUserDoc(request.resource.data)
+        ) && doesNotTouchBillingFields() && isValidUserDoc(request.resource.data)
       ) || (
         isNonAnonymousOwner(adminUid) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStaffUids', 'updatedAt']) &&
@@ -762,13 +768,19 @@ service cloud.firestore {
       ) || isStaffSelfBindUpdate(adminUid);
       allow delete: if false;
 
+      match /public/limits {
+        allow read: if request.auth != null;
+        allow write: if false;
+      }
+
       // Public non-PII plan/device limits readable during staff code redemption before binding.
       match /public/{docId} {
-        allow get: if isAuthenticated();
+        allow get: if docId != 'limits' && isAuthenticated();
         allow list: if isOwner(adminUid);
-        allow create, update: if isNonAnonymousOwner(adminUid) &&
+        allow create, update: if docId != 'limits' &&
+          isNonAnonymousOwner(adminUid) &&
           isValidPublicLimitsDoc(request.resource.data);
-        allow delete: if isOwner(adminUid);
+        allow delete: if docId != 'limits' && isOwner(adminUid);
       }
 
       // Monthly scan usage counters:
