@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { getAdminDb, verifyFirebaseBearerToken } from '../_lib/firebaseAdmin.js';
-import { getPaddleClient } from '../_lib/paddleConfig.js';
+import { getAdminDb, verifyFirebaseBearerToken } from '../_lib/firebaseAdmin';
+import { getPaddleClient } from '../_lib/paddleConfig';
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.statusCode = status;
@@ -9,12 +9,12 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    return sendJson(res, 405, { error: 'Method not allowed' });
-  }
-
   try {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      return sendJson(res, 405, { error: 'Method not allowed' });
+    }
+
     const decoded = await verifyFirebaseBearerToken(req);
     const firebaseUid = decoded.uid;
 
@@ -34,16 +34,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
 
     const activePortalSubStatuses = new Set(['active', 'trialing', 'past_due']);
-    const subscriptionIds =
-      paddleSubscriptionId && activePortalSubStatuses.has(subscriptionStatus)
-        ? [paddleSubscriptionId]
-        : [];
+    const includeSubscriptionId =
+      Boolean(paddleSubscriptionId) &&
+      activePortalSubStatuses.has(subscriptionStatus);
 
     const paddle = getPaddleClient();
-    const session = await paddle.customerPortalSessions.create(
-      paddleCustomerId,
-      subscriptionIds,
-    );
+    const session = includeSubscriptionId
+      ? await paddle.customerPortalSessions.create(paddleCustomerId, [
+          paddleSubscriptionId,
+        ])
+      : await paddle.customerPortalSessions.create(paddleCustomerId);
 
     const url = session.urls?.general?.overview;
     if (!url) {
@@ -54,8 +54,21 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     return sendJson(res, 200, { url });
   } catch (err) {
+    console.error('[Paddle Portal] Error creating portal session:', err);
+    const errAny = err as {
+      detail?: unknown;
+      message?: unknown;
+      errors?: Array<{ detail?: string; message?: string }>;
+    };
+    const firstFieldError =
+      Array.isArray(errAny?.errors) && errAny.errors[0]
+        ? errAny.errors[0].detail || errAny.errors[0].message
+        : undefined;
     const message =
-      err instanceof Error ? err.message : 'Failed to create Paddle portal session.';
+      (typeof firstFieldError === 'string' && firstFieldError.trim()) ||
+      (typeof errAny?.detail === 'string' && errAny.detail.trim()) ||
+      (err instanceof Error && err.message) ||
+      'Failed to create Paddle portal session.';
     const status =
       message.toLowerCase().includes('token') ||
       message.toLowerCase().includes('authorization')

@@ -1,13 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { EventName } from '@paddle/paddle-node-sdk';
 import { FieldValue } from 'firebase-admin/firestore';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { getAdminDb } from '../_lib/firebaseAdmin';
 import {
   getPaddleClient,
   resolveTierFromPaddlePriceId,
   TIER_SPEC,
   type CanonicalTier,
-} from '../_lib/paddleConfig.js';
+} from '../_lib/paddleConfig';
 
 export const config = {
   api: {

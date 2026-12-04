@@ -153,12 +153,21 @@ export async function openPaddleBillingPortal(): Promise<void> {
       Authorization: `Bearer ${idToken}`,
     },
   });
-  const data = (await res.json().catch(() => ({}))) as {
-    url?: string;
-    error?: string;
-  };
+  const rawText = await res.text().catch(() => '');
+  let data: { url?: string; error?: string } = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as { url?: string; error?: string };
+    } catch {
+      // Non-JSON error response (e.g. proxy or gateway error)
+    }
+  }
   if (!res.ok || !data.url) {
-    throw new Error(data.error || 'Failed to open Paddle Billing Portal.');
+    const serverError =
+      (typeof data.error === 'string' && data.error.trim()) ||
+      (rawText.trim() && !rawText.trim().startsWith('<') ? rawText.trim() : '') ||
+      `Portal request failed (HTTP ${res.status}).`;
+    throw new Error(serverError);
   }
   window.location.href = data.url;
 }

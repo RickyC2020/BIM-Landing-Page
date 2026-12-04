@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Smartphone,
   Store,
   Trash2,
   TrendingUp,
@@ -23,7 +24,6 @@ import {
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
 import { LedgerRow } from './LedgerRow';
-import { StoreBadges } from './StoreBadges';
 const PriceTiersModal = lazy(() =>
   import('./PriceTiersModal').then((m) => ({ default: m.PriceTiersModal })),
 );
@@ -108,8 +108,6 @@ interface AdminDashboardProps {
   profileModalOpen: boolean;
   onCloseProfileModal: () => void;
   onSignOut: () => void;
-  appStoreUrl?: string;
-  googlePlayUrl?: string;
   refreshTrigger?: number;
   onLoadingChange?: (loading: boolean) => void;
   hasPaddleCustomer?: boolean;
@@ -273,8 +271,6 @@ export function AdminDashboard({
   profileModalOpen,
   onCloseProfileModal,
   onSignOut,
-  appStoreUrl = '#',
-  googlePlayUrl = '#',
   refreshTrigger = 0,
   onLoadingChange,
   hasPaddleCustomer = false,
@@ -2045,13 +2041,15 @@ export function AdminDashboard({
               </div>
             </div>
 
-            <div className="shrink-0 opacity-85">
-              <StoreBadges
-                lang={lang}
-                appStoreUrl={appStoreUrl}
-                googlePlayUrl={googlePlayUrl}
-                onFallbackClick={() => { }}
-              />
+            <div className="shrink-0">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-xs font-semibold text-[#475569]">
+                <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#1C608C]" />
+                <span>
+                  {lang === 'zh'
+                    ? 'iOS 与 Android 应用 — 即将上线'
+                    : 'iOS & Android Apps — Coming Soon'}
+                </span>
+              </div>
             </div>
           </div>
         </div>

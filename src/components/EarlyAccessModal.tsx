@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { CheckCircle2, Eye, EyeOff, Loader2, Smartphone, X } from 'lucide-react';
 import type { Language, TranslationContent } from '../i18n/translations';
-import { StoreBadges, type StorePlatform } from './StoreBadges';
 import {
   registerAdmin,
   sendAdminPasswordReset,
@@ -18,10 +17,7 @@ interface EarlyAccessModalProps {
   onClose: () => void;
   t: TranslationContent;
   lang: Language;
-  defaultPlatform?: StorePlatform;
   defaultAuthMode?: AuthMode;
-  appStoreUrl?: string;
-  googlePlayUrl?: string;
   currentUser?: User | null;
   pendingCheckoutLabel?: string | null;
   onAuthSuccess?: () => void;
@@ -88,8 +84,6 @@ export function EarlyAccessModal({
   t,
   lang,
   defaultAuthMode = 'signin',
-  appStoreUrl = '#',
-  googlePlayUrl = '#',
   currentUser = null,
   pendingCheckoutLabel = null,
   onAuthSuccess,
@@ -315,15 +309,21 @@ export function EarlyAccessModal({
               </p>
             </div>
 
-            {/* Direct Store Download Badges */}
+            {/* Mobile App Coming Soon Notice */}
             <div className="mt-4">
-              <StoreBadges
-                lang={lang}
-                appStoreUrl={appStoreUrl}
-                googlePlayUrl={googlePlayUrl}
-                onFallbackClick={() => handleContinueToPortal()}
-              />
-              <p className="mt-2 text-[11px] text-[#64748B]">{m.storeLinksNote}</p>
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#475569]">
+                <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#1C608C]" />
+                <span>
+                  {lang === 'zh'
+                    ? 'iOS 与 Android 应用 — 即将上线'
+                    : 'iOS & Android Apps — Coming Soon'}
+                </span>
+              </div>
+              <p className="mt-2 text-[11px] text-[#64748B]">
+                {lang === 'zh'
+                  ? '申请移动端内测请发送邮件至 support@biminvoice.com。'
+                  : 'For early mobile beta access, email support@biminvoice.com.'}
+              </p>
             </div>
 
             <button
