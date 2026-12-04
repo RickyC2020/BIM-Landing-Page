@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { getAdminDb, verifyFirebaseBearerToken } from '../_lib/firebaseAdmin';
-import { getPaddleClient } from '../_lib/paddleConfig';
+import { getAdminDb, verifyFirebaseBearerToken } from '../_lib/firebaseAdmin.js';
+import { getPaddleClient } from '../_lib/paddleConfig.js';
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.statusCode = status;
