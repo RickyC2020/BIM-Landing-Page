@@ -13,6 +13,7 @@
     "@paddle/paddle-node-sdk": "^3.13.0",
     "firebase": "^13.4.0",
     "firebase-admin": "^14.5.1",
+    "jose": "^5.10.0",
     "lucide-react": "^0.546.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.2.0",
