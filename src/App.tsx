@@ -28,6 +28,7 @@ import { FeaturesSection } from './components/FeaturesSection';
 import { PricingSection, type BillingCycle } from './components/PricingSection';
 import { LegalDocumentPage } from './components/LegalDocumentPage';
 import { RefundPolicyPage } from './components/RefundPolicyPage';
+import { ComingSoonPage } from './components/ComingSoonPage';
 import { InvoiceComparisonSlider } from './components/InvoiceComparisonSlider';
 import { WorkflowStrip } from './components/WorkflowStrip';
 import { SupportFaqSection } from './components/SupportFaqSection';
@@ -139,6 +140,41 @@ export function App() {
   const [checkoutLoadingTier, setCheckoutLoadingTier] = useState<PlanTier | null>(null);
   const [portalLoading, setPortalLoading] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
+  const [isComingSoonActive] = useState<boolean>(() => {
+    try {
+      if (import.meta.env.VITE_COMING_SOON_MODE !== 'true') {
+        return false;
+      }
+      const host = window.location.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host.endsWith('.vercel.app')
+      ) {
+        return false;
+      }
+      const url = new URL(window.location.href);
+      const previewParam = url.searchParams.get('preview');
+      if (previewParam === 'true') {
+        localStorage.setItem('bim_preview_unlocked', 'true');
+        url.searchParams.delete('preview');
+        const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState({}, '', cleanUrl || '/');
+        return false;
+      }
+      if (previewParam === 'false') {
+        localStorage.removeItem('bim_preview_unlocked');
+        url.searchParams.delete('preview');
+        const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState({}, '', cleanUrl || '/');
+        return true;
+      }
+      return localStorage.getItem('bim_preview_unlocked') !== 'true';
+    } catch {
+      return false;
+    }
+  });
+
   const [checkoutBanner, setCheckoutBanner] = useState<'success' | 'cancelled' | null>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -507,6 +543,16 @@ export function App() {
     window.addEventListener('hashchange', triggerBillingIfHashed);
     return () => window.removeEventListener('hashchange', triggerBillingIfHashed);
   }, [authLoading, authUser, handleManageBilling]);
+
+  if (isComingSoonActive && !activeLegalRoute) {
+    return (
+      <ComingSoonPage
+        lang={lang}
+        onToggleLang={handleToggleLang}
+        onNavigateLegal={navigateToLegalRoute}
+      />
+    );
+  }
 
   return (
     <div className="min-h-dvh bg-white text-[#0F172A]">
