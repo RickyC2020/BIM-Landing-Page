@@ -170,28 +170,43 @@ service cloud.firestore {
 
     function getAdminTierScanLimit(adminUid) {
       let adminData = get(/databases/$(database)/documents/users/$(adminUid)).data;
-      let tier = ('tier' in adminData && adminData.tier is string)
-        ? adminData.tier
-        : (('subscriptionTier' in adminData && adminData.subscriptionTier is string)
-          ? adminData.subscriptionTier
-          : (('planTier' in adminData && adminData.planTier is string) ? adminData.planTier : 'starter'));
+      let rawTier = ('subscription' in adminData && adminData.subscription is map && 'tier' in adminData.subscription && adminData.subscription.tier is string)
+        ? adminData.subscription.tier
+        : (('tier' in adminData && adminData.tier is string)
+          ? adminData.tier
+          : (('subscriptionTier' in adminData && adminData.subscriptionTier is string)
+            ? adminData.subscriptionTier
+            : (('planTier' in adminData && adminData.planTier is string)
+              ? adminData.planTier
+              : (('plan' in adminData && adminData.plan is string) ? adminData.plan : 'starter'))));
+      let tier = rawTier.lower();
       return tier == 'wholesale' ? 1000 : ((tier == 'pro' || tier == 'shop_pro') ? 250 : 15);
+    }
+
+    function getMaxStaffCodesFromDoc(data) {
+      let rawTier = ('subscription' in data && data.subscription is map && 'tier' in data.subscription && data.subscription.tier is string)
+        ? data.subscription.tier
+        : (('tier' in data && data.tier is string)
+          ? data.tier
+          : (('subscriptionTier' in data && data.subscriptionTier is string)
+            ? data.subscriptionTier
+            : (('planTier' in data && data.planTier is string)
+              ? data.planTier
+              : (('plan' in data && data.plan is string) ? data.plan : 'starter'))));
+      let tier = rawTier.lower();
+      let tierMax = tier == 'wholesale' ? 9 : ((tier == 'pro' || tier == 'shop_pro') ? 2 : 0);
+      return ('maxStaffCodes' in data && (data.maxStaffCodes is int || data.maxStaffCodes is number) && data.maxStaffCodes > tierMax)
+        ? data.maxStaffCodes
+        : tierMax;
     }
 
     function getAdminMaxStaffCodes(adminUid) {
       let adminExists = exists(/databases/$(database)/documents/users/$(adminUid));
       let adminData = adminExists ? get(/databases/$(database)/documents/users/$(adminUid)).data : {};
-      let tier = ('tier' in adminData && adminData.tier is string)
-        ? adminData.tier
-        : (('subscriptionTier' in adminData && adminData.subscriptionTier is string)
-          ? adminData.subscriptionTier
-          : (('planTier' in adminData && adminData.planTier is string)
-            ? adminData.planTier
-            : (('plan' in adminData && adminData.plan is string) ? adminData.plan : 'starter')));
-      let tierMax = tier == 'wholesale' ? 9 : ((tier == 'pro' || tier == 'shop_pro') ? 2 : 0);
-      return ('maxStaffCodes' in adminData && adminData.maxStaffCodes is int && adminData.maxStaffCodes > tierMax)
-        ? adminData.maxStaffCodes
-        : tierMax;
+      let adminMax = getMaxStaffCodesFromDoc(adminData);
+      let limitsExists = adminMax == 0 && exists(/databases/$(database)/documents/users/$(adminUid)/public/limits);
+      let limitsData = limitsExists ? get(/databases/$(database)/documents/users/$(adminUid)/public/limits).data : {};
+      return adminMax > 0 ? adminMax : getMaxStaffCodesFromDoc(limitsData);
     }
 
     function uidUnchanged() {
