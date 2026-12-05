@@ -6520,8 +6520,7 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
       code: e?.code,
       message: e?.message ?? String(err),
     });
-    const detail = e?.message ?? String(err);
-    throw new Error(`[userSettings] ${detail}`);
+    throw err;
   }
 
   if (cleanBusinessName) {
@@ -6545,7 +6544,7 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
         console.warn('[SaveSettingsDiag] Non-blocking users storeName sync warning:', {
           path: userPath,
           code: e?.code,
-          message: `[users] ${e?.message ?? String(err)}`,
+          message: e?.message ?? String(err),
         });
       }
     })();
@@ -6617,9 +6616,14 @@ export async function revokeStaffCode(uid: string, code: string) {
       const errObj = err as { code?: unknown; message?: unknown } | null;
       const errCode = String(errObj?.code || 'unknown');
       const errMsg = String(errObj?.message || err || 'Unknown error');
-      const tagged = new Error(`[step: ${stepLabel}] (${errCode}) ${errMsg}`);
-      (tagged as Error & { code?: string }).code = errCode;
-      throw tagged;
+      console.error('[RevokeStaffCode] Step failed:', {
+        step: stepLabel,
+        code: errCode,
+        message: errMsg,
+      });
+      const cleanErr = new Error('Could not revoke staff access code. Please try again.');
+      (cleanErr as Error & { code?: string }).code = errCode;
+      throw cleanErr;
     }
   };
 
