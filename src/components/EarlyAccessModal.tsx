@@ -28,6 +28,13 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code: unknown }).code)
       : '';
+  const rawMessage =
+    err instanceof Error && err.message
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message: unknown }).message)
+        : '';
+  const detail = (code || rawMessage).trim();
   if (lang === 'zh') {
     if (
       code.includes('invalid-credential') ||
@@ -63,7 +70,7 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
     if (code.includes('network-request-failed')) {
       return '网络连接失败，请检查网络后重试。';
     }
-    return '操作失败，请稍后重试。';
+    return detail ? `操作失败（${detail}），请稍后重试。` : '操作失败，请稍后重试。';
   }
   if (
     code.includes('invalid-credential') ||
@@ -99,7 +106,9 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
   if (code.includes('network-request-failed')) {
     return 'Network error while signing in. Check your connection and try again.';
   }
-  return 'Authentication failed. Please try again.';
+  return detail
+    ? `Authentication failed (${detail}). Please try again.`
+    : 'Authentication failed. Please try again.';
 }
 
 export function EarlyAccessModal({
@@ -268,6 +277,9 @@ export function EarlyAccessModal({
       handleResetAndClose();
       onAuthSuccess?.();
     } catch (err) {
+      if (provider === 'apple') {
+        console.error('[AppleSignInError]', err);
+      }
       setErrorMsg(getFriendlyAuthError(err, lang));
     } finally {
       setIsSubmitting(false);
