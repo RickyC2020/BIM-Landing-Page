@@ -53,6 +53,7 @@ import {
   isInvoiceDeleted,
   isInvoiceDeletedLocally,
   isPortalSigningOut,
+  linkAppleToCurrentUser,
   normalizePaymentRef,
   normalizePlanTier,
   normalizeStaffCodesForTier,
@@ -309,6 +310,7 @@ export function AdminDashboard({
       hasEditedStoreNameRef.current = false;
       setSettingsSaved(false);
       setSettingsError(null);
+      setAppleLinkFeedback(null);
       if (resolvedStoreNameRef.current) {
         setSettingsForm((prev) =>
           prev.businessName.trim()
@@ -404,6 +406,12 @@ export function AdminDashboard({
   const [invoiceModalMode, setInvoiceModalMode] = useState<'edit' | 'duplicate'>('edit');
   const [confirmPaidInvoice, setConfirmPaidInvoice] = useState<InvoiceRecord | null>(null);
   const [confirmRevokeCode, setConfirmRevokeCode] = useState<StaffCodeRecord | null>(null);
+  const [linkingApple, setLinkingApple] = useState(false);
+  const [appleLinked, setAppleLinked] = useState(false);
+  const [appleLinkFeedback, setAppleLinkFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [confirmPaidRef, setConfirmPaidRef] = useState('');
   const [confirmPaidError, setConfirmPaidError] = useState<string | null>(null);
   const [savingConfirmPaid, setSavingConfirmPaid] = useState(false);
@@ -1013,6 +1021,71 @@ export function AdminDashboard({
     editingInvoice,
     onCloseProfileModal,
   ]);
+
+  const isAppleLinked =
+    appleLinked ||
+    Boolean(user?.providerData?.some((p) => p?.providerId === 'apple.com'));
+
+  const handleLinkAppleId = async () => {
+    if (linkingApple || isAppleLinked) return;
+    setAppleLinkFeedback(null);
+    setLinkingApple(true);
+    try {
+      await linkAppleToCurrentUser();
+      setAppleLinked(true);
+      setAppleLinkFeedback({
+        type: 'success',
+        message:
+          lang === 'zh'
+            ? 'Apple ID 已成功绑定到当前账号。'
+            : 'Apple ID linked to your account.',
+      });
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      if (code.includes('provider-already-linked')) {
+        setAppleLinked(true);
+        setAppleLinkFeedback({
+          type: 'success',
+          message:
+            lang === 'zh'
+              ? '您的账号已绑定 Apple ID。'
+              : 'Apple ID is already linked to this account.',
+        });
+      } else if (code.includes('credential-already-in-use')) {
+        setAppleLinkFeedback({
+          type: 'error',
+          message:
+            lang === 'zh'
+              ? '此 Apple ID 已绑定到另一个账号。'
+              : 'This Apple ID is already linked to a different account.',
+        });
+      } else if (
+        code.includes('popup-closed-by-user') ||
+        code.includes('cancelled-popup-request')
+      ) {
+        setAppleLinkFeedback({
+          type: 'error',
+          message:
+            lang === 'zh'
+              ? '已取消绑定，请重试。'
+              : 'Apple linking was cancelled.',
+        });
+      } else {
+        setAppleLinkFeedback({
+          type: 'error',
+          message:
+            lang === 'zh'
+              ? '无法绑定 Apple ID，请稍后重试。'
+              : 'Could not link Apple ID. Please try again.',
+        });
+      }
+    } finally {
+      setLinkingApple(false);
+    }
+  };
 
   const handleSaveSettings = async () => {
     if (savingSettings) return;
@@ -3319,7 +3392,49 @@ export function AdminDashboard({
               </div>
             </div>
 
-            <div className="flex items-center justify-end border-t border-[#E2E8F0] bg-white px-6 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-white px-6 py-4">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-semibold text-[#64748B]">
+                  {lang === 'zh' ? '登录方式：' : 'Sign-in Methods:'}
+                </span>
+                {isAppleLinked ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{lang === 'zh' ? '已绑定 Apple ID' : 'Apple ID Linked'}</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={linkingApple}
+                    onClick={() => void handleLinkAppleId()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#0F172A] bg-[#0F172A] px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-[#1E293B] disabled:opacity-60 cursor-pointer"
+                  >
+                    {linkingApple ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <svg
+                        className="h-3.5 w-3.5 shrink-0 fill-current"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43Zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45Z" />
+                      </svg>
+                    )}
+                    <span>{lang === 'zh' ? '绑定 Apple ID' : 'Link Apple ID'}</span>
+                  </button>
+                )}
+                {appleLinkFeedback && (
+                  <span
+                    className={`text-xs font-semibold ${
+                      appleLinkFeedback.type === 'success'
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                    }`}
+                  >
+                    {appleLinkFeedback.message}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={onSignOut}
