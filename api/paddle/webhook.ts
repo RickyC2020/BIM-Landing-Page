@@ -39,13 +39,100 @@ async function resolveFirebaseUid(
   if (!cleanCust) return null;
 
   const db = getAdminDb();
-  const snap = await db
+  const byLegacy = await db
     .collection('users')
     .where('paddleCustomerId', '==', cleanCust)
     .limit(1)
     .get();
-  if (snap.empty) return null;
-  return snap.docs[0].id;
+  if (!byLegacy.empty) return byLegacy.docs[0].id;
+
+  const byUnified = await db
+    .collection('users')
+    .where('subscription.providerCustomerId', '==', cleanCust)
+    .limit(1)
+    .get();
+  if (!byUnified.empty) return byUnified.docs[0].id;
+  return null;
+}
+
+interface PaddleSubscriptionPayload {
+  id?: string;
+  status?: string;
+  customerId?: string | null;
+  currencyCode?: string | null;
+  nextBilledAt?: string | null;
+  currentBillingPeriod?: { endsAt?: string | null } | null;
+  scheduledChange?: { action?: string | null } | null;
+  billingCycle?: { interval?: string | null } | null;
+  customData?: { firebaseUid?: string } | null;
+  items?: Array<{
+    price?: {
+      id?: string | null;
+      unitPrice?: { amount?: string | number | null; currencyCode?: string | null } | null;
+      billingCycle?: { interval?: string | null } | null;
+    } | null;
+  }>;
+}
+
+function extractPaddleSubscriptionMetadata(
+  sub: PaddleSubscriptionPayload | null | undefined,
+  status: string,
+): {
+  planAmount: number | null;
+  currency: string;
+  billingInterval: 'month' | 'year' | null;
+  nextBillingDate: string | null;
+  cancelAtPeriodEnd: boolean;
+} {
+  const firstPrice = sub?.items?.[0]?.price;
+  const rawAmount = firstPrice?.unitPrice?.amount;
+  const parsedAmount =
+    rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== ''
+      ? Number(rawAmount)
+      : NaN;
+  const planAmount = Number.isFinite(parsedAmount)
+    ? Math.round(parsedAmount) / 100
+    : null;
+
+  const currency =
+    String(sub?.currencyCode || firstPrice?.unitPrice?.currencyCode || 'USD')
+      .trim()
+      .toUpperCase() || 'USD';
+
+  const rawInterval = String(
+    sub?.billingCycle?.interval || firstPrice?.billingCycle?.interval || '',
+  )
+    .trim()
+    .toLowerCase();
+  const billingInterval: 'month' | 'year' | null =
+    rawInterval === 'year' || rawInterval === 'yearly' || rawInterval === 'annual'
+      ? 'year'
+      : rawInterval === 'month' || rawInterval === 'monthly'
+        ? 'month'
+        : null;
+
+  const rawNextDate = sub?.nextBilledAt || sub?.currentBillingPeriod?.endsAt || null;
+  let nextBillingDate: string | null = null;
+  if (rawNextDate) {
+    const parsed = new Date(rawNextDate);
+    if (!Number.isNaN(parsed.getTime())) {
+      nextBillingDate = parsed.toISOString();
+    }
+  }
+
+  const cancelAtPeriodEnd = Boolean(
+    sub?.scheduledChange?.action === 'cancel' ||
+      status === 'canceled' ||
+      status === 'cancelled',
+  );
+
+  return {
+    planAmount,
+    currency,
+    billingInterval,
+    nextBillingDate,
+    cancelAtPeriodEnd,
+  };
 }
 
 async function syncUserSubscriptionIdempotent(params: {
@@ -57,6 +144,11 @@ async function syncUserSubscriptionIdempotent(params: {
   subscriptionStatus: string;
   paddleCustomerId: string | null;
   paddleSubscriptionId: string | null;
+  planAmount: number | null;
+  currency: string;
+  billingInterval: 'month' | 'year' | null;
+  nextBillingDate: string | null;
+  cancelAtPeriodEnd: boolean;
 }): Promise<'applied' | 'duplicate' | 'stale'> {
   const db = getAdminDb();
   const eventRef = db.collection('paddleWebhookEvents').doc(params.eventId);
@@ -68,6 +160,7 @@ async function syncUserSubscriptionIdempotent(params: {
     params.subscriptionStatus === 'canceled' ||
     params.subscriptionStatus === 'paused';
   const effectiveTier: CanonicalTier = isInactive ? 'starter' : params.tier;
+  const unifiedTier = effectiveTier === 'pro' ? 'shop_pro' : effectiveTier;
   const spec = TIER_SPEC[effectiveTier];
 
   return db.runTransaction(async (tx) => {
@@ -125,6 +218,19 @@ async function syncUserSubscriptionIdempotent(params: {
         lastPaddleEventId: params.eventId,
         lastPaddleEventAt: params.occurredAt,
         lastPaddleEventAtMs: eventOccurredAtMs,
+        subscription: {
+          tier: unifiedTier,
+          status: params.subscriptionStatus,
+          billingProvider: 'paddle',
+          planAmount: params.planAmount,
+          currency: params.currency,
+          billingInterval: params.billingInterval,
+          nextBillingDate: params.nextBillingDate,
+          cancelAtPeriodEnd: params.cancelAtPeriodEnd,
+          providerCustomerId: params.paddleCustomerId,
+          providerSubscriptionId: params.paddleSubscriptionId,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true },
@@ -180,17 +286,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   try {
     switch (event.eventType) {
+      case EventName.SubscriptionCreated:
       case EventName.SubscriptionActivated:
       case EventName.SubscriptionUpdated:
       case EventName.SubscriptionPastDue:
       case EventName.SubscriptionCanceled: {
-        const sub = event.data as unknown as {
-          id?: string;
-          status?: string;
-          customerId?: string | null;
-          customData?: { firebaseUid?: string } | null;
-          items?: Array<{ price?: { id?: string | null } | null }>;
-        };
+        const sub = event.data as unknown as PaddleSubscriptionPayload;
         const customerId = sub.customerId ? String(sub.customerId) : null;
         const firebaseUid = await resolveFirebaseUid(
           sub.customData?.firebaseUid,
@@ -229,6 +330,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
               ? 'past_due'
               : String(sub.status || 'active');
 
+        const meta = extractPaddleSubscriptionMetadata(sub, status);
         const outcome = await syncUserSubscriptionIdempotent({
           eventId: event.eventId,
           eventType: event.eventType,
@@ -241,6 +343,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             event.eventType === EventName.SubscriptionCanceled
               ? null
               : sub.id || null,
+          ...meta,
         });
         return sendJson(res, 200, { received: true, outcome });
       }
@@ -271,8 +374,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
         let priceId = tx.items?.[0]?.price?.id || null;
         let confirmedStatus = 'completed';
+        let liveSubPayload: PaddleSubscriptionPayload | null = null;
         if (tx.subscriptionId) {
           const liveSub = await paddle.subscriptions.get(tx.subscriptionId);
+          liveSubPayload = liveSub as unknown as PaddleSubscriptionPayload;
           confirmedStatus = String(liveSub.status || 'active');
           priceId = priceId || liveSub.items?.[0]?.price?.id || null;
         }
@@ -300,15 +405,21 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           });
         }
 
+        const finalStatus = tx.subscriptionId ? confirmedStatus : 'active';
+        const txMeta = extractPaddleSubscriptionMetadata(
+          liveSubPayload || (tx as unknown as PaddleSubscriptionPayload),
+          finalStatus,
+        );
         const outcome = await syncUserSubscriptionIdempotent({
           eventId: event.eventId,
           eventType: event.eventType,
           occurredAt: event.occurredAt,
           firebaseUid,
           tier: resolvedTier,
-          subscriptionStatus: tx.subscriptionId ? confirmedStatus : 'active',
+          subscriptionStatus: finalStatus,
           paddleCustomerId: customerId,
           paddleSubscriptionId: tx.subscriptionId || null,
+          ...txMeta,
         });
         return sendJson(res, 200, { received: true, outcome });
       }

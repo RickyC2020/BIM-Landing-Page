@@ -135,6 +135,7 @@ export function App() {
     billingCycle: BillingCycle;
     label: string;
   } | null>(null);
+  const [pendingBillingPortal, setPendingBillingPortal] = useState(false);
   const [checkoutLoadingTier, setCheckoutLoadingTier] = useState<PlanTier | null>(null);
   const [portalLoading, setPortalLoading] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
@@ -433,8 +434,14 @@ export function App() {
     await runCheckout(mappedTier, billingCycle);
   };
 
-  const handleManageBilling = async () => {
+  const handleManageBilling = useCallback(async () => {
     setBillingError(null);
+    if (!auth.currentUser) {
+      setPendingCheckout(null);
+      setPendingBillingPortal(true);
+      handleOpenEarlyAccess('signin');
+      return;
+    }
     setPortalLoading(true);
     try {
       await openPaddleBillingPortal();
@@ -442,10 +449,36 @@ export function App() {
       setBillingError(
         err instanceof Error ? err.message : 'Unable to open Paddle Billing Portal.',
       );
+      document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth' });
     } finally {
       setPortalLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (authLoading) return;
+
+    const triggerBillingIfHashed = () => {
+      try {
+        if (window.location.hash.toLowerCase() !== '#billing') return;
+        if (!authUser) {
+          setPendingCheckout(null);
+          setPendingBillingPortal(true);
+          handleOpenEarlyAccess('signin');
+          return;
+        }
+        window.history.replaceState({}, '', window.location.pathname || '/');
+        setPendingBillingPortal(false);
+        void handleManageBilling();
+      } catch {
+        // Ignore hash/history errors
+      }
+    };
+
+    triggerBillingIfHashed();
+    window.addEventListener('hashchange', triggerBillingIfHashed);
+    return () => window.removeEventListener('hashchange', triggerBillingIfHashed);
+  }, [authLoading, authUser, handleManageBilling]);
 
   return (
     <div className="min-h-dvh bg-white text-[#0F172A]">
@@ -817,6 +850,7 @@ export function App() {
           onClose={() => {
             setModalOpen(false);
             setPendingCheckout(null);
+            setPendingBillingPortal(false);
           }}
           t={t}
           lang={lang}
@@ -828,6 +862,16 @@ export function App() {
               const target = pendingCheckout;
               setPendingCheckout(null);
               void runCheckout(target.tier, target.billingCycle);
+            } else if (pendingBillingPortal) {
+              setPendingBillingPortal(false);
+              try {
+                if (window.location.hash.toLowerCase() === '#billing') {
+                  window.history.replaceState({}, '', window.location.pathname || '/');
+                }
+              } catch {
+                // Ignore history errors
+              }
+              void handleManageBilling();
             } else {
               setShowDashboard(true);
             }

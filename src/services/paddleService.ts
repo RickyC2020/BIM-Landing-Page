@@ -187,7 +187,7 @@ export async function openPaddleBillingPortal(): Promise<void> {
     throw new Error('AUTH_REQUIRED');
   }
   const idToken = await user.getIdToken();
-  const res = await fetch('/api/paddle/create-portal-session', {
+  const res = await fetch('/api/paddle-portal', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
