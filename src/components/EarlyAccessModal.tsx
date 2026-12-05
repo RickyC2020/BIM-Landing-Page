@@ -48,6 +48,18 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
     if (code.includes('too-many-requests')) {
       return '尝试次数过多，请稍后再试。';
     }
+    if (
+      code.includes('popup-closed-by-user') ||
+      code.includes('cancelled-popup-request')
+    ) {
+      return '已取消登录，请重试。';
+    }
+    if (code.includes('popup-blocked')) {
+      return '登录弹窗被浏览器拦截，请允许弹窗后重试。';
+    }
+    if (code.includes('account-exists-with-different-credential')) {
+      return '该邮箱已关联其他登录方式，请使用原登录方式登录。';
+    }
     if (code.includes('network-request-failed')) {
       return '网络连接失败，请检查网络后重试。';
     }
@@ -71,6 +83,18 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
   }
   if (code.includes('too-many-requests')) {
     return 'Too many failed attempts. Please wait a moment and try again.';
+  }
+  if (
+    code.includes('popup-closed-by-user') ||
+    code.includes('cancelled-popup-request')
+  ) {
+    return 'Sign-in was cancelled. Please try again.';
+  }
+  if (code.includes('popup-blocked')) {
+    return 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
+  }
+  if (code.includes('account-exists-with-different-credential')) {
+    return 'An account already exists with this email using a different sign-in method. Please sign in with that method first.';
   }
   if (code.includes('network-request-failed')) {
     return 'Network error while signing in. Check your connection and try again.';
