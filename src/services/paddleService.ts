@@ -168,7 +168,7 @@ export async function startPaddleCheckout(
       },
       settings: {
         displayMode: 'overlay',
-        variant: 'one-page',
+        variant: 'express',
         theme: 'light',
         allowLogout: false,
         successUrl,
