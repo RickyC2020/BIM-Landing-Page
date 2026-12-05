@@ -266,13 +266,23 @@ service cloud.firestore {
         isValidOptionalIntRange(data, 'maxStaffCodes', 0, 50) &&
         isValidOptionalIntRange(data, 'monthlyScanLimit', 0, 100000) &&
         isValidOptionalString(data, 'subscriptionStatus', 0, 64) &&
-        isValidOptionalString(data, 'paddleCustomerId', 0, 128) &&
-        isValidOptionalString(data, 'paddleSubscriptionId', 0, 128) &&
-        isValidOptionalString(data, 'lastPaddleEventId', 0, 128) &&
-        isValidOptionalString(data, 'lastPaddleEventAt', 0, 64) &&
-        (!('lastPaddleEventAtMs' in data) || data.lastPaddleEventAtMs is int) &&
+        (!('subscription' in data) || data.subscription == null || (data.subscription is map && data.subscription.keys().size() <= 30)) &&
+        isValidNullableString(data, 'billingProvider', 32) &&
+        isValidNullableString(data, 'providerCustomerId', 128) &&
+        isValidNullableString(data, 'providerSubscriptionId', 128) &&
+        (!('planAmount' in data) || data.planAmount == null || (data.planAmount is number && data.planAmount >= 0 && data.planAmount <= 1000000)) &&
+        isValidNullableString(data, 'billingCurrency', 16) &&
+        isValidOptionalFlexibleTimestamp(data, 'nextBillingDate') &&
+        (!('cancelAtPeriodEnd' in data) || data.cancelAtPeriodEnd == null || data.cancelAtPeriodEnd is bool) &&
+        isValidOptionalFlexibleTimestamp(data, 'currentPeriodEnd') &&
+        isValidOptionalFlexibleTimestamp(data, 'renewsAt') &&
+        isValidNullableString(data, 'paddleCustomerId', 128) &&
+        isValidNullableString(data, 'paddleSubscriptionId', 128) &&
+        isValidNullableString(data, 'lastPaddleEventId', 128) &&
+        isValidOptionalFlexibleTimestamp(data, 'lastPaddleEventAt') &&
+        (!('lastPaddleEventAtMs' in data) || data.lastPaddleEventAtMs == null || data.lastPaddleEventAtMs is int) &&
         (!('activeStaffUids' in data) || data.activeStaffUids is list) &&
-        (!('billingInterval' in data) || (data.billingInterval is string && data.billingInterval in ['monthly', 'yearly'])) &&
+        (!('billingInterval' in data) || data.billingInterval == null || (data.billingInterval is string && data.billingInterval in ['month', 'year', 'monthly', 'yearly'])) &&
         isValidNullableString(data, 'businessName', 200) &&
         isValidNullableString(data, 'storeName', 200) &&
         isValidNullableString(data, 'email', 200) &&
@@ -520,6 +530,11 @@ service cloud.firestore {
           'currency',
           'defaultTaxRate',
           'defaultMinMarkupPercent',
+          'defaultMinMarkup',
+          'minMarkupPercent',
+          'deletedInvoiceIds',
+          'deletedSuppliers',
+          'hiddenSuppliers',
           'trnNumberEncrypted',
           'gctNumberEncrypted',
           'createdAt',
@@ -540,6 +555,13 @@ service cloud.firestore {
           (data.defaultTaxRate is number && data.defaultTaxRate >= 0 && data.defaultTaxRate <= 100)) &&
         (!('defaultMinMarkupPercent' in data) ||
           (data.defaultMinMarkupPercent is number && data.defaultMinMarkupPercent >= 0 && data.defaultMinMarkupPercent <= 1000)) &&
+        (!('defaultMinMarkup' in data) ||
+          (data.defaultMinMarkup is number && data.defaultMinMarkup >= 0 && data.defaultMinMarkup <= 1000)) &&
+        (!('minMarkupPercent' in data) ||
+          (data.minMarkupPercent is number && data.minMarkupPercent >= 0 && data.minMarkupPercent <= 1000)) &&
+        (!('deletedInvoiceIds' in data) || (data.deletedInvoiceIds is list && data.deletedInvoiceIds.size() <= 5000)) &&
+        (!('deletedSuppliers' in data) || (data.deletedSuppliers is list && data.deletedSuppliers.size() <= 500)) &&
+        (!('hiddenSuppliers' in data) || (data.hiddenSuppliers is list && data.hiddenSuppliers.size() <= 500)) &&
         isValidOptionalString(data, 'trnNumberEncrypted', 0, 512) &&
         isValidOptionalString(data, 'gctNumberEncrypted', 0, 512) &&
         isValidOptionalTimestamp(data, 'createdAt') &&
@@ -660,6 +682,8 @@ service cloud.firestore {
         'billingInterval',
         'nextBillingDate',
         'cancelAtPeriodEnd',
+        'currentPeriodEnd',
+        'renewsAt',
         'maxStaffCodes',
         'maxTotalDevices',
         'totalDevicesAllowed',

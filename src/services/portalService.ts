@@ -6472,10 +6472,16 @@ export function resolveStoreNameFromProfile(
 }
 
 export async function saveStoreSettings(uid: string, settings: StoreSettings) {
-  const targetUid = auth.currentUser?.uid || String(uid || '').trim();
-  if (!targetUid) {
+  const authUid = auth.currentUser?.uid || '';
+  const requestedUid = String(uid || '').trim();
+  if (!authUid) {
     throw new Error('Authenticated user ID is required to save settings.');
   }
+  if (requestedUid && requestedUid !== authUid) {
+    throw new Error('Authenticated user ID mismatch when saving settings.');
+  }
+  const targetUid = authUid;
+
   const cleanBusinessName = settings.businessName.trim();
   const payload: Record<string, unknown> = {
     ...(cleanBusinessName ? { businessName: cleanBusinessName } : {}),
@@ -6485,13 +6491,27 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
     language: settings.language,
     updatedAt: serverTimestamp(),
   };
-  const path = `userSettings/${targetUid}`;
+
+  const settingsPath = `userSettings/${targetUid}`;
+  const settingsRef = doc(db, 'userSettings', targetUid);
   try {
-    await setDoc(doc(db, 'userSettings', targetUid), payload, { merge: true });
+    const existingSettingsSnap = await getDoc(settingsRef);
+    if (existingSettingsSnap.exists()) {
+      await updateDoc(settingsRef, payload);
+    } else {
+      await setDoc(
+        settingsRef,
+        {
+          ...payload,
+          createdAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
   } catch (err) {
     const e = err as { code?: string; message?: string };
     console.error('[SaveSettingsDiag]', {
-      path,
+      path: settingsPath,
       payload,
       code: e?.code,
       message: e?.message ?? String(err),
@@ -6500,17 +6520,30 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
   }
 
   if (cleanBusinessName) {
-    void setDoc(
-      doc(db, 'users', targetUid),
-      {
-        businessName: cleanBusinessName,
-        storeName: cleanBusinessName,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ).catch((err) => {
-      console.warn('[Settings] Non-blocking users storeName sync warning:', err);
-    });
+    const userPath = `users/${targetUid}`;
+    const userRef = doc(db, 'users', targetUid);
+    const userNamePatch = {
+      businessName: cleanBusinessName,
+      storeName: cleanBusinessName,
+      updatedAt: serverTimestamp(),
+    };
+    void (async () => {
+      try {
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists()) {
+          await updateDoc(userRef, userNamePatch);
+        } else {
+          await setDoc(userRef, userNamePatch, { merge: true });
+        }
+      } catch (err) {
+        const e = err as { code?: string; message?: string };
+        console.warn('[SaveSettingsDiag] Non-blocking users storeName sync warning:', {
+          path: userPath,
+          code: e?.code,
+          message: e?.message ?? String(err),
+        });
+      }
+    })();
   }
 }
 
