@@ -280,6 +280,34 @@ export function App() {
   };
 
   useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      const hasCheckoutParam =
+        url.searchParams.has('checkout') ||
+        url.searchParams.has('session_id') ||
+        url.searchParams.has('transaction_id') ||
+        url.searchParams.has('_ptxn');
+      if (!hasCheckoutParam) return;
+      url.searchParams.delete('checkout');
+      url.searchParams.delete('session_id');
+      url.searchParams.delete('transaction_id');
+      url.searchParams.delete('_ptxn');
+      const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState({}, '', cleanUrl || '/');
+    } catch {
+      // Ignore URL/history errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!checkoutBanner) return;
+    const timer = window.setTimeout(() => {
+      setCheckoutBanner(null);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [checkoutBanner]);
+
+  useEffect(() => {
     return subscribeToPaddleCheckoutCompleted(() => {
       setCheckoutBanner('success');
     });
@@ -516,8 +544,8 @@ export function App() {
             <span>
               {checkoutBanner === 'success'
                 ? lang === 'zh'
-                  ? '订阅支付成功！您的账号方案与额度已同步更新。'
-                  : 'Subscription confirmed! Your account plan and scan limits are now syncing.'
+                  ? '订阅已生效！您的套餐与扫描额度已就绪。'
+                  : 'Subscription active! Your plan and scan limits are ready.'
                 : lang === 'zh'
                   ? '已取消结账。您可以随时在下方重新选择方案。'
                   : 'Checkout cancelled. You can choose a plan anytime below.'}
