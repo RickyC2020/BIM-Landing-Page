@@ -273,6 +273,8 @@ service cloud.firestore {
         (!('lastPaddleEventAtMs' in data) || data.lastPaddleEventAtMs is int) &&
         (!('activeStaffUids' in data) || data.activeStaffUids is list) &&
         (!('billingInterval' in data) || (data.billingInterval is string && data.billingInterval in ['monthly', 'yearly'])) &&
+        isValidNullableString(data, 'businessName', 200) &&
+        isValidNullableString(data, 'storeName', 200) &&
         isValidNullableString(data, 'email', 200) &&
         isValidNullableString(data, 'staffEmail', 200) &&
         isValidNullableString(data, 'staffName', 128) &&
@@ -507,6 +509,7 @@ service cloud.firestore {
     function isValidUserSettings(data) {
       return hasOnlyAllowedFields([
           'businessName',
+          'storeName',
           'businessTagline',
           'businessPhone',
           'businessEmail',
@@ -516,12 +519,14 @@ service cloud.firestore {
           'language',
           'currency',
           'defaultTaxRate',
+          'defaultMinMarkupPercent',
           'trnNumberEncrypted',
           'gctNumberEncrypted',
           'createdAt',
           'updatedAt'
         ]) &&
         isValidOptionalString(data, 'businessName', 0, 200) &&
+        isValidOptionalString(data, 'storeName', 0, 200) &&
         isValidOptionalString(data, 'businessTagline', 0, 300) &&
         isValidOptionalString(data, 'businessPhone', 0, 50) &&
         isValidOptionalString(data, 'businessEmail', 0, 200) &&
@@ -533,6 +538,8 @@ service cloud.firestore {
         (!('defaultTaxRate' in data) ||
           (data.defaultTaxRate is string && data.defaultTaxRate.size() <= 20) ||
           (data.defaultTaxRate is number && data.defaultTaxRate >= 0 && data.defaultTaxRate <= 100)) &&
+        (!('defaultMinMarkupPercent' in data) ||
+          (data.defaultMinMarkupPercent is number && data.defaultMinMarkupPercent >= 0 && data.defaultMinMarkupPercent <= 1000)) &&
         isValidOptionalString(data, 'trnNumberEncrypted', 0, 512) &&
         isValidOptionalString(data, 'gctNumberEncrypted', 0, 512) &&
         isValidOptionalTimestamp(data, 'createdAt') &&
@@ -644,6 +651,15 @@ service cloud.firestore {
         'planTier',
         'subscriptionTier',
         'subscriptionStatus',
+        'subscription',
+        'billingProvider',
+        'providerCustomerId',
+        'providerSubscriptionId',
+        'planAmount',
+        'billingCurrency',
+        'billingInterval',
+        'nextBillingDate',
+        'cancelAtPeriodEnd',
         'maxStaffCodes',
         'maxTotalDevices',
         'totalDevicesAllowed',

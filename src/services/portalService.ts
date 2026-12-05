@@ -6476,23 +6476,12 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
   if (!targetUid) {
     throw new Error('Authenticated user ID is required to save settings.');
   }
-  const parsedMarkup = Number(settings.defaultMinMarkupPercent);
-  const cleanMarkup = Number(
-    Number.isFinite(parsedMarkup) && parsedMarkup >= 0
-      ? parsedMarkup
-      : DEFAULT_MIN_MARKUP_PCT,
-  );
   const cleanBusinessName = settings.businessName.trim();
   const payload: Record<string, unknown> = {
-    ...(cleanBusinessName
-      ? { businessName: cleanBusinessName, storeName: cleanBusinessName }
-      : {}),
+    ...(cleanBusinessName ? { businessName: cleanBusinessName } : {}),
     businessEmail: settings.businessEmail.trim(),
     currency: settings.currency,
     defaultTaxRate: String(settings.defaultTaxRate ?? '15'),
-    defaultMinMarkupPercent: cleanMarkup,
-    defaultMinMarkup: cleanMarkup,
-    minMarkupPercent: cleanMarkup,
     language: settings.language,
     updatedAt: serverTimestamp(),
   };
