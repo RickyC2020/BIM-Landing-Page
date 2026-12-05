@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import { CheckCircle2, Eye, EyeOff, Loader2, Smartphone, X } from 'lucide-react';
 import type { Language, TranslationContent } from '../i18n/translations';
 import {
+  linkAppleToCurrentUser,
   registerAdmin,
   sendAdminPasswordReset,
   signInAdmin,
@@ -144,6 +145,7 @@ export function EarlyAccessModal({
   const [authMode, setAuthMode] = useState<AuthMode>(defaultAuthMode);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [pendingAppleLink, setPendingAppleLink] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [registrationComplete, setRegistrationComplete] = useState(false);
 
@@ -151,12 +153,14 @@ export function EarlyAccessModal({
     setAuthMode(defaultAuthMode);
     setConfirmPassword('');
     setErrorMsg('');
+    setPendingAppleLink(false);
     setResetSent(false);
     setRegistrationComplete(false);
   }, [defaultAuthMode, isOpen]);
 
   const handleResetAndClose = useCallback(() => {
     setErrorMsg('');
+    setPendingAppleLink(false);
     setResetSent(false);
     setRegistrationComplete(false);
     setStoreName('');
@@ -236,6 +240,7 @@ export function EarlyAccessModal({
     setConfirmPassword('');
     setShowConfirmPassword(false);
     setErrorMsg('');
+    setPendingAppleLink(false);
     setResetSent(false);
   };
 
@@ -281,6 +286,7 @@ export function EarlyAccessModal({
   const handleOAuthSignIn = async (provider: 'google' | 'apple') => {
     if (isSubmitting) return;
     setErrorMsg('');
+    setPendingAppleLink(false);
     setIsSubmitting(true);
     try {
       if (provider === 'google') {
@@ -293,7 +299,42 @@ export function EarlyAccessModal({
     } catch (err) {
       if (provider === 'apple') {
         console.error('[AppleSignInError]', err);
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code: unknown }).code)
+            : '';
+        if (code.includes('account-exists-with-different-credential')) {
+          setPendingAppleLink(true);
+        }
       }
+      setErrorMsg(getFriendlyAuthError(err, lang));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleGoogleAndLinkApple = async () => {
+    if (isSubmitting) return;
+    setErrorMsg('');
+    setIsSubmitting(true);
+    try {
+      await signInAdminWithGoogle();
+      try {
+        await linkAppleToCurrentUser();
+      } catch (linkErr) {
+        const linkCode =
+          typeof linkErr === 'object' && linkErr !== null && 'code' in linkErr
+            ? String((linkErr as { code: unknown }).code)
+            : '';
+        if (!linkCode.includes('provider-already-linked')) {
+          throw linkErr;
+        }
+      }
+      setPendingAppleLink(false);
+      handleResetAndClose();
+      onAuthSuccess?.();
+    } catch (err) {
+      console.error('[AppleSignInError]', err);
       setErrorMsg(getFriendlyAuthError(err, lang));
     } finally {
       setIsSubmitting(false);
@@ -472,7 +513,22 @@ export function EarlyAccessModal({
             <form onSubmit={handleSubmit} className="mt-4 space-y-4">
               {errorMsg && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
-                  {errorMsg}
+                  <p>{errorMsg}</p>
+                  {pendingAppleLink && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => void handleGoogleAndLinkApple()}
+                      className="mt-2.5 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-bold text-[#0F172A] shadow-2xs transition hover:bg-[#F8FAFC] disabled:opacity-60 cursor-pointer"
+                    >
+                      {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>
+                        {lang === 'zh'
+                          ? '使用 Google 登录并关联 Apple'
+                          : 'Continue with Google & Link Apple'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
 

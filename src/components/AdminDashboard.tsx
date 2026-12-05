@@ -408,6 +408,7 @@ export function AdminDashboard({
   const [confirmRevokeCode, setConfirmRevokeCode] = useState<StaffCodeRecord | null>(null);
   const [linkingApple, setLinkingApple] = useState(false);
   const [appleLinked, setAppleLinked] = useState(false);
+  const [dismissedAppleLinkBanner, setDismissedAppleLinkBanner] = useState(false);
   const [appleLinkFeedback, setAppleLinkFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -2044,9 +2045,42 @@ export function AdminDashboard({
     ? Math.min(100, Math.round((data.scanCount / Math.max(1, activeLimits.scanLimit)) * 100))
     : 0;
 
+  const showUnlinkedAppleEmptyBanner = (() => {
+    if (dismissedAppleLinkBanner || loading || data === null) return false;
+    if (appleLinked) return false;
+    const providerIds = (user?.providerData || [])
+      .map((p) => p?.providerId)
+      .filter(Boolean);
+    const isAppleOnly =
+      providerIds.length > 0 && providerIds.every((id) => id === 'apple.com');
+    if (!isAppleOnly) return false;
+    return (
+      (data.suppliers?.length ?? 0) === 0 &&
+      (data.invoices?.length ?? 0) === 0 &&
+      kpiInvoices.length === 0
+    );
+  })();
+
   return (
     <section className="min-h-[calc(100dvh-72px)] overflow-x-clip bg-[#F8FAFC] py-10 sm:py-12">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        {showUnlinkedAppleEmptyBanner && (
+          <div className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] px-4 py-3 text-xs text-[#0F172A]">
+            <p className="font-medium leading-relaxed">
+              {lang === 'zh'
+                ? '已有 Google 或邮箱登录的 BIM 账号？请先退出登录，使用原账号登录后在「企业资料」中点击「绑定 Apple ID」即可同步您的账本。'
+                : "Already have a BIM account with Google or Email? Sign out, log in with that account first, and click 'Link Apple ID' in Store Profile to sync your ledger."}
+            </p>
+            <button
+              type="button"
+              onClick={() => setDismissedAppleLinkBanner(true)}
+              aria-label={lang === 'zh' ? '关闭提示' : 'Dismiss'}
+              className="shrink-0 rounded-md p-1 text-[#475569] transition hover:bg-black/5 hover:text-[#0F172A] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
         {/* Portal Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-6">
           <div>
