@@ -6482,13 +6482,18 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
   }
   const targetUid = authUid;
 
-  const cleanBusinessName = settings.businessName.trim();
+  const cleanBusinessName = String(settings.businessName || '').trim();
+  const parsedTaxRate = Number(settings.defaultTaxRate);
+  const numericTaxRate =
+    Number.isFinite(parsedTaxRate) && parsedTaxRate >= 0 && parsedTaxRate <= 100
+      ? parsedTaxRate
+      : 15;
   const payload: Record<string, unknown> = {
     ...(cleanBusinessName ? { businessName: cleanBusinessName } : {}),
-    businessEmail: settings.businessEmail.trim(),
-    currency: settings.currency,
-    defaultTaxRate: String(settings.defaultTaxRate ?? '15'),
-    language: settings.language,
+    businessEmail: String(settings.businessEmail || '').trim(),
+    currency: String(settings.currency || 'JMD').trim(),
+    defaultTaxRate: numericTaxRate,
+    language: String(settings.language || 'en').trim(),
     updatedAt: serverTimestamp(),
   };
 
@@ -6516,7 +6521,8 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
       code: e?.code,
       message: e?.message ?? String(err),
     });
-    throw err;
+    const detail = e?.message ?? String(err);
+    throw new Error(`[userSettings] ${detail}`);
   }
 
   if (cleanBusinessName) {
@@ -6540,7 +6546,7 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
         console.warn('[SaveSettingsDiag] Non-blocking users storeName sync warning:', {
           path: userPath,
           code: e?.code,
-          message: e?.message ?? String(err),
+          message: `[users] ${e?.message ?? String(err)}`,
         });
       }
     })();

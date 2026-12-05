@@ -234,7 +234,10 @@ service cloud.firestore {
 
     function isValidOptionalIntRange(data, field, minVal, maxVal) {
       return !(field in data) ||
-        (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+        data[field] == null ||
+        ((data[field] is number || data[field] is int || data[field] is float) &&
+         data[field] >= minVal &&
+         data[field] <= maxVal);
     }
 
     function isValidOptionalTimestamp(data, field) {
@@ -246,7 +249,9 @@ service cloud.firestore {
         data[field] == null ||
         data[field] is timestamp ||
         (data[field] is string && data[field].size() <= 64) ||
-        data[field] is int;
+        data[field] is number ||
+        data[field] is int ||
+        data[field] is float;
     }
 
     // ===============================================================
@@ -254,23 +259,23 @@ service cloud.firestore {
     // ===============================================================
 
     function isValidUserDoc(data) {
-      return (!('role' in data) || (data.role is string && data.role in ['administrator', 'staff'])) &&
-        isValidOptionalString(data, 'adminUid', 0, 128) &&
-        isValidOptionalString(data, 'staffCode', 0, 32) &&
-        isValidOptionalString(data, 'tier', 0, 32) &&
-        isValidOptionalString(data, 'plan', 0, 32) &&
-        isValidOptionalString(data, 'planTier', 0, 32) &&
-        isValidOptionalString(data, 'subscriptionTier', 0, 32) &&
+      return (!('role' in data) || data.role == null || (data.role is string && data.role in ['administrator', 'staff'])) &&
+        isValidNullableString(data, 'adminUid', 128) &&
+        isValidNullableString(data, 'staffCode', 32) &&
+        isValidNullableString(data, 'tier', 32) &&
+        isValidNullableString(data, 'plan', 32) &&
+        isValidNullableString(data, 'planTier', 32) &&
+        isValidNullableString(data, 'subscriptionTier', 32) &&
         isValidOptionalIntRange(data, 'totalDevicesAllowed', 0, 50) &&
         isValidOptionalIntRange(data, 'maxTotalDevices', 0, 50) &&
         isValidOptionalIntRange(data, 'maxStaffCodes', 0, 50) &&
         isValidOptionalIntRange(data, 'monthlyScanLimit', 0, 100000) &&
-        isValidOptionalString(data, 'subscriptionStatus', 0, 64) &&
+        isValidNullableString(data, 'subscriptionStatus', 64) &&
         (!('subscription' in data) || data.subscription == null || (data.subscription is map && data.subscription.keys().size() <= 30)) &&
         isValidNullableString(data, 'billingProvider', 32) &&
         isValidNullableString(data, 'providerCustomerId', 128) &&
         isValidNullableString(data, 'providerSubscriptionId', 128) &&
-        (!('planAmount' in data) || data.planAmount == null || (data.planAmount is number && data.planAmount >= 0 && data.planAmount <= 1000000)) &&
+        (!('planAmount' in data) || data.planAmount == null || ((data.planAmount is number || data.planAmount is int || data.planAmount is float) && data.planAmount >= 0 && data.planAmount <= 1000000)) &&
         isValidNullableString(data, 'billingCurrency', 16) &&
         isValidOptionalFlexibleTimestamp(data, 'nextBillingDate') &&
         (!('cancelAtPeriodEnd' in data) || data.cancelAtPeriodEnd == null || data.cancelAtPeriodEnd is bool) &&
@@ -280,9 +285,9 @@ service cloud.firestore {
         isValidNullableString(data, 'paddleSubscriptionId', 128) &&
         isValidNullableString(data, 'lastPaddleEventId', 128) &&
         isValidOptionalFlexibleTimestamp(data, 'lastPaddleEventAt') &&
-        (!('lastPaddleEventAtMs' in data) || data.lastPaddleEventAtMs == null || data.lastPaddleEventAtMs is int) &&
-        (!('activeStaffUids' in data) || data.activeStaffUids is list) &&
-        (!('billingInterval' in data) || data.billingInterval == null || (data.billingInterval is string && data.billingInterval in ['month', 'year', 'monthly', 'yearly'])) &&
+        (!('lastPaddleEventAtMs' in data) || data.lastPaddleEventAtMs == null || data.lastPaddleEventAtMs is number || data.lastPaddleEventAtMs is int || data.lastPaddleEventAtMs is float) &&
+        (!('activeStaffUids' in data) || data.activeStaffUids == null || data.activeStaffUids is list) &&
+        (!('billingInterval' in data) || data.billingInterval == null || (data.billingInterval is string && data.billingInterval.size() <= 32)) &&
         isValidNullableString(data, 'businessName', 200) &&
         isValidNullableString(data, 'storeName', 200) &&
         isValidNullableString(data, 'email', 200) &&
@@ -516,56 +521,75 @@ service cloud.firestore {
          isValidOptionalTimestamp(data, 'updatedAt'));
     }
 
+    function userSettingsAllowedFields() {
+      return [
+        'businessName',
+        'storeName',
+        'businessTagline',
+        'businessPhone',
+        'businessEmail',
+        'businessAddress',
+        'invoiceTerms',
+        'whatsappNumber',
+        'language',
+        'currency',
+        'defaultTaxRate',
+        'defaultMinMarkupPercent',
+        'defaultMinMarkup',
+        'minMarkupPercent',
+        'deletedInvoiceIds',
+        'deletedSuppliers',
+        'hiddenSuppliers',
+        'trnNumberEncrypted',
+        'gctNumberEncrypted',
+        'taxRate',
+        'defaultCurrency',
+        'defaultLanguage',
+        'adminEmail',
+        'uid',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
     function isValidUserSettings(data) {
-      return hasOnlyAllowedFields([
-          'businessName',
-          'storeName',
-          'businessTagline',
-          'businessPhone',
-          'businessEmail',
-          'businessAddress',
-          'invoiceTerms',
-          'whatsappNumber',
-          'language',
-          'currency',
-          'defaultTaxRate',
-          'defaultMinMarkupPercent',
-          'defaultMinMarkup',
-          'minMarkupPercent',
-          'deletedInvoiceIds',
-          'deletedSuppliers',
-          'hiddenSuppliers',
-          'trnNumberEncrypted',
-          'gctNumberEncrypted',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        isValidOptionalString(data, 'businessName', 0, 200) &&
-        isValidOptionalString(data, 'storeName', 0, 200) &&
-        isValidOptionalString(data, 'businessTagline', 0, 300) &&
-        isValidOptionalString(data, 'businessPhone', 0, 50) &&
-        isValidOptionalString(data, 'businessEmail', 0, 200) &&
-        isValidOptionalString(data, 'businessAddress', 0, 500) &&
-        isValidOptionalString(data, 'invoiceTerms', 0, 100) &&
-        isValidOptionalString(data, 'whatsappNumber', 0, 50) &&
-        (!('language' in data) || (data.language is string && data.language in ['en', 'zh'])) &&
-        isValidOptionalString(data, 'currency', 0, 10) &&
+      let allowed = userSettingsAllowedFields();
+      return ((resource == null && hasOnlyAllowedFields(allowed)) ||
+          (resource != null && request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowed))) &&
+        isValidNullableString(data, 'businessName', 200) &&
+        isValidNullableString(data, 'storeName', 200) &&
+        isValidNullableString(data, 'businessTagline', 300) &&
+        isValidNullableString(data, 'businessPhone', 50) &&
+        isValidNullableString(data, 'businessEmail', 200) &&
+        isValidNullableString(data, 'businessAddress', 500) &&
+        isValidNullableString(data, 'invoiceTerms', 100) &&
+        isValidNullableString(data, 'whatsappNumber', 50) &&
+        (!('language' in data) || data.language == null || (data.language is string && data.language in ['en', 'zh'])) &&
+        isValidNullableString(data, 'currency', 10) &&
         (!('defaultTaxRate' in data) ||
+          data.defaultTaxRate == null ||
           (data.defaultTaxRate is string && data.defaultTaxRate.size() <= 20) ||
-          (data.defaultTaxRate is number && data.defaultTaxRate >= 0 && data.defaultTaxRate <= 100)) &&
+          ((data.defaultTaxRate is number || data.defaultTaxRate is int || data.defaultTaxRate is float) &&
+           data.defaultTaxRate >= 0 && data.defaultTaxRate <= 100)) &&
         (!('defaultMinMarkupPercent' in data) ||
-          (data.defaultMinMarkupPercent is number && data.defaultMinMarkupPercent >= 0 && data.defaultMinMarkupPercent <= 1000)) &&
+          data.defaultMinMarkupPercent == null ||
+          ((data.defaultMinMarkupPercent is number || data.defaultMinMarkupPercent is int || data.defaultMinMarkupPercent is float) &&
+           data.defaultMinMarkupPercent >= 0 && data.defaultMinMarkupPercent <= 1000)) &&
         (!('defaultMinMarkup' in data) ||
-          (data.defaultMinMarkup is number && data.defaultMinMarkup >= 0 && data.defaultMinMarkup <= 1000)) &&
+          data.defaultMinMarkup == null ||
+          ((data.defaultMinMarkup is number || data.defaultMinMarkup is int || data.defaultMinMarkup is float) &&
+           data.defaultMinMarkup >= 0 && data.defaultMinMarkup <= 1000)) &&
         (!('minMarkupPercent' in data) ||
-          (data.minMarkupPercent is number && data.minMarkupPercent >= 0 && data.minMarkupPercent <= 1000)) &&
-        (!('deletedInvoiceIds' in data) || (data.deletedInvoiceIds is list && data.deletedInvoiceIds.size() <= 5000)) &&
-        (!('deletedSuppliers' in data) || (data.deletedSuppliers is list && data.deletedSuppliers.size() <= 500)) &&
-        (!('hiddenSuppliers' in data) || (data.hiddenSuppliers is list && data.hiddenSuppliers.size() <= 500)) &&
-        isValidOptionalString(data, 'trnNumberEncrypted', 0, 512) &&
-        isValidOptionalString(data, 'gctNumberEncrypted', 0, 512) &&
-        isValidOptionalTimestamp(data, 'createdAt') &&
-        isValidOptionalTimestamp(data, 'updatedAt');
+          data.minMarkupPercent == null ||
+          ((data.minMarkupPercent is number || data.minMarkupPercent is int || data.minMarkupPercent is float) &&
+           data.minMarkupPercent >= 0 && data.minMarkupPercent <= 1000)) &&
+        (!('deletedInvoiceIds' in data) || data.deletedInvoiceIds == null || (data.deletedInvoiceIds is list && data.deletedInvoiceIds.size() <= 5000)) &&
+        (!('deletedSuppliers' in data) || data.deletedSuppliers == null || (data.deletedSuppliers is list && data.deletedSuppliers.size() <= 500)) &&
+        (!('hiddenSuppliers' in data) || data.hiddenSuppliers == null || (data.hiddenSuppliers is list && data.hiddenSuppliers.size() <= 500)) &&
+        isValidNullableString(data, 'trnNumberEncrypted', 512) &&
+        isValidNullableString(data, 'gctNumberEncrypted', 512) &&
+        isValidOptionalFlexibleTimestamp(data, 'createdAt') &&
+        isValidOptionalFlexibleTimestamp(data, 'updatedAt');
     }
 
     function isValidExtractionRules(data) {
