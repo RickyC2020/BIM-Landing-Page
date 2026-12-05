@@ -31,7 +31,6 @@ import {
   onSnapshot,
   orderBy,
   query,
-  runTransaction,
   serverTimestamp,
   setDoc,
   startAfter,
@@ -6611,46 +6610,68 @@ export async function revokeStaffCode(uid: string, code: string) {
     throw new Error('Missing owner UID or staff code.');
   }
 
-  await runTransaction(db, async (tx) => {
-    const adminRef = doc(db, 'users', cleanUid);
-    const codeRef = doc(db, 'users', cleanUid, 'staffCodes', cleanCode);
-    const topCodeRef = doc(db, 'staffCodes', cleanCode);
-    const indexCodeRef = doc(db, 'staffCodeIndex', cleanCode);
-
-    const codeSnap = await tx.get(codeRef);
-    const codeData = codeSnap.exists() ? codeSnap.data() || {} : {};
-    const claimedDeviceId = String(codeData.claimedByDeviceId || '').trim();
-    const boundStaffUid = String(
-      codeData.boundStaffUid || codeData.claimedByUid || '',
-    ).trim();
-
-    let deviceStaffUid = boundStaffUid;
-    if (claimedDeviceId) {
-      const deviceRef = doc(db, 'users', cleanUid, 'devices', claimedDeviceId);
-      if (!deviceStaffUid) {
-        const deviceSnap = await tx.get(deviceRef);
-        if (deviceSnap.exists()) {
-          const d = deviceSnap.data() || {};
-          deviceStaffUid = String(d.staffAuthUid || d.staffUid || '').trim();
-        }
-      }
-      tx.delete(deviceRef);
+  const runTaggedStep = async <T>(stepLabel: string, fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err: unknown) {
+      const errObj = err as { code?: unknown; message?: unknown } | null;
+      const errCode = String(errObj?.code || 'unknown');
+      const errMsg = String(errObj?.message || err || 'Unknown error');
+      const tagged = new Error(`[step: ${stepLabel}] (${errCode}) ${errMsg}`);
+      (tagged as Error & { code?: string }).code = errCode;
+      throw tagged;
     }
+  };
 
-    const uidsToRemove = Array.from(
-      new Set([boundStaffUid, deviceStaffUid].filter(Boolean)),
+  const adminRef = doc(db, 'users', cleanUid);
+  const codeRef = doc(db, 'users', cleanUid, 'staffCodes', cleanCode);
+  const topCodeRef = doc(db, 'staffCodes', cleanCode);
+  const indexCodeRef = doc(db, 'staffCodeIndex', cleanCode);
+
+  const codeSnap = await runTaggedStep('read users/staffCodes', () =>
+    getDoc(codeRef),
+  );
+  const codeData = codeSnap.exists() ? codeSnap.data() || {} : {};
+  const claimedDeviceId = String(codeData.claimedByDeviceId || '').trim();
+  const boundStaffUid = String(
+    codeData.boundStaffUid || codeData.claimedByUid || '',
+  ).trim();
+
+  let deviceStaffUid = boundStaffUid;
+  const deviceRef = claimedDeviceId
+    ? doc(db, 'users', cleanUid, 'devices', claimedDeviceId)
+    : null;
+  if (deviceRef && !deviceStaffUid) {
+    const deviceSnap = await runTaggedStep('read devices', () =>
+      getDoc(deviceRef),
     );
-    if (uidsToRemove.length > 0) {
-      tx.set(
+    if (deviceSnap.exists()) {
+      const d = deviceSnap.data() || {};
+      deviceStaffUid = String(d.staffAuthUid || d.staffUid || '').trim();
+    }
+  }
+
+  if (deviceRef) {
+    await runTaggedStep('devices', () => deleteDoc(deviceRef));
+  }
+
+  const uidsToRemove = Array.from(
+    new Set([boundStaffUid, deviceStaffUid].filter(Boolean)),
+  );
+  if (uidsToRemove.length > 0) {
+    await runTaggedStep('users', () =>
+      setDoc(
         adminRef,
         {
           activeStaffUids: arrayRemove(...uidsToRemove),
         },
         { merge: true },
-      );
-    }
+      ),
+    );
+  }
 
-    tx.set(
+  await runTaggedStep('users/staffCodes', () =>
+    setDoc(
       codeRef,
       {
         code: cleanCode,
@@ -6660,9 +6681,11 @@ export async function revokeStaffCode(uid: string, code: string) {
         updatedAt: serverTimestamp(),
       },
       { merge: true },
-    );
+    ),
+  );
 
-    tx.set(
+  await runTaggedStep('staffCodes', () =>
+    setDoc(
       topCodeRef,
       {
         adminUid: cleanUid,
@@ -6671,9 +6694,11 @@ export async function revokeStaffCode(uid: string, code: string) {
         updatedAt: serverTimestamp(),
       },
       { merge: true },
-    );
+    ),
+  );
 
-    tx.set(
+  await runTaggedStep('staffCodeIndex', () =>
+    setDoc(
       indexCodeRef,
       {
         code: cleanCode,
@@ -6682,8 +6707,8 @@ export async function revokeStaffCode(uid: string, code: string) {
         updatedAt: serverTimestamp(),
       },
       { merge: true },
-    );
-  });
+    ),
+  );
 }
 
 export interface StoredStaffSession {

@@ -1131,10 +1131,14 @@ export function AdminDashboard({
       });
     } catch (err) {
       console.error('[AdminDashboard] Failed to revoke staff code:', err);
+      const errMsg =
+        err instanceof Error && err.message
+          ? err.message
+          : String(err || 'Unknown error');
       setStaffCodeError(
         lang === 'zh'
-          ? '撤销员工访问码失败，请重试。'
-          : 'Could not revoke staff access code. Please try again.',
+          ? `撤销员工访问码失败：${errMsg}`
+          : `Could not revoke staff access code: ${errMsg}`,
       );
     } finally {
       setIsUpdatingStaffCodes(false);
