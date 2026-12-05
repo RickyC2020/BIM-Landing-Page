@@ -150,6 +150,12 @@ const portalCopy = {
     staffCodesAllowed: 'Staff Access Codes',
     upgradeBtn: 'Upgrade Plan',
     managePlanBtn: 'Manage Plan',
+    manageBillingLink: 'Manage Billing',
+    renewsPrefix: 'Renews',
+    endsPrefix: 'Ends',
+    canceledSuffix: '(Canceled)',
+    intervalMonth: 'mo',
+    intervalYear: 'yr',
     staffTitle: 'Staff Access Codes',
     staffSub: 'Issue code-only credentials for staff or revoke device access anytime.',
     staffPlaceholder: 'Label (e.g. Loading Bay iPad)',
@@ -223,6 +229,12 @@ const portalCopy = {
     staffCodesAllowed: '员工访问码额度',
     upgradeBtn: '升级套餐',
     managePlanBtn: '管理方案',
+    manageBillingLink: '管理账单',
+    renewsPrefix: '续费日期',
+    endsPrefix: '到期日期',
+    canceledSuffix: '（已取消）',
+    intervalMonth: '月',
+    intervalYear: '年',
     staffTitle: '员工访问码',
     staffSub: '发放仅限录单的员工邀请码，或随时撤销设备访问权限。',
     staffPlaceholder: '设备备注（如：仓库 iPad）',
@@ -855,7 +867,7 @@ export function AdminDashboard({
     });
     const unsubscribeTier = subscribeToUserPlanTier(
       user.uid,
-      async (nextTier, limits) => {
+      async (nextTier, limits, nextSubscription) => {
         if (disposed || isPortalSigningOut()) return;
         const tierChanged =
           prevTierRef.current !== null && prevTierRef.current !== nextTier;
@@ -867,7 +879,9 @@ export function AdminDashboard({
           // Ignore storage errors
         }
         setData((prev) =>
-          prev ? { ...prev, tier: nextTier, ...limits } : prev,
+          prev
+            ? { ...prev, tier: nextTier, subscription: nextSubscription, ...limits }
+            : prev,
         );
         if (tierChanged) {
           const syncId = ++staffSyncVersionRef.current;
@@ -3074,6 +3088,73 @@ export function AdminDashboard({
                   >
                     {tier === 'wholesale' ? c.managePlanBtn : c.upgradeBtn}
                   </button>
+                  {(() => {
+                    const sub = data?.subscription;
+                    const isPaidSub =
+                      sub && (sub.tier === 'shop_pro' || sub.tier === 'wholesale');
+                    if (!isPaidSub) return null;
+
+                    const isYearlySub = sub.billingInterval === 'year';
+                    const fallbackAmount =
+                      sub.tier === 'wholesale'
+                        ? isYearlySub
+                          ? 449.99
+                          : 44.99
+                        : isYearlySub
+                          ? 189.99
+                          : 19.99;
+                    const amount =
+                      typeof sub.planAmount === 'number' &&
+                      Number.isFinite(sub.planAmount)
+                        ? sub.planAmount
+                        : fallbackAmount;
+                    const currencyPrefix =
+                      sub.currency === 'USD' ? 'US$' : `${sub.currency} `;
+                    const intervalLabel = isYearlySub
+                      ? c.intervalYear
+                      : c.intervalMonth;
+                    const priceText = `${currencyPrefix}${amount.toFixed(2)}/${intervalLabel}`;
+                    const formattedDate = sub.nextBillingDate
+                      ? new Date(sub.nextBillingDate).toLocaleDateString(
+                          lang === 'zh' ? 'zh-CN' : 'en-US',
+                          { month: 'short', day: 'numeric', year: 'numeric' },
+                        )
+                      : null;
+                    const billingSummary = sub.cancelAtPeriodEnd
+                      ? formattedDate
+                        ? `${c.endsPrefix} ${formattedDate} ${c.canceledSuffix}`
+                        : `${priceText} · ${c.canceledSuffix}`
+                      : formattedDate
+                        ? `${priceText} · ${c.renewsPrefix} ${formattedDate}`
+                        : priceText;
+
+                    const manageUrl =
+                      sub.billingProvider === 'paddle'
+                        ? 'https://bim-landing-page.vercel.app/#billing'
+                        : sub.billingProvider === 'apple'
+                          ? 'https://apps.apple.com/account/subscriptions'
+                          : sub.billingProvider === 'google'
+                            ? 'https://play.google.com/store/account/subscriptions'
+                            : null;
+
+                    return (
+                      <div className="mt-2.5 flex flex-col items-center gap-1 text-center">
+                        <p className="text-[11px] font-medium text-[#64748B]">
+                          {billingSummary}
+                        </p>
+                        {manageUrl && (
+                          <a
+                            href={manageUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] font-semibold text-[#3B6E9C] underline-offset-2 hover:underline"
+                          >
+                            {c.manageBillingLink}
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 

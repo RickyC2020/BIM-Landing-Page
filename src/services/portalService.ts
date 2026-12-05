@@ -158,8 +158,26 @@ export interface SupplierProfileRecord {
   skuAliases?: Record<string, string>;
 }
 
+export type BillingProvider = 'paddle' | 'apple' | 'google' | null;
+export type SubscriptionTier = 'starter' | 'shop_pro' | 'wholesale';
+export type SubscriptionInterval = 'month' | 'year' | null;
+
+export interface StoreSubscription {
+  tier: SubscriptionTier;
+  status: string;
+  billingProvider: BillingProvider;
+  planAmount: number | null;
+  currency: string;
+  billingInterval: SubscriptionInterval;
+  nextBillingDate: string | null;
+  cancelAtPeriodEnd: boolean;
+  providerCustomerId: string | null;
+  providerSubscriptionId: string | null;
+}
+
 export interface StoreDashboardData {
   tier: PlanTier;
+  subscription: StoreSubscription;
   scanCount: number;
   scanLimit: number;
   maxTotalDevices: number;
@@ -3162,6 +3180,7 @@ export async function fetchStoreDashboardData(
 
   return {
     tier,
+    subscription: extractStoreSubscription(userData),
     scanCount,
     scanLimit: limits.scanLimit,
     maxTotalDevices: limits.maxTotalDevices,
@@ -3319,11 +3338,150 @@ export async function savePausedRestockItems(
   }
 }
 
+function parseSubscriptionIsoDate(raw: unknown): string | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const ms = Date.parse(trimmed);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return new Date(raw).toISOString();
+  }
+  if (typeof raw === 'object' && raw !== null) {
+    const maybeTs = raw as { toDate?: () => Date; seconds?: number };
+    if (typeof maybeTs.toDate === 'function') {
+      const d = maybeTs.toDate();
+      return d instanceof Date && Number.isFinite(d.getTime())
+        ? d.toISOString()
+        : null;
+    }
+    if (typeof maybeTs.seconds === 'number' && Number.isFinite(maybeTs.seconds)) {
+      return new Date(maybeTs.seconds * 1000).toISOString();
+    }
+  }
+  return null;
+}
+
+export function extractStoreSubscription(
+  userData: Record<string, unknown> | null | undefined,
+): StoreSubscription {
+  const root = userData && typeof userData === 'object' ? userData : {};
+  const sub =
+    root.subscription && typeof root.subscription === 'object'
+      ? (root.subscription as Record<string, unknown>)
+      : {};
+
+  const planTier = normalizeTier(
+    sub.tier ||
+      root.tier ||
+      root.plan ||
+      root.subscriptionTier ||
+      root.planTier,
+  );
+  const unifiedTier: SubscriptionTier =
+    planTier === 'pro' ? 'shop_pro' : planTier;
+
+  const status = String(
+    sub.status ||
+      root.subscriptionStatus ||
+      (unifiedTier === 'starter' ? 'free' : 'active'),
+  )
+    .trim()
+    .toLowerCase();
+
+  const rawProvider = String(
+    sub.billingProvider || root.billingProvider || '',
+  )
+    .trim()
+    .toLowerCase();
+  let billingProvider: BillingProvider = null;
+  if (rawProvider === 'paddle' || rawProvider === 'apple' || rawProvider === 'google') {
+    billingProvider = rawProvider;
+  } else if (
+    String(root.paddleCustomerId || '').trim() ||
+    String(root.paddleSubscriptionId || '').trim() ||
+    String(root.lastPaddleEventId || '').trim()
+  ) {
+    billingProvider = 'paddle';
+  }
+
+  const rawInterval = String(
+    sub.billingInterval || root.billingInterval || '',
+  )
+    .trim()
+    .toLowerCase();
+  let billingInterval: SubscriptionInterval = null;
+  if (rawInterval === 'year' || rawInterval === 'yearly' || rawInterval === 'annual') {
+    billingInterval = 'year';
+  } else if (rawInterval === 'month' || rawInterval === 'monthly') {
+    billingInterval = 'month';
+  } else if (unifiedTier !== 'starter') {
+    billingInterval = 'month';
+  }
+
+  const rawAmount = sub.planAmount ?? root.planAmount;
+  const planAmount =
+    typeof rawAmount === 'number' && Number.isFinite(rawAmount)
+      ? rawAmount
+      : null;
+
+  const currency = String(
+    sub.currency || root.billingCurrency || 'USD',
+  )
+    .trim()
+    .toUpperCase() || 'USD';
+
+  const nextBillingDate = parseSubscriptionIsoDate(
+    sub.nextBillingDate ||
+      root.nextBillingDate ||
+      root.currentPeriodEnd ||
+      root.renewsAt,
+  );
+
+  const cancelAtPeriodEnd = Boolean(
+    sub.cancelAtPeriodEnd ??
+      root.cancelAtPeriodEnd ??
+      (status === 'canceled' || status === 'cancelled'),
+  );
+
+  const providerCustomerId =
+    String(
+      sub.providerCustomerId ||
+        root.providerCustomerId ||
+        root.paddleCustomerId ||
+        '',
+    ).trim() || null;
+
+  const providerSubscriptionId =
+    String(
+      sub.providerSubscriptionId ||
+        root.providerSubscriptionId ||
+        root.paddleSubscriptionId ||
+        '',
+    ).trim() || null;
+
+  return {
+    tier: unifiedTier,
+    status,
+    billingProvider,
+    planAmount,
+    currency,
+    billingInterval,
+    nextBillingDate,
+    cancelAtPeriodEnd,
+    providerCustomerId,
+    providerSubscriptionId,
+  };
+}
+
 export interface UserBillingProfile {
   tier: PlanTier;
   limits: { scanLimit: number; maxTotalDevices: number; maxStaffCodes: number };
   subscriptionStatus: string;
   hasPaddleCustomer: boolean;
+  subscription: StoreSubscription;
 }
 
 export function subscribeToUserBillingProfile(
@@ -3343,12 +3501,15 @@ export function subscribeToUserBillingProfile(
           limits: TIER_LIMITS.starter,
           subscriptionStatus: '',
           hasPaddleCustomer: false,
+          subscription: extractStoreSubscription(null),
         });
         return;
       }
       const userData = snap.data() || {};
+      const subscription = extractStoreSubscription(userData);
       const tier = normalizeTier(
-        userData.tier ||
+        subscription.tier ||
+          userData.tier ||
           userData.plan ||
           userData.subscriptionTier ||
           userData.planTier,
@@ -3356,10 +3517,9 @@ export function subscribeToUserBillingProfile(
       onUpdate({
         tier,
         limits: TIER_LIMITS[tier],
-        subscriptionStatus: String(userData.subscriptionStatus || '').trim(),
-        hasPaddleCustomer: Boolean(
-          String(userData.paddleCustomerId || '').trim(),
-        ),
+        subscriptionStatus: subscription.status,
+        hasPaddleCustomer: Boolean(subscription.providerCustomerId),
+        subscription,
       });
     },
     (err) => {
@@ -3377,6 +3537,7 @@ export function subscribeToUserPlanTier(
   onTierChange: (
     tier: PlanTier,
     limits: { scanLimit: number; maxTotalDevices: number; maxStaffCodes: number },
+    subscription: StoreSubscription,
   ) => void,
 ): () => void {
   const safeUid = String(uid || auth.currentUser?.uid || '').trim();
@@ -3387,13 +3548,15 @@ export function subscribeToUserPlanTier(
     (snap) => {
       if (disposed || isSigningOut || !snap.exists()) return;
       const userData = snap.data() || {};
+      const subscription = extractStoreSubscription(userData);
       const tier = normalizeTier(
+        subscription.tier ||
         userData.tier ||
         userData.plan ||
         userData.subscriptionTier ||
         userData.planTier,
       );
-      onTierChange(tier, TIER_LIMITS[tier]);
+      onTierChange(tier, TIER_LIMITS[tier], subscription);
     },
     (err) => {
       if (disposed || isSigningOut || err?.code === 'permission-denied') return;
