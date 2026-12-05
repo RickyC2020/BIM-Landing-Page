@@ -2,6 +2,7 @@ import {
   GoogleAuthProvider,
   OAuthProvider,
   createUserWithEmailAndPassword,
+  linkWithPopup,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -341,6 +342,20 @@ export async function signInAdminWithApple() {
   ).catch((err) => {
     console.warn('[Auth] Post-Apple login user profile sync warning:', err);
   });
+  return cred.user;
+}
+
+export async function linkAppleToCurrentUser() {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error(
+      'Please sign in with your existing Google or Email account first.',
+    );
+  }
+  const provider = new OAuthProvider('apple.com');
+  provider.addScope('email');
+  provider.addScope('name');
+  const cred = await linkWithPopup(currentUser, provider);
   return cred.user;
 }
 

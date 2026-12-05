@@ -35,6 +35,16 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
         ? String((err as { message: unknown }).message)
         : '';
   const detail = (code || rawMessage).trim();
+  const customEmailRaw =
+    typeof err === 'object' &&
+    err !== null &&
+    'customData' in err &&
+    typeof (err as { customData?: unknown }).customData === 'object' &&
+    (err as { customData?: unknown }).customData !== null
+      ? (err as { customData: { email?: unknown } }).customData.email
+      : '';
+  const customEmail =
+    typeof customEmailRaw === 'string' ? customEmailRaw.trim() : '';
   if (lang === 'zh') {
     if (
       code.includes('invalid-credential') ||
@@ -65,7 +75,9 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
       return '登录弹窗被浏览器拦截，请允许弹窗后重试。';
     }
     if (code.includes('account-exists-with-different-credential')) {
-      return '该邮箱已关联其他登录方式，请使用原登录方式登录。';
+      return customEmail
+        ? `该邮箱（${customEmail}）已关联 Google 或邮箱密码账号。请先使用 Google 或邮箱登录，以将 Apple ID 绑定到现有店铺账本。`
+        : '该邮箱已关联 Google 或邮箱密码账号。请先使用 Google 或邮箱登录，以将 Apple ID 绑定到现有店铺账本。';
     }
     if (code.includes('network-request-failed')) {
       return '网络连接失败，请检查网络后重试。';
@@ -101,7 +113,9 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
     return 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
   }
   if (code.includes('account-exists-with-different-credential')) {
-    return 'An account already exists with this email using a different sign-in method. Please sign in with that method first.';
+    return customEmail
+      ? `An account already exists for ${customEmail} with Google or Email/Password. Please sign in with Google or Email first so your Apple ID links to your existing store ledger.`
+      : 'An account already exists with this email using Google or Email/Password. Please sign in with Google or Email first so your Apple ID links to your existing store ledger.';
   }
   if (code.includes('network-request-failed')) {
     return 'Network error while signing in. Check your connection and try again.';
