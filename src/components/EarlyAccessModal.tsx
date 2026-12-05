@@ -120,13 +120,27 @@ export function EarlyAccessModal({
   }, [onClose]);
 
   useEffect(() => {
-    if (isOpen && currentUser && authMode === 'signin' && !registrationComplete) {
+    if (
+      isOpen &&
+      currentUser &&
+      authMode === 'signin' &&
+      !registrationComplete &&
+      !isSubmitting
+    ) {
       setErrorMsg('');
       setIsSubmitting(false);
       handleResetAndClose();
       onAuthSuccess?.();
     }
-  }, [isOpen, currentUser, authMode, registrationComplete, handleResetAndClose, onAuthSuccess]);
+  }, [
+    isOpen,
+    currentUser,
+    authMode,
+    registrationComplete,
+    isSubmitting,
+    handleResetAndClose,
+    onAuthSuccess,
+  ]);
 
   const handleContinueToPortal = () => {
     handleResetAndClose();

@@ -666,7 +666,7 @@ export function AdminDashboard({
         // Ignore storage errors
       }
       const resolvedName =
-        res.settings.businessName.trim() || user.displayName?.trim() || '';
+        res.settings?.businessName?.trim() || user?.displayName?.trim() || '';
       if (resolvedName) {
         resolvedStoreNameRef.current = resolvedName;
       }
@@ -1955,7 +1955,7 @@ export function AdminDashboard({
   };
 
   const tier: PlanTier = normalizePlanTier(data?.tier ?? cachedTier);
-  const activeLimits = TIER_LIMITS[tier];
+  const activeLimits = TIER_LIMITS[tier] ?? TIER_LIMITS.starter;
   const maxStaffCodesForActiveTier = getMaxStaffCodesForTier(tier);
   const displayedStaffCodes = useMemo(
     () =>
@@ -3118,17 +3118,23 @@ export function AdminDashboard({
                         ? sub.planAmount
                         : fallbackAmount;
                     const currencyPrefix =
-                      sub.currency === 'USD' ? 'US$' : `${sub.currency} `;
+                      sub.currency === 'USD'
+                        ? 'US$'
+                        : `${sub.currency || 'USD'} `;
                     const intervalLabel = isYearlySub
                       ? c.intervalYear
                       : c.intervalMonth;
                     const priceText = `${currencyPrefix}${amount.toFixed(2)}/${intervalLabel}`;
-                    const formattedDate = sub.nextBillingDate
-                      ? new Date(sub.nextBillingDate).toLocaleDateString(
-                          lang === 'zh' ? 'zh-CN' : 'en-US',
-                          { month: 'short', day: 'numeric', year: 'numeric' },
-                        )
+                    const parsedNextDate = sub.nextBillingDate
+                      ? new Date(sub.nextBillingDate)
                       : null;
+                    const formattedDate =
+                      parsedNextDate && !Number.isNaN(parsedNextDate.getTime())
+                        ? parsedNextDate.toLocaleDateString(
+                            lang === 'zh' ? 'zh-CN' : 'en-US',
+                            { month: 'short', day: 'numeric', year: 'numeric' },
+                          )
+                        : null;
                     const billingSummary = sub.cancelAtPeriodEnd
                       ? formattedDate
                         ? `${c.endsPrefix} ${formattedDate} ${c.canceledSuffix}`
