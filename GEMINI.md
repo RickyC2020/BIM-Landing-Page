@@ -32,3 +32,8 @@ These invariants are mandatory for all edits across **BIM-Landing-Page** (Web) a
 8. **Store-Level Extraction Memory (`users/{ownerUid}/extractionRules/default`):**
    - Manual corrections to an invoice's `supplier` or line-item descriptions during edit (`InvoiceEditModal` on Web, `ReceiptHistoryScreen` on Mobile) must persist `{ normalizedRaw -> canonical }` mappings asynchronously into `users/{ownerUid}/extractionRules/default` (`supplierAliases` and `itemAliases`, capped at 300 `itemAliases` entries) without blocking the Save button.
    - New Gemini invoice extractions must inject the store's known supplier names into the prompt and apply `applyExtractionMemory` to normalize `supplierAliases` and `itemAliases` immediately after JSON parsing.
+
+9. **Firestore Security Rules Sync Guardrail (`supermarket-receipt-bot`):**
+   - `ReceiptScannerApp/firestore.rules` (located at `/Users/ricardocampbell/Desktop/APPS/SIM/ReceiptScannerApp/firestore.rules`) is the **sole master** Firestore Security Rules file for Firebase project `supermarket-receipt-bot` (shared across Mobile and Web).
+   - Never edit or deploy `firestore.rules` independently from the `BIM Landing Page` repository.
+   - Before adding or modifying any Firestore client read, write, query, or billing/staff field on the web portal, inspect `/Users/ricardocampbell/Desktop/APPS/SIM/ReceiptScannerApp/firestore.rules` for schema allowlists (`hasOnlyAllowedFields`, `affectedKeys().hasOnly`) and update both the master rules and `/Users/ricardocampbell/Desktop/APPS/SIM/ReceiptScannerApp/__tests__/firestore.rules.test.js` (`npm run test:rules`) before deploying.
