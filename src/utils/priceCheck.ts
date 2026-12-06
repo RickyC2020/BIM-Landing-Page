@@ -61,6 +61,34 @@ export function computeNameTokenSimilarity(
   return (2 * overlap) / (tokA.length + tokB.length);
 }
 
+export function areDescriptionsCompatible(
+  descA?: string | null,
+  descB?: string | null,
+): boolean {
+  const cleanA = String(descA || '').trim();
+  const cleanB = String(descB || '').trim();
+  if (!cleanA || !cleanB) return true;
+
+  const packA = extractPackSizeToken(cleanA);
+  const packB = extractPackSizeToken(cleanB);
+  if (packA && packB && packA !== packB) return false;
+
+  const tokA = tokenizeProductName(cleanA).filter((t) => t.length >= 2);
+  const tokB = tokenizeProductName(cleanB).filter((t) => t.length >= 2);
+  if (tokA.length === 0 || tokB.length === 0) return true;
+
+  const setA = new Set(tokA);
+  const setB = new Set(tokB);
+  let overlap = 0;
+  for (const t of setA) {
+    if (setB.has(t)) overlap += 1;
+  }
+  const unionSize = setA.size + setB.size - overlap;
+  const jaccard = unionSize > 0 ? overlap / unionSize : 0;
+  const shorterContainment = overlap / Math.min(setA.size, setB.size);
+  return jaccard >= 0.35 || shorterContainment >= 0.5;
+}
+
 export interface LineItemCheckDetails {
   flagged: boolean;
   mathMismatch: boolean;
@@ -354,25 +382,29 @@ export function resolveItemHistoryMatch(
       .replace(/[^a-z0-9]/g, '');
     if (aliasedClean && historyMap.has(`sku:${aliasedClean}`)) {
       const entry = historyMap.get(`sku:${aliasedClean}`)!;
-      const canonicalSku = entry.canonicalSku || aliased;
-      return {
-        entry,
-        tier: 1,
-        confidence: 1.0,
-        canonicalSku,
-        autoLinkedSku: null,
-      };
+      if (areDescriptionsCompatible(rawName, entry.nameNorm)) {
+        const canonicalSku = entry.canonicalSku || aliased;
+        return {
+          entry,
+          tier: 1,
+          confidence: 1.0,
+          canonicalSku,
+          autoLinkedSku: null,
+        };
+      }
     }
   }
   if (skuKey && historyMap.has(skuKey)) {
     const entry = historyMap.get(skuKey)!;
-    return {
-      entry,
-      tier: 1,
-      confidence: 1.0,
-      canonicalSku: entry.canonicalSku || rawSku,
-      autoLinkedSku: null,
-    };
+    if (areDescriptionsCompatible(rawName, entry.nameNorm)) {
+      return {
+        entry,
+        tier: 1,
+        confidence: 1.0,
+        canonicalSku: entry.canonicalSku || rawSku,
+        autoLinkedSku: null,
+      };
+    }
   }
 
   // Tier 2: Partial prefix/suffix SKU (len >= 4) + name & pack-size similarity >= 0.80
@@ -746,6 +778,7 @@ export function buildAllInvoicesPriceAlertMap(
         ts: number;
         createdAtMs: number;
         skuKey: string;
+        rawName: string;
       }>
     >();
 
@@ -761,7 +794,8 @@ export function buildAllInvoicesPriceAlertMap(
         const tp = Number(it.totalPrice) || 0;
         if (q <= 0 || up <= 0 || tp <= 0) continue;
         const skuKey = normSkuKey(it);
-        const nameKey = normalizeOcrProductName(it.nameEn || it.nameZh);
+        const rawName = String(it.nameEn || it.nameZh || '').trim();
+        const nameKey = normalizeOcrProductName(rawName);
         const entry = {
           invoiceId: inv.id,
           price: up,
@@ -769,6 +803,7 @@ export function buildAllInvoicesPriceAlertMap(
           ts,
           createdAtMs,
           skuKey,
+          rawName,
         };
         if (skuKey) {
           const arr = entriesByItem.get(skuKey);
@@ -825,7 +860,8 @@ export function buildAllInvoicesPriceAlertMap(
           : rawSkuClean
             ? `sku:${rawSkuClean}`
             : '';
-        const nameKey = normalizeOcrProductName(item.nameEn || item.nameZh);
+        const currName = String(item.nameEn || item.nameZh || '').trim();
+        const nameKey = normalizeOcrProductName(currName);
         const skuEntries = skuKey ? entriesByItem.get(skuKey) : undefined;
         const invRawDate = String(inv.date || '').trim();
         const invTs =
@@ -848,7 +884,13 @@ export function buildAllInvoicesPriceAlertMap(
           }
           return true;
         };
-        const hasPriorSkuEntry = Boolean(skuEntries?.some(isPriorEntry));
+        const hasPriorSkuEntry = Boolean(
+          skuEntries?.some(
+            (e) =>
+              isPriorEntry(e) &&
+              areDescriptionsCompatible(currName, e.rawName),
+          ),
+        );
         const allEntries = hasPriorSkuEntry
           ? skuEntries
           : nameKey
@@ -862,6 +904,7 @@ export function buildAllInvoicesPriceAlertMap(
           for (const e of allEntries) {
             if (!isPriorEntry(e)) continue;
             if (skuKey && e.skuKey && e.skuKey !== skuKey) continue;
+            if (!areDescriptionsCompatible(currName, e.rawName)) continue;
             if (!latestOther) latestOther = { price: e.price, date: e.date };
             otherPrices.push(e.price);
           }
