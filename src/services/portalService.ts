@@ -2,6 +2,7 @@ import {
   GoogleAuthProvider,
   OAuthProvider,
   createUserWithEmailAndPassword,
+  deleteUser,
   linkWithPopup,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -42,6 +43,7 @@ import {
 import {
   deleteObject,
   getDownloadURL,
+  listAll,
   ref,
   uploadBytes,
 } from 'firebase/storage';
@@ -7246,4 +7248,156 @@ export function downloadPdfStatement(
   win.document.close();
   win.focus();
   win.print();
+}
+
+export async function deleteStoreAccountAndData(): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous || getStoredStaffSession()) {
+    throw new Error('Owner sign-in is required to delete an account.');
+  }
+
+  const lastSignInStr = currentUser.metadata?.lastSignInTime;
+  const lastSignInMs = lastSignInStr ? Date.parse(lastSignInStr) : NaN;
+  if (
+    Number.isFinite(lastSignInMs) &&
+    Date.now() - lastSignInMs > 4.5 * 60 * 1000
+  ) {
+    const recentErr = new Error(
+      'For your security, please sign out and sign back in before deleting your account.',
+    );
+    (recentErr as Error & { code?: string }).code = 'auth/requires-recent-login';
+    throw recentErr;
+  }
+
+  const uid = currentUser.uid;
+  teardownActiveListeners();
+
+  const deleteDocRefsInBatches = async (
+    refs: Array<ReturnType<typeof doc>>,
+  ): Promise<void> => {
+    for (let i = 0; i < refs.length; i += 400) {
+      const chunk = refs.slice(i, i + 400);
+      const batch = writeBatch(db);
+      chunk.forEach((r) => batch.delete(r));
+      await batch.commit();
+    }
+  };
+
+  const storagePaths = new Set<string>();
+
+  // 1. Top-level receipts owned by this store
+  try {
+    const receiptQueries = [
+      query(collection(db, 'receipts'), where('ownerUid', '==', uid)),
+      query(collection(db, 'receipts'), where('uid', '==', uid)),
+      query(collection(db, 'receipts'), where('adminUid', '==', uid)),
+    ];
+    const receiptSnaps = await Promise.all(
+      receiptQueries.map((q) => getDocs(q).catch(() => null)),
+    );
+    const receiptRefMap = new Map<string, ReturnType<typeof doc>>();
+    receiptSnaps.forEach((snap) => {
+      snap?.docs.forEach((d) => {
+        receiptRefMap.set(d.id, d.ref);
+        const sp = String(d.data()?.storagePath || '').trim();
+        if (sp) storagePaths.add(sp);
+      });
+    });
+    if (receiptRefMap.size > 0) {
+      await deleteDocRefsInBatches(Array.from(receiptRefMap.values()));
+    }
+  } catch {
+    // Best-effort cleanup
+  }
+
+  // 2. Store subcollections under users/{uid}
+  const subcollections = [
+    'invoices',
+    'suppliers',
+    'staffCodes',
+    'devices',
+    'extractionRules',
+    'stats',
+  ];
+  for (const sub of subcollections) {
+    try {
+      const snap = await getDocs(collection(db, 'users', uid, sub));
+      if (!snap.empty) {
+        snap.docs.forEach((d) => {
+          const sp = String(d.data()?.storagePath || '').trim();
+          if (sp) storagePaths.add(sp);
+        });
+        await deleteDocRefsInBatches(snap.docs.map((d) => d.ref));
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+
+  // 3. Top-level staffCodes & staffCodeIndex for this owner
+  for (const colName of ['staffCodes', 'staffCodeIndex']) {
+    try {
+      const snap = await getDocs(
+        query(collection(db, colName), where('adminUid', '==', uid)),
+      );
+      if (!snap.empty) {
+        await deleteDocRefsInBatches(snap.docs.map((d) => d.ref));
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+
+  // 4. User settings document
+  try {
+    await deleteDoc(doc(db, 'userSettings', uid));
+  } catch {
+    // Best-effort cleanup
+  }
+
+  // 5. Firebase Storage receipt images
+  try {
+    const folderRef = ref(storage, `receipts/${uid}`);
+    const listRes = await listAll(folderRef).catch(() => null);
+    if (listRes?.items?.length) {
+      await Promise.all(
+        listRes.items.map((itemRef) => deleteObject(itemRef).catch(() => {})),
+      );
+    }
+  } catch {
+    // Best-effort cleanup
+  }
+  if (storagePaths.size > 0) {
+    await Promise.all(
+      Array.from(storagePaths).map((sp) =>
+        deleteObject(ref(storage, sp)).catch(() => {}),
+      ),
+    );
+  }
+
+  // 6. Delete Firebase Auth account
+  try {
+    await deleteUser(currentUser);
+  } catch (err: unknown) {
+    const errCode =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+    if (errCode === 'auth/requires-recent-login') {
+      const recentErr = new Error(
+        'For your security, please sign out and sign back in before deleting your account.',
+      );
+      (recentErr as Error & { code?: string }).code = 'auth/requires-recent-login';
+      throw recentErr;
+    }
+    throw err;
+  }
+
+  // 7. Clear local session & cached BIM storage keys
+  clearStoredStaffSession();
+  try {
+    localStorage.clear();
+  } catch {
+    // Ignore storage errors
+  }
 }

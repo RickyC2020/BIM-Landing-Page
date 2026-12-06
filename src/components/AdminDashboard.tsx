@@ -38,6 +38,7 @@ import {
   TIER_LIMITS,
   buildSupplierTermsMap,
   deleteInvoiceRecord,
+  deleteStoreAccountAndData,
   dismissInvoicePriceAlert,
   downloadPdfStatement,
   exportInvoicesCsv,
@@ -50,6 +51,7 @@ import {
   fetchStoreReceiptsCountFallback,
   getDuplicateInvoiceIds,
   getMaxStaffCodesForTier,
+  getStoredStaffSession,
   isInvoiceDeleted,
   isInvoiceDeletedLocally,
   isPortalSigningOut,
@@ -406,6 +408,11 @@ export function AdminDashboard({
   const [invoiceModalMode, setInvoiceModalMode] = useState<'edit' | 'duplicate'>('edit');
   const [confirmPaidInvoice, setConfirmPaidInvoice] = useState<InvoiceRecord | null>(null);
   const [confirmRevokeCode, setConfirmRevokeCode] = useState<StaffCodeRecord | null>(null);
+  const [deleteAccountModalOpen, setDeleteAccountModalOpen] = useState(false);
+  const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
+  const [deleteAccountNeedsReauth, setDeleteAccountNeedsReauth] = useState(false);
   const [linkingApple, setLinkingApple] = useState(false);
   const [appleLinked, setAppleLinked] = useState(false);
   const [dismissedAppleLinkBanner, setDismissedAppleLinkBanner] = useState(false);
@@ -977,6 +984,7 @@ export function AdminDashboard({
 
   useEffect(() => {
     const hasAdminModal =
+      Boolean(deleteAccountModalOpen) ||
       Boolean(confirmRevokeCode) ||
       Boolean(confirmPaidInvoice) ||
       Boolean(statusModalInvoice) ||
@@ -985,6 +993,10 @@ export function AdminDashboard({
 
     const handleModalEscape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (deleteAccountModalOpen) {
+        if (!deletingAccount) setDeleteAccountModalOpen(false);
+        return;
+      }
       if (confirmRevokeCode) {
         if (!isUpdatingStaffCodes) setConfirmRevokeCode(null);
         return;
@@ -1010,6 +1022,8 @@ export function AdminDashboard({
     window.addEventListener('keydown', handleModalEscape);
     return () => window.removeEventListener('keydown', handleModalEscape);
   }, [
+    deleteAccountModalOpen,
+    deletingAccount,
     confirmRevokeCode,
     isUpdatingStaffCodes,
     confirmPaidInvoice,
@@ -1022,6 +1036,53 @@ export function AdminDashboard({
     editingInvoice,
     onCloseProfileModal,
   ]);
+
+  const isOwnerAdmin = !user?.isAnonymous && !getStoredStaffSession();
+
+  const handleConfirmDeleteAccount = async () => {
+    if (
+      deletingAccount ||
+      !isOwnerAdmin ||
+      deleteAccountConfirmText.trim().toUpperCase() !== 'DELETE'
+    ) {
+      return;
+    }
+    setDeletingAccount(true);
+    setDeleteAccountError(null);
+    setDeleteAccountNeedsReauth(false);
+    try {
+      await deleteStoreAccountAndData();
+      setDeleteAccountModalOpen(false);
+      onCloseProfileModal();
+      onBackToLanding();
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      const msg = err instanceof Error && err.message ? err.message : '';
+      if (
+        code.includes('requires-recent-login') ||
+        msg.toLowerCase().includes('sign out and sign back in')
+      ) {
+        setDeleteAccountNeedsReauth(true);
+        setDeleteAccountError(
+          lang === 'zh'
+            ? '出于安全原因，请先退出登录并重新登录（使用 Google、Apple 或密码），然后再删除您的账户。'
+            : 'For your security, please sign out and sign back in (with Google, Apple, or Password) before deleting your account.',
+        );
+      } else {
+        setDeleteAccountError(
+          msg ||
+            (lang === 'zh'
+              ? '无法删除账户与数据，请重试。'
+              : 'Unable to delete account and data. Please try again.'),
+        );
+      }
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
 
   const isAppleLinked =
     appleLinked ||
@@ -2169,6 +2230,38 @@ export function AdminDashboard({
                   </p>
                 )}
               </div>
+
+              {isOwnerAdmin && (
+                <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50/50 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="max-w-xl">
+                      <h3 className="text-sm font-bold text-rose-900">
+                        {lang === 'zh' ? '隐私与数据控制' : 'Privacy & Data Control'}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-rose-800/80">
+                        {lang === 'zh'
+                          ? '永久删除您的账户及所有云端同步的发票、原图、供应商记录与员工访问码。'
+                          : 'Permanently delete your account and all cloud-synced invoices, receipt images, supplier records, and staff access codes.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteAccountConfirmText('');
+                        setDeleteAccountError(null);
+                        setDeleteAccountNeedsReauth(false);
+                        setDeleteAccountModalOpen(true);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-rose-700 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'zh' ? '删除账户与数据' : 'Delete Account & Data'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="shrink-0">
@@ -2949,6 +3042,38 @@ export function AdminDashboard({
                   </div>
                 )}
               </div>
+
+              {isOwnerAdmin && (
+                <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50/50 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="max-w-xl">
+                      <h3 className="text-sm font-bold text-rose-900">
+                        {lang === 'zh' ? '隐私与数据控制' : 'Privacy & Data Control'}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-rose-800/80">
+                        {lang === 'zh'
+                          ? '永久删除您的账户及所有云端同步的发票、原图、供应商记录与员工访问码。'
+                          : 'Permanently delete your account and all cloud-synced invoices, receipt images, supplier records, and staff access codes.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteAccountConfirmText('');
+                        setDeleteAccountError(null);
+                        setDeleteAccountNeedsReauth(false);
+                        setDeleteAccountModalOpen(true);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-rose-700 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'zh' ? '删除账户与数据' : 'Delete Account & Data'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -3424,6 +3549,38 @@ export function AdminDashboard({
                   </div>
                 )}
               </div>
+
+              {isOwnerAdmin && (
+                <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50/50 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="max-w-xl">
+                      <h3 className="text-sm font-bold text-rose-900">
+                        {lang === 'zh' ? '隐私与数据控制' : 'Privacy & Data Control'}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-rose-800/80">
+                        {lang === 'zh'
+                          ? '永久删除您的账户及所有云端同步的发票、原图、供应商记录与员工访问码。'
+                          : 'Permanently delete your account and all cloud-synced invoices, receipt images, supplier records, and staff access codes.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteAccountConfirmText('');
+                        setDeleteAccountError(null);
+                        setDeleteAccountNeedsReauth(false);
+                        setDeleteAccountModalOpen(true);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-rose-700 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'zh' ? '删除账户与数据' : 'Delete Account & Data'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-white px-6 py-4">
@@ -3476,6 +3633,133 @@ export function AdminDashboard({
               >
                 <LogOut className="h-3.5 w-3.5" />
                 <span>{c.signOutBtn}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteAccountModalOpen && isOwnerAdmin && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-account-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingAccount) {
+              setDeleteAccountModalOpen(false);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-rose-200 bg-white p-4 sm:p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
+                  <ShieldAlert className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3
+                    id="delete-account-modal-title"
+                    className="text-base font-bold text-[#0F172A]"
+                  >
+                    {lang === 'zh' ? '删除账户与数据' : 'Delete Account & Data'}
+                  </h3>
+                  <p className="text-xs font-medium text-rose-700">
+                    {lang === 'zh'
+                      ? '此操作无法撤销'
+                      : 'This action is permanent and cannot be undone'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setDeleteAccountModalOpen(false)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer disabled:opacity-50"
+                aria-label={lang === 'zh' ? '关闭弹窗' : 'Close modal'}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-xs leading-relaxed text-[#334155]">
+              <p>
+                {lang === 'zh'
+                  ? '确认后，您所有的发票记录、发票照片、供应商资料、员工访问码及账户设置将被永久删除。'
+                  : 'All saved invoices, receipt images, supplier records, staff access codes, and account profile data will be permanently deleted.'}
+              </p>
+              <p className="font-semibold text-rose-900">
+                {lang === 'zh'
+                  ? '重要提醒：如果您当前有生效中的 Apple App Store、Google Play 或 Paddle 订阅，请在对应账单平台单独取消订阅，以停止后续自动扣费。'
+                  : 'Important: If you have an active Apple App Store, Google Play, or Paddle subscription, please cancel it separately in your billing portal so recurring charges stop.'}
+              </p>
+            </div>
+
+            <div className="mt-4">
+              <label className="block text-xs font-semibold text-[#475569]">
+                {lang === 'zh'
+                  ? '请输入 DELETE 以确认永久删除：'
+                  : 'Type DELETE to confirm permanent deletion:'}
+              </label>
+              <input
+                type="text"
+                autoComplete="off"
+                disabled={deletingAccount}
+                value={deleteAccountConfirmText}
+                onChange={(e) => setDeleteAccountConfirmText(e.target.value)}
+                placeholder="DELETE"
+                className="mt-1.5 h-10 w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 font-mono text-sm font-bold text-[#0F172A] focus:border-rose-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            {deleteAccountError && (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {deleteAccountError}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setDeleteAccountModalOpen(false)}
+                className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#475569] transition hover:bg-[#F8FAFC] cursor-pointer disabled:opacity-50"
+              >
+                {lang === 'zh' ? '取消' : 'Cancel'}
+              </button>
+              {deleteAccountNeedsReauth && (
+                <button
+                  type="button"
+                  disabled={deletingAccount}
+                  onClick={() => {
+                    setDeleteAccountModalOpen(false);
+                    onSignOut();
+                  }}
+                  className="rounded-xl border border-[#3B6E9C] bg-[#F0F9FF] px-4 py-2 text-xs font-bold text-[#1C608C] transition hover:bg-[#E0F2FE] cursor-pointer disabled:opacity-50"
+                >
+                  {lang === 'zh' ? '立即退出登录' : 'Sign Out Now'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={
+                  deletingAccount ||
+                  deleteAccountConfirmText.trim().toUpperCase() !== 'DELETE'
+                }
+                onClick={() => void handleConfirmDeleteAccount()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-rose-700 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {deletingAccount && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                <span>
+                  {lang === 'zh'
+                    ? '永久删除账户'
+                    : 'Permanently Delete Account'}
+                </span>
               </button>
             </div>
           </div>
