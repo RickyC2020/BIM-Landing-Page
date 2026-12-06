@@ -76,16 +76,65 @@ function isPlaceholderInvoiceNo(val: string | undefined | null): boolean {
   return PLACEHOLDER_INVOICE_NO_SET.has(String(val || '').trim().toLowerCase());
 }
 
+const PRESET_CREDIT_TERMS = [
+  'COD',
+  'CBD',
+  '7 Days',
+  '14 Days',
+  '21 Days',
+  '30 Days',
+  '45 Days',
+  '60 Days',
+] as const;
+
+function parseCreditTermsSelection(rawTerms: string): {
+  selectedTerm: string;
+  customDays: string;
+} {
+  const clean = String(rawTerms || '').trim();
+  if (!clean) return { selectedTerm: 'COD', customDays: '' };
+  if (isImmediatePaymentTerms(clean)) {
+    return {
+      selectedTerm: /cbd|cash before delivery/i.test(clean) ? 'CBD' : 'COD',
+      customDays: '',
+    };
+  }
+  const days = resolveCreditDays(clean);
+  if (days !== null) {
+    const presetMatch = PRESET_CREDIT_TERMS.find(
+      (p) => p === `${days} Days`,
+    );
+    if (presetMatch) {
+      return { selectedTerm: presetMatch, customDays: '' };
+    }
+    return { selectedTerm: 'Custom', customDays: String(days) };
+  }
+  return { selectedTerm: 'COD', customDays: '' };
+}
+
+function formatAbbreviatedDate(isoDateStr: string): string {
+  const clean = String(isoDateStr || '').trim();
+  const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return clean;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (Number.isNaN(d.getTime())) return clean;
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
 function computeAutoDueDate(invoiceDateStr: string, termsStr: string): string {
+  if (isImmediatePaymentTerms(termsStr)) return '';
   const clean = String(invoiceDateStr || '').trim();
   const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return '';
+  const days = resolveCreditDays(termsStr);
+  if (days === null) return '';
   const y = Number(match[1]);
   const m = Number(match[2]);
   const d = Number(match[3]);
-  const days = isImmediatePaymentTerms(termsStr)
-    ? 0
-    : (resolveCreditDays(termsStr) ?? 0);
   const due = new Date(y, m - 1, d + days);
   const yyyy = due.getFullYear();
   const mm = String(due.getMonth() + 1).padStart(2, '0');
@@ -114,16 +163,16 @@ export function InvoiceUploadModal({
   const [supplier, setSupplier] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [dueDate, setDueDate] = useState(() =>
-    computeAutoDueDate(new Date().toISOString().slice(0, 10), ''),
-  );
-  const [creditTerms, setCreditTerms] = useState('');
+  const [creditTerms, setCreditTerms] = useState('COD');
+  const [customCreditDays, setCustomCreditDays] = useState('');
+  const [dueDate, setDueDate] = useState('');
   const [currency, setCurrency] = useState(defaultCurrency || 'JMD');
   const [items, setItems] = useState<InvoiceLineItem[]>([]);
   const originalItemsRef = useRef<InvoiceLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
   const [creditNoteAmount, setCreditNoteAmount] = useState('0.00');
-  const [total, setTotal] = useState('0');
+  const [grossTotal, setGrossTotal] = useState(0);
+  const [total, setTotal] = useState('0.00');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicateMatch, setDuplicateMatch] = useState<InvoiceRecord | null>(null);
@@ -140,9 +189,16 @@ export function InvoiceUploadModal({
 
   const l = translations[lang].portalLedger;
 
+  const effectiveCreditTerms =
+    creditTerms === 'Custom'
+      ? customCreditDays.trim()
+        ? `${customCreditDays.trim()} Days`
+        : ''
+      : creditTerms;
+
   useEffect(() => {
-    setDueDate(computeAutoDueDate(date, creditTerms));
-  }, [date, creditTerms]);
+    setDueDate(computeAutoDueDate(date, effectiveCreditTerms));
+  }, [date, effectiveCreditTerms]);
 
   useEffect(() => {
     setActiveFile(file);
@@ -165,12 +221,14 @@ export function InvoiceUploadModal({
     setSupplier('');
     setInvoiceNumber('');
     setDate(todayStr);
-    setCreditTerms('');
-    setDueDate(computeAutoDueDate(todayStr, ''));
+    setCreditTerms('COD');
+    setCustomCreditDays('');
+    setDueDate('');
     setCurrency(defaultCurrency || 'JMD');
     setItems([]);
     setTaxAmount('0');
     setCreditNoteAmount('0.00');
+    setGrossTotal(0);
     setTotal('0.00');
   };
 
@@ -252,14 +310,18 @@ export function InvoiceUploadModal({
       setInvoiceNumber(extracted.invoiceNumber || '');
       const nextDate = extracted.invoiceDate || new Date().toISOString().slice(0, 10);
       setDate(nextDate);
-      const rawTerms = String(extracted.creditTerms || '').trim();
-      const normTerms = /^cod$/i.test(rawTerms)
-        ? 'COD'
-        : /^cbd$/i.test(rawTerms)
-          ? 'CBD'
-          : rawTerms;
-      setCreditTerms(normTerms);
-      setDueDate(computeAutoDueDate(nextDate, normTerms));
+      const parsedTerms = parseCreditTermsSelection(
+        String(extracted.creditTerms || ''),
+      );
+      setCreditTerms(parsedTerms.selectedTerm);
+      setCustomCreditDays(parsedTerms.customDays);
+      const nextTermsStr =
+        parsedTerms.selectedTerm === 'Custom'
+          ? parsedTerms.customDays
+            ? `${parsedTerms.customDays} Days`
+            : ''
+          : parsedTerms.selectedTerm;
+      setDueDate(computeAutoDueDate(nextDate, nextTermsStr));
       setCurrency(extracted.currency || defaultCurrency || 'JMD');
       setCreditNoteAmount('0.00');
       const mappedExtracted = extracted.items.map((it) => ({
@@ -273,7 +335,9 @@ export function InvoiceUploadModal({
       originalItemsRef.current = mappedExtracted.map((it) => ({ ...it }));
       setItems(mappedExtracted);
       setTaxAmount(String((extracted.taxAmount || 0).toFixed(2)));
-      setTotal(String((extracted.total || 0).toFixed(2)));
+      const ocrTotal = Math.max(0, Number(extracted.total) || 0);
+      setGrossTotal(ocrTotal);
+      setTotal(ocrTotal.toFixed(2));
       if (!hasConsumedScanQuotaRef.current) {
         hasConsumedScanQuotaRef.current = true;
         void incrementScanUsage(ownerUid).catch(() => { });
@@ -328,7 +392,10 @@ export function InvoiceUploadModal({
       0,
     );
     const parsedTax = Number(nextTaxStr) || 0;
-    setTotal((itemsSubtotal + parsedTax).toFixed(2));
+    const nextGross = Math.max(0, Number((itemsSubtotal + parsedTax).toFixed(2)));
+    setGrossTotal(nextGross);
+    const parsedCredit = Math.max(0, Number(creditNoteAmount) || 0);
+    setTotal(Math.max(0, nextGross - parsedCredit).toFixed(2));
   };
 
   const handleItemChange = (
@@ -404,7 +471,7 @@ export function InvoiceUploadModal({
     const cleanSupplier = supplier.trim();
     const cleanInvoiceNo = invoiceNumber.trim();
     const cleanDate = date.trim();
-    const cleanTerms = creditTerms.trim();
+    const cleanTerms = effectiveCreditTerms.trim();
     const parsedTotalNum = Number(total);
 
     if (
@@ -444,7 +511,11 @@ export function InvoiceUploadModal({
       }));
 
     const parsedTax = Number(taxAmount) || 0;
-    const parsedTotal = Number(total) || 0;
+    const parsedCreditNote = Math.max(0, Number(creditNoteAmount) || 0);
+    const parsedNetTotal = Math.max(0, Number(total) || 0);
+    const effectiveOriginalTotal = Number(
+      Math.max(grossTotal, parsedNetTotal + parsedCreditNote).toFixed(2),
+    );
 
     const normCleanSup = cleanSupplier.toLowerCase().replace(/[^a-z0-9]/g, '');
     const matchedSup = existingSuppliers.find(
@@ -458,7 +529,7 @@ export function InvoiceUploadModal({
       supplier: cleanSupplier,
       currency: currency.trim().toUpperCase() || defaultCurrency || 'JMD',
       items: cleanItems,
-      invoiceTotal: parsedTotal,
+      invoiceTotal: effectiveOriginalTotal,
       taxAmount: parsedTax,
       existingInvoices: allInvoices,
       supplierSkuAliases: matchedSup?.skuAliases,
@@ -492,19 +563,16 @@ export function InvoiceUploadModal({
       ) || Boolean(saveTimeCheck.subtotalWarning);
     const itemsSum = cleanItems.reduce((s, it) => s + it.totalPrice, 0);
     const computedSubtotal =
-      cleanItems.length > 0 ? itemsSum : Math.max(0, parsedTotal - parsedTax);
+      cleanItems.length > 0
+        ? itemsSum
+        : Math.max(0, effectiveOriginalTotal - parsedTax);
 
     const normalizedTerms = /^cod$/i.test(cleanTerms)
       ? 'COD'
       : /^cbd$/i.test(cleanTerms)
         ? 'CBD'
         : cleanTerms;
-    const parsedCreditNote = Math.max(0, Number(creditNoteAmount) || 0);
-    const netTotal = Math.max(
-      0,
-      Number((parsedTotal - parsedCreditNote).toFixed(2)),
-    );
-    const autoStatus: 'paid' | 'due' = netTotal <= 0 ? 'paid' : 'due';
+    const autoStatus: 'paid' | 'due' = parsedNetTotal <= 0 ? 'paid' : 'due';
     const computedDueDate = computeAutoDueDate(cleanDate, normalizedTerms);
 
     setSaving(true);
@@ -525,9 +593,9 @@ export function InvoiceUploadModal({
           items: cleanItems,
           subtotal: computedSubtotal,
           taxAmount: parsedTax,
-          originalTotal: parsedTotal,
+          originalTotal: effectiveOriginalTotal,
           creditNoteAmount: parsedCreditNote,
-          total: netTotal,
+          total: parsedNetTotal,
           scannedByActor: 'Admin',
           isDuplicate: allowDuplicate,
           hasPriceSpike,
@@ -846,18 +914,19 @@ export function InvoiceUploadModal({
                       {l.editDateLabel}
                     </label>
                     <div className="relative mt-1.5">
+                      <div className="flex h-10 w-full items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-3.5 pr-3 font-mono text-sm text-[#0F172A]">
+                        <span>
+                          {date ? formatAbbreviatedDate(date) : '—'}
+                        </span>
+                        <Calendar className="h-4 w-4 shrink-0 text-[#64748B]" />
+                      </div>
                       <input
                         ref={dateInputRef}
                         type="date"
                         required
                         value={date}
                         onChange={(e) => setDate(e.target.value)}
-                        className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-3.5 pr-10 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none [&::-webkit-calendar-picker-indicator]:pointer-events-none [&::-webkit-calendar-picker-indicator]:opacity-0"
-                      />
-                      <button
-                        type="button"
                         onClick={() => {
-                          dateInputRef.current?.focus();
                           try {
                             dateInputRef.current?.showPicker?.();
                           } catch {
@@ -865,10 +934,8 @@ export function InvoiceUploadModal({
                           }
                         }}
                         aria-label={l.editDateLabel}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-                      >
-                        <Calendar className="h-4 w-4" />
-                      </button>
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      />
                     </div>
                   </div>
 
@@ -876,28 +943,60 @@ export function InvoiceUploadModal({
                     <label className="block text-xs font-semibold text-[#475569]">
                       {lang === 'zh' ? '到期日' : 'Due Date'}
                     </label>
-                    <input
-                      type="date"
-                      value={dueDate}
-                      readOnly
-                      disabled
+                    <div
                       aria-label={lang === 'zh' ? '到期日' : 'Due Date'}
-                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] px-3.5 font-mono text-sm text-[#64748B] cursor-not-allowed"
-                    />
+                      className="mt-1.5 flex h-10 w-full items-center rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] px-3.5 font-mono text-sm text-[#64748B] cursor-not-allowed select-none"
+                    >
+                      {dueDate
+                        ? formatAbbreviatedDate(dueDate)
+                        : lang === 'zh'
+                          ? '无到期日'
+                          : 'No due date'}
+                    </div>
                   </div>
 
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-[#475569]">
                       {lang === 'zh' ? '账期条件' : 'Credit Terms'}
                     </label>
-                    <input
-                      type="text"
-                      required
-                      value={creditTerms}
-                      onChange={(e) => setCreditTerms(e.target.value)}
-                      placeholder="COD, CBD, or 30 Days"
-                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
-                    />
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <select
+                        required
+                        value={creditTerms}
+                        onChange={(e) => {
+                          const nextTerm = e.target.value;
+                          setCreditTerms(nextTerm);
+                          if (nextTerm !== 'Custom') {
+                            setCustomCreditDays('');
+                          }
+                        }}
+                        className="h-10 flex-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                      >
+                        {PRESET_CREDIT_TERMS.map((term) => (
+                          <option key={term} value={term}>
+                            {term}
+                          </option>
+                        ))}
+                        <option value="Custom">
+                          {lang === 'zh' ? '自定义天数' : 'Custom'}
+                        </option>
+                      </select>
+                      {creditTerms === 'Custom' && (
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          required
+                          value={customCreditDays}
+                          onChange={(e) => setCustomCreditDays(e.target.value)}
+                          placeholder={lang === 'zh' ? '天数' : 'Days'}
+                          aria-label={
+                            lang === 'zh' ? '自定义账期天数' : 'Custom credit days'
+                          }
+                          className="h-10 w-28 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                        />
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1087,7 +1186,23 @@ export function InvoiceUploadModal({
                         step="0.01"
                         min="0"
                         value={creditNoteAmount}
-                        onChange={(e) => setCreditNoteAmount(e.target.value)}
+                        onChange={(e) => {
+                          const nextCreditStr = e.target.value;
+                          setCreditNoteAmount(nextCreditStr);
+                          const parsedCredit = Math.max(
+                            0,
+                            Number(nextCreditStr) || 0,
+                          );
+                          const baseTotal = Math.max(
+                            grossTotal,
+                            (Number(total) || 0) +
+                              Math.max(0, Number(creditNoteAmount) || 0),
+                          );
+                          setGrossTotal(baseTotal);
+                          setTotal(
+                            Math.max(0, baseTotal - parsedCredit).toFixed(2),
+                          );
+                        }}
                         className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
                       />
                     </div>
@@ -1101,7 +1216,21 @@ export function InvoiceUploadModal({
                         min="0"
                         required
                         value={total}
-                        onChange={(e) => setTotal(e.target.value)}
+                        onChange={(e) => {
+                          const nextTotalStr = e.target.value;
+                          setTotal(nextTotalStr);
+                          const parsedNet = Math.max(
+                            0,
+                            Number(nextTotalStr) || 0,
+                          );
+                          const parsedCredit = Math.max(
+                            0,
+                            Number(creditNoteAmount) || 0,
+                          );
+                          setGrossTotal(
+                            Number((parsedNet + parsedCredit).toFixed(2)),
+                          );
+                        }}
                         className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
                       />
                     </div>
@@ -1112,10 +1241,18 @@ export function InvoiceUploadModal({
                       0,
                     );
                     const parsedTax = Math.max(0, Number(taxAmount) || 0);
-                    const parsedTotal = Math.max(0, Number(total) || 0);
+                    const parsedNet = Math.max(0, Number(total) || 0);
+                    const parsedCredit = Math.max(
+                      0,
+                      Number(creditNoteAmount) || 0,
+                    );
+                    const effectiveGross = Math.max(
+                      grossTotal,
+                      parsedNet + parsedCredit,
+                    );
                     const preTaxSub = resolvePreTaxSubtotal(
                       items.length > 0 ? itemsSum : 0,
-                      parsedTotal,
+                      effectiveGross,
                       parsedTax,
                     );
                     return (
