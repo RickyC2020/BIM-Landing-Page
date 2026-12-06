@@ -65,6 +65,7 @@ const viewerCopy = {
     invoiceNo: 'Invoice #',
     confirmationNo: 'Confirmation #',
     date: 'Date',
+    scannedBy: 'Scanned By',
     status: 'Status',
     subtotal: 'Subtotal',
     tax: 'Tax',
@@ -106,6 +107,7 @@ const viewerCopy = {
     invoiceNo: '发票号',
     confirmationNo: '付款确认号',
     date: '日期',
+    scannedBy: '扫描人',
     status: '状态',
     subtotal: '小计',
     tax: '税额',
@@ -607,6 +609,12 @@ export function InvoiceDetailModal({
                   <dt className="text-[#64748B]">{c.date}</dt>
                   <dd className="mt-0.5 font-mono text-[#0F172A] tabular-nums">
                     {invoice.date}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#64748B]">{c.scannedBy}</dt>
+                  <dd className="mt-0.5 font-medium text-[#0F172A]">
+                    {invoice.scannedByActor?.trim() || 'Admin'}
                   </dd>
                 </div>
                 <div>

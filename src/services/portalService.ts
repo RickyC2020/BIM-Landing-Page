@@ -102,7 +102,10 @@ export interface InvoiceRecord {
   creditTerms?: string;
   scannedByActor?: string;
   scannedByCode?: string;
+  staffCode?: string;
   scannedByLabel?: string;
+  scannedByName?: string;
+  staffName?: string;
   scannedByRole?: 'staff' | 'admin';
   scannedDate?: string;
   createdAtMs?: number;
@@ -871,10 +874,18 @@ function hydrateSummaryReceiptRecord(
   )
     .trim()
     .toUpperCase();
-  const rawLabel = String(data.scannedByLabel || data.scannedBy || '').trim();
-  const scannedByActor = isStaff
-    ? rawLabel || staffCode || 'Staff'
-    : 'Admin';
+  const rawLabel = normalizeOptionalActorText(data.scannedByLabel ?? data.scannedBy);
+  const rawScannedByName = normalizeOptionalActorText(
+    data.scannedByName ?? data.staffName,
+  );
+  const scannedByRole: 'staff' | 'admin' = isStaff ? 'staff' : 'admin';
+  const scannedByActor = resolveInvoiceScannedByDisplay({
+    scannedByRole,
+    scannedByCode: staffCode,
+    scannedByLabel: rawLabel,
+    scannedByName: rawScannedByName,
+    scannedByActor: normalizeOptionalActorText(data.scannedByActor),
+  });
 
   return {
     sortMs,
@@ -910,7 +921,9 @@ function hydrateSummaryReceiptRecord(
       creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
       scannedByActor,
       ...(staffCode ? { scannedByCode: staffCode } : {}),
-      scannedByRole: isStaff ? 'staff' : 'admin',
+      ...(rawLabel ? { scannedByLabel: rawLabel } : {}),
+      ...(rawScannedByName ? { scannedByName: rawScannedByName } : {}),
+      scannedByRole,
       scannedDate: scannedDate !== '—' ? scannedDate : '',
       createdAtMs: sortMs,
       postedToQuickBooks: Boolean(data.postedToQuickBooks),
@@ -2169,41 +2182,57 @@ export function resolveInvoiceScannedByDisplay(
   inv: {
     scannedByRole?: 'staff' | 'admin' | string;
     scannedByCode?: string;
+    staffCode?: string;
     scannedByLabel?: string;
+    scannedByName?: string;
+    staffName?: string;
     scannedByActor?: string;
     scannedBy?: string;
   },
   staffCodeLabels?: Record<string, string> | Map<string, string>,
 ): string {
   const isStaff = inv.scannedByRole === 'staff';
-  const rawCode = normalizeOptionalActorText(inv.scannedByCode).toUpperCase();
-  const code = rawCode;
+  const code = normalizeOptionalActorText(
+    inv.scannedByCode ?? inv.staffCode,
+  ).toUpperCase();
   const rawLabel = normalizeOptionalActorText(inv.scannedByLabel ?? inv.scannedBy);
+  const rawName = normalizeOptionalActorText(inv.scannedByName ?? inv.staffName);
   const rawActor = normalizeOptionalActorText(inv.scannedByActor);
-  const isGenericStaffLabel =
-    !rawLabel ||
-    rawLabel.toLowerCase() === 'staff' ||
-    /^staff\s*\(/i.test(rawLabel);
+  const isGenericOrCode = (val: string): boolean => {
+    if (!val) return true;
+    const lower = val.toLowerCase();
+    if (lower === 'staff' || /^staff\s*\(/i.test(val)) return true;
+    if (code && val.trim().toUpperCase() === code) return true;
+    return false;
+  };
 
-  const liveLabel = code
+  const rawLiveLabel = code
     ? normalizeOptionalActorText(
         staffCodeLabels instanceof Map
           ? staffCodeLabels.get(code)
           : staffCodeLabels?.[code],
       )
     : '';
+  const liveLabel = !isGenericOrCode(rawLiveLabel) ? rawLiveLabel : '';
 
   if (isStaff || code) {
+    const storedName = !isGenericOrCode(rawName)
+      ? rawName
+      : !isGenericOrCode(rawLabel)
+        ? rawLabel
+        : '';
     return (
       liveLabel ||
-      (!isGenericStaffLabel ? rawLabel : '') ||
+      storedName ||
       code ||
-      rawActor ||
+      (!isGenericOrCode(rawActor) ? rawActor : '') ||
       'Staff'
     );
   }
-  return rawLabel || rawActor || 'Admin';
+  return rawName || rawLabel || rawActor || 'Admin';
 }
+
+export const resolveScannedByLabel = resolveInvoiceScannedByDisplay;
 
 const INITIAL_INVOICE_QUERY_LIMIT = 500;
 const migratedBase64ReceiptIds = new Set<string>();
@@ -2907,12 +2936,16 @@ export async function fetchStoreDashboardData(
     const rawScannedByLabel = normalizeOptionalActorText(
       data.scannedByLabel ?? data.scannedBy,
     );
+    const rawScannedByName = normalizeOptionalActorText(
+      data.scannedByName ?? data.staffName,
+    );
     const scannedByRole: 'staff' | 'admin' = isStaff ? 'staff' : 'admin';
     const scannedByActor = resolveInvoiceScannedByDisplay(
       {
         scannedByRole,
         scannedByCode: staffCode,
         scannedByLabel: rawScannedByLabel,
+        scannedByName: rawScannedByName,
         scannedByActor: normalizeOptionalActorText(data.scannedByActor),
       },
       staffLabelByCode,
@@ -2969,6 +3002,7 @@ export async function fetchStoreDashboardData(
         scannedByActor,
         ...(staffCode ? { scannedByCode: staffCode } : {}),
         ...(rawScannedByLabel ? { scannedByLabel: rawScannedByLabel } : {}),
+        ...(rawScannedByName ? { scannedByName: rawScannedByName } : {}),
         scannedByRole,
         scannedDate: scannedDate !== '—' ? scannedDate : '',
         createdAtMs: sortMs,
@@ -5173,6 +5207,10 @@ export interface CreateInvoicePayload extends UpdateInvoicePayload {
   duplicatedFromInvoiceId?: string | null;
   creditTerms?: string;
   scannedByActor?: string;
+  scannedByCode?: string;
+  scannedByLabel?: string;
+  scannedByName?: string;
+  scannedByRole?: 'staff' | 'admin';
   isDuplicate?: boolean;
   hasPriceSpike?: boolean;
   priceSpikePercent?: number;
@@ -5418,6 +5456,22 @@ export async function saveScannedInvoiceWithImage(
         ? ''
         : '';
 
+  const activeStaffSession = getStoredStaffSession();
+  const isStaffUpload =
+    payload.scannedByRole === 'staff' || Boolean(activeStaffSession?.code);
+  const uploadStaffCode = isStaffUpload
+    ? String(payload.scannedByCode || activeStaffSession?.code || '')
+        .trim()
+        .toUpperCase()
+    : '';
+  const uploadStaffName = isStaffUpload
+    ? String(payload.scannedByName || activeStaffSession?.label || '').trim()
+    : '';
+  const uploadActorRole: 'staff' | 'admin' = isStaffUpload ? 'staff' : 'admin';
+  const uploadActorDisplay = isStaffUpload
+    ? uploadStaffName || uploadStaffCode || 'Staff'
+    : 'Admin';
+
   const firestoreDoc = {
     uid: cleanUid,
     userId: cleanUid,
@@ -5461,12 +5515,18 @@ export async function saveScannedInvoiceWithImage(
     hasDiscrepancy: Boolean(payload.hasDiscrepancy),
     imageSynced: Boolean(uploadedImageUrl && uploadedImageUrl.startsWith('http')),
     isDuplicate: Boolean(payload.isDuplicate),
-    scannedByRole: 'admin',
-    actorRole: 'admin',
+    scannedByRole: uploadActorRole,
+    actorRole: uploadActorRole,
     createdByUid: auth.currentUser?.uid || cleanUid,
     updatedByUid: auth.currentUser?.uid || cleanUid,
-    scannedByActor: 'Admin',
-    scannedByLabel: 'Admin',
+    scannedByActor: uploadActorDisplay,
+    scannedByLabel: uploadActorDisplay,
+    ...(uploadStaffCode
+      ? { scannedByCode: uploadStaffCode, staffCode: uploadStaffCode }
+      : {}),
+    ...(uploadStaffName
+      ? { scannedByName: uploadStaffName, staffName: uploadStaffName }
+      : {}),
     scannedAt: nowIso,
     entrySource: 'web_upload',
     source: 'BIMWebPortal',
@@ -5535,9 +5595,11 @@ export async function saveScannedInvoiceWithImage(
     imageUrl: uploadedImageUrl || null,
     storagePath: uploadedStoragePath || null,
     creditTerms: payload.creditTerms || undefined,
-    scannedByActor: 'Admin',
-    scannedByLabel: 'Admin',
-    scannedByRole: 'admin',
+    scannedByActor: uploadActorDisplay,
+    ...(uploadStaffCode ? { scannedByCode: uploadStaffCode } : {}),
+    scannedByLabel: uploadActorDisplay,
+    ...(uploadStaffName ? { scannedByName: uploadStaffName } : {}),
+    scannedByRole: uploadActorRole,
     scannedDate: nowIso.slice(0, 10),
     createdAtMs: Date.now(),
     postedToQuickBooks: false,
@@ -5703,15 +5765,23 @@ export function subscribeToStoreReceipts(
 
       const isStaff =
         data.scannedByRole === 'staff' || data.createdByRole === 'staff';
-      const rawLabel = String(data.scannedByLabel || '').trim();
-      const isGenericStaffLabel =
-        !rawLabel ||
-        rawLabel.toLowerCase() === 'staff' ||
-        /^staff\s*\(/i.test(rawLabel);
-      const staffCodeLabel = docStaffCode ? staffLabelByCode.get(docStaffCode) || '' : '';
-      const scannedByActor = isStaff
-        ? staffCodeLabel || (!isGenericStaffLabel ? rawLabel : '') || docStaffCode || 'Staff'
-        : 'Admin';
+      const rawLabel = normalizeOptionalActorText(
+        data.scannedByLabel ?? data.scannedBy,
+      );
+      const rawScannedByName = normalizeOptionalActorText(
+        data.scannedByName ?? data.staffName,
+      );
+      const scannedByRole: 'staff' | 'admin' = isStaff ? 'staff' : 'admin';
+      const scannedByActor = resolveInvoiceScannedByDisplay(
+        {
+          scannedByRole,
+          scannedByCode: docStaffCode,
+          scannedByLabel: rawLabel,
+          scannedByName: rawScannedByName,
+          scannedByActor: normalizeOptionalActorText(data.scannedByActor),
+        },
+        staffLabelByCode,
+      );
       const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
       const sortMs =
         toMillis(data.createdAt) ||
@@ -5753,6 +5823,10 @@ export function subscribeToStoreReceipts(
             : {}),
           creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
           scannedByActor,
+          ...(docStaffCode ? { scannedByCode: docStaffCode } : {}),
+          ...(rawLabel ? { scannedByLabel: rawLabel } : {}),
+          ...(rawScannedByName ? { scannedByName: rawScannedByName } : {}),
+          scannedByRole,
           scannedDate: scannedDate !== '—' ? scannedDate : '',
           createdAtMs: sortMs,
           postedToQuickBooks: Boolean(data.postedToQuickBooks),

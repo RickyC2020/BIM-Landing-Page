@@ -3876,7 +3876,17 @@ export function AdminDashboard({
 
       <Suspense fallback={null}>
         <InvoiceDetailModal
-          invoice={selectedInvoice}
+          invoice={
+            selectedInvoice
+              ? {
+                  ...selectedInvoice,
+                  scannedByActor: resolveInvoiceScannedByDisplay(
+                    selectedInvoice,
+                    staffCodeLabels,
+                  ),
+                }
+              : null
+          }
           allInvoices={resolvedInvoices}
           lang={lang}
           displayCurrency={settingsForm.currency}
