@@ -1,13 +1,17 @@
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
   OAuthProvider,
   createUserWithEmailAndPassword,
   deleteUser,
   linkWithPopup,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  type User,
 } from 'firebase/auth';
 import {
   extractPackSizeToken,
@@ -7250,7 +7254,54 @@ export function downloadPdfStatement(
   win.print();
 }
 
-export async function deleteStoreAccountAndData(): Promise<void> {
+async function reauthenticateOwnerUser(
+  currentUser: User,
+  password?: string,
+): Promise<void> {
+  const providerIds = (currentUser.providerData || [])
+    .map((p) => p?.providerId)
+    .filter(Boolean);
+
+  if (providerIds.includes('google.com')) {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    await reauthenticateWithPopup(currentUser, provider);
+    return;
+  }
+
+  if (providerIds.includes('apple.com')) {
+    const provider = new OAuthProvider('apple.com');
+    provider.addScope('email');
+    provider.addScope('name');
+    await reauthenticateWithPopup(currentUser, provider);
+    return;
+  }
+
+  if (providerIds.includes('password')) {
+    const cleanPassword = String(password || '');
+    if (!currentUser.email || !cleanPassword) {
+      const recentErr = new Error(
+        'Please enter your account password to confirm deletion.',
+      );
+      (recentErr as Error & { code?: string }).code =
+        'auth/requires-recent-login';
+      throw recentErr;
+    }
+    const cred = EmailAuthProvider.credential(currentUser.email, cleanPassword);
+    await reauthenticateWithCredential(currentUser, cred);
+    return;
+  }
+
+  const recentErr = new Error(
+    'For your security, please sign out and sign back in before deleting your account.',
+  );
+  (recentErr as Error & { code?: string }).code = 'auth/requires-recent-login';
+  throw recentErr;
+}
+
+export async function deleteStoreAccountAndData(options?: {
+  password?: string;
+}): Promise<void> {
   const currentUser = auth.currentUser;
   if (!currentUser || currentUser.isAnonymous || getStoredStaffSession()) {
     throw new Error('Owner sign-in is required to delete an account.');
@@ -7260,13 +7311,9 @@ export async function deleteStoreAccountAndData(): Promise<void> {
   const lastSignInMs = lastSignInStr ? Date.parse(lastSignInStr) : NaN;
   if (
     Number.isFinite(lastSignInMs) &&
-    Date.now() - lastSignInMs > 4.5 * 60 * 1000
+    Date.now() - lastSignInMs > 4 * 60 * 1000
   ) {
-    const recentErr = new Error(
-      'For your security, please sign out and sign back in before deleting your account.',
-    );
-    (recentErr as Error & { code?: string }).code = 'auth/requires-recent-login';
-    throw recentErr;
+    await reauthenticateOwnerUser(currentUser, options?.password);
   }
 
   const uid = currentUser.uid;
@@ -7375,7 +7422,7 @@ export async function deleteStoreAccountAndData(): Promise<void> {
     );
   }
 
-  // 6. Delete Firebase Auth account
+  // 6. Delete Firebase Auth account (auto-reauthenticating if required)
   try {
     await deleteUser(currentUser);
   } catch (err: unknown) {
@@ -7384,13 +7431,11 @@ export async function deleteStoreAccountAndData(): Promise<void> {
         ? String((err as { code: unknown }).code)
         : '';
     if (errCode === 'auth/requires-recent-login') {
-      const recentErr = new Error(
-        'For your security, please sign out and sign back in before deleting your account.',
-      );
-      (recentErr as Error & { code?: string }).code = 'auth/requires-recent-login';
-      throw recentErr;
+      await reauthenticateOwnerUser(currentUser, options?.password);
+      await deleteUser(currentUser);
+    } else {
+      throw err;
     }
-    throw err;
   }
 
   // 7. Clear local session & cached BIM storage keys
