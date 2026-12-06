@@ -10,7 +10,6 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
-  Save,
   ScanLine,
   Trash2,
   Upload,
@@ -28,13 +27,10 @@ import {
   loadExtractionRules,
 } from '../services/extractionMemoryService';
 import {
-  DEFAULT_MIN_MARKUP_PCT,
-  calculateEstMinProfit,
   formatDisplayDate,
   incrementScanUsage,
   isImmediatePaymentTerms,
-  normalizePaymentRef,
-  resolveEffectiveMarkupPercent,
+  resolveCreditDays,
   resolvePreTaxSubtotal,
   saveScannedInvoiceWithImage,
   saveSupplierSkuAlias,
@@ -80,11 +76,27 @@ function isPlaceholderInvoiceNo(val: string | undefined | null): boolean {
   return PLACEHOLDER_INVOICE_NO_SET.has(String(val || '').trim().toLowerCase());
 }
 
+function computeAutoDueDate(invoiceDateStr: string, termsStr: string): string {
+  const clean = String(invoiceDateStr || '').trim();
+  const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return '';
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const days = isImmediatePaymentTerms(termsStr)
+    ? 0
+    : (resolveCreditDays(termsStr) ?? 0);
+  const due = new Date(y, m - 1, d + days);
+  const yyyy = due.getFullYear();
+  const mm = String(due.getMonth() + 1).padStart(2, '0');
+  const dd = String(due.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 export function InvoiceUploadModal({
   file,
   ownerUid,
   defaultCurrency,
-  defaultMinMarkupPercent = DEFAULT_MIN_MARKUP_PCT,
   existingSuppliers,
   allInvoices,
   lang,
@@ -102,16 +114,16 @@ export function InvoiceUploadModal({
   const [supplier, setSupplier] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [dueDate, setDueDate] = useState('');
+  const [dueDate, setDueDate] = useState(() =>
+    computeAutoDueDate(new Date().toISOString().slice(0, 10), ''),
+  );
   const [creditTerms, setCreditTerms] = useState('');
   const [currency, setCurrency] = useState(defaultCurrency || 'JMD');
-  const [status, setStatus] = useState<'paid' | 'due' | 'overdue'>('due');
-  const [paymentConfirmationNumber, setPaymentConfirmationNumber] = useState('');
   const [items, setItems] = useState<InvoiceLineItem[]>([]);
   const originalItemsRef = useRef<InvoiceLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
+  const [creditNoteAmount, setCreditNoteAmount] = useState('0.00');
   const [total, setTotal] = useState('0');
-  const [markupOverride, setMarkupOverride] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicateMatch, setDuplicateMatch] = useState<InvoiceRecord | null>(null);
@@ -122,16 +134,15 @@ export function InvoiceUploadModal({
   );
 
   const dateInputRef = useRef<HTMLInputElement | null>(null);
-  const dueDateInputRef = useRef<HTMLInputElement | null>(null);
   const swapFileInputRef = useRef<HTMLInputElement | null>(null);
   const scanAbortRef = useRef<AbortController | null>(null);
   const hasConsumedScanQuotaRef = useRef(false);
 
   const l = translations[lang].portalLedger;
-  const cStatus =
-    lang === 'zh'
-      ? { paid: '已付', due: '待付', overdue: '已逾期' }
-      : { paid: 'Paid', due: 'Due', overdue: 'Overdue' };
+
+  useEffect(() => {
+    setDueDate(computeAutoDueDate(date, creditTerms));
+  }, [date, creditTerms]);
 
   useEffect(() => {
     setActiveFile(file);
@@ -150,18 +161,17 @@ export function InvoiceUploadModal({
   }, [priceCheckPrompt, saving]);
 
   const resetFormDefaults = () => {
+    const todayStr = new Date().toISOString().slice(0, 10);
     setSupplier('');
     setInvoiceNumber('');
-    setDate(new Date().toISOString().slice(0, 10));
-    setDueDate('');
+    setDate(todayStr);
     setCreditTerms('');
+    setDueDate(computeAutoDueDate(todayStr, ''));
     setCurrency(defaultCurrency || 'JMD');
-    setStatus('due');
-    setPaymentConfirmationNumber('');
     setItems([]);
     setTaxAmount('0');
+    setCreditNoteAmount('0.00');
     setTotal('0.00');
-    setMarkupOverride('');
   };
 
   useEffect(() => {
@@ -240,7 +250,8 @@ export function InvoiceUploadModal({
       const extracted = applyExtractionMemory(rawExtracted, rules);
       setSupplier(extracted.companyName || '');
       setInvoiceNumber(extracted.invoiceNumber || '');
-      setDate(extracted.invoiceDate || new Date().toISOString().slice(0, 10));
+      const nextDate = extracted.invoiceDate || new Date().toISOString().slice(0, 10);
+      setDate(nextDate);
       const rawTerms = String(extracted.creditTerms || '').trim();
       const normTerms = /^cod$/i.test(rawTerms)
         ? 'COD'
@@ -248,12 +259,9 @@ export function InvoiceUploadModal({
           ? 'CBD'
           : rawTerms;
       setCreditTerms(normTerms);
-      setDueDate(
-        isImmediatePaymentTerms(normTerms) ? '' : extracted.dueDate || '',
-      );
+      setDueDate(computeAutoDueDate(nextDate, normTerms));
       setCurrency(extracted.currency || defaultCurrency || 'JMD');
-      setStatus('due');
-      setPaymentConfirmationNumber('');
+      setCreditNoteAmount('0.00');
       const mappedExtracted = extracted.items.map((it) => ({
         itemCode: it.itemCode || undefined,
         nameEn: it.nameEn,
@@ -393,16 +401,25 @@ export function InvoiceUploadModal({
       }
       setActiveItemInputIdx(null);
     }
-    const cleanSupplier = supplier.trim() || 'Unknown Supplier';
-    const cleanInvoiceNo = invoiceNumber.trim() || '—';
-    const cleanDate = date.trim() || new Date().toISOString().slice(0, 10);
-    const trimmedConfirmation = normalizePaymentRef(paymentConfirmationNumber);
+    const cleanSupplier = supplier.trim();
+    const cleanInvoiceNo = invoiceNumber.trim();
+    const cleanDate = date.trim();
+    const cleanTerms = creditTerms.trim();
+    const parsedTotalNum = Number(total);
 
-    if (status === 'paid' && !trimmedConfirmation) {
+    if (
+      !cleanSupplier ||
+      !cleanInvoiceNo ||
+      !cleanDate ||
+      !cleanTerms ||
+      total.trim() === '' ||
+      !Number.isFinite(parsedTotalNum) ||
+      parsedTotalNum < 0
+    ) {
       setError(
         lang === 'zh'
-          ? '标记为已付时必须填写付款确认号。'
-          : 'Please enter a Confirmation # before marking this invoice as Paid.',
+          ? '请填写所有必填字段：供应商名称、发票号、发票日期、账期条件和发票总额。'
+          : 'Please complete all required fields: Supplier Name, Invoice #, Invoice Date, Credit Terms, and Invoice Total.',
       );
       return;
     }
@@ -477,20 +494,21 @@ export function InvoiceUploadModal({
     const computedSubtotal =
       cleanItems.length > 0 ? itemsSum : Math.max(0, parsedTotal - parsedTax);
 
-    const cleanTerms = creditTerms.trim();
     const normalizedTerms = /^cod$/i.test(cleanTerms)
       ? 'COD'
       : /^cbd$/i.test(cleanTerms)
         ? 'CBD'
         : cleanTerms;
+    const parsedCreditNote = Math.max(0, Number(creditNoteAmount) || 0);
+    const netTotal = Math.max(
+      0,
+      Number((parsedTotal - parsedCreditNote).toFixed(2)),
+    );
+    const autoStatus: 'paid' | 'due' = netTotal <= 0 ? 'paid' : 'due';
+    const computedDueDate = computeAutoDueDate(cleanDate, normalizedTerms);
 
     setSaving(true);
     setError(null);
-    const parsedMarkupOverride =
-      markupOverride.trim() !== '' &&
-      Number.isFinite(Number(markupOverride))
-        ? Math.max(0, Number(markupOverride))
-        : null;
     try {
       const res = await saveScannedInvoiceWithImage(
         ownerUid,
@@ -498,19 +516,18 @@ export function InvoiceUploadModal({
           supplier: cleanSupplier,
           invoiceNumber: cleanInvoiceNo,
           date: cleanDate,
-          dueDate: isImmediatePaymentTerms(normalizedTerms) ? '' : dueDate.trim(),
+          dueDate: computedDueDate,
           creditTerms: normalizedTerms,
           currency: currency.trim().toUpperCase() || defaultCurrency || 'JMD',
-          status,
+          status: autoStatus,
           paymentConfirmationNumber:
-            status === 'paid' ? trimmedConfirmation : null,
+            autoStatus === 'paid' ? 'CREDIT-NOTE' : null,
           items: cleanItems,
           subtotal: computedSubtotal,
           taxAmount: parsedTax,
           originalTotal: parsedTotal,
-          total: parsedTotal,
-          markupPercent: parsedMarkupOverride,
-          defaultMinMarkupPercent,
+          creditNoteAmount: parsedCreditNote,
+          total: netTotal,
           scannedByActor: 'Admin',
           isDuplicate: allowDuplicate,
           hasPriceSpike,
@@ -800,6 +817,7 @@ export function InvoiceUploadModal({
                     </label>
                     <input
                       type="text"
+                      required
                       value={invoiceNumber}
                       onChange={(e) => setInvoiceNumber(e.target.value)}
                       className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
@@ -831,6 +849,7 @@ export function InvoiceUploadModal({
                       <input
                         ref={dateInputRef}
                         type="date"
+                        required
                         value={date}
                         onChange={(e) => setDate(e.target.value)}
                         className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-3.5 pr-10 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none [&::-webkit-calendar-picker-indicator]:pointer-events-none [&::-webkit-calendar-picker-indicator]:opacity-0"
@@ -855,92 +874,31 @@ export function InvoiceUploadModal({
 
                   <div>
                     <label className="block text-xs font-semibold text-[#475569]">
-                      {lang === 'zh' ? '到期日（可选）' : 'Due Date (Optional)'}
+                      {lang === 'zh' ? '到期日' : 'Due Date'}
                     </label>
-                    <div className="relative mt-1.5">
-                      <input
-                        ref={dueDateInputRef}
-                        type="date"
-                        value={dueDate}
-                        onChange={(e) => setDueDate(e.target.value)}
-                        className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-3.5 pr-10 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none [&::-webkit-calendar-picker-indicator]:pointer-events-none [&::-webkit-calendar-picker-indicator]:opacity-0"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          dueDateInputRef.current?.focus();
-                          try {
-                            dueDateInputRef.current?.showPicker?.();
-                          } catch {
-                            // Ignore unsupported showPicker
-                          }
-                        }}
-                        aria-label="Due Date"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-                      >
-                        <Calendar className="h-4 w-4" />
-                      </button>
-                    </div>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      readOnly
+                      disabled
+                      aria-label={lang === 'zh' ? '到期日' : 'Due Date'}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] px-3.5 font-mono text-sm text-[#64748B] cursor-not-allowed"
+                    />
                   </div>
 
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-[#475569]">
                       {lang === 'zh' ? '账期条件' : 'Credit Terms'}
                     </label>
                     <input
                       type="text"
+                      required
                       value={creditTerms}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setCreditTerms(val);
-                        if (isImmediatePaymentTerms(val)) {
-                          setDueDate('');
-                        }
-                      }}
-                      placeholder="COD, CBD, or 14"
+                      onChange={(e) => setCreditTerms(e.target.value)}
+                      placeholder="COD, CBD, or 30 Days"
                       className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                     />
                   </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#475569]">
-                      {l.editStatusLabel}
-                    </label>
-                    <select
-                      value={status}
-                      onChange={(e) =>
-                        setStatus(e.target.value as 'paid' | 'due' | 'overdue')
-                      }
-                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
-                    >
-                      <option value="due">{cStatus.due}</option>
-                      <option value="paid">{cStatus.paid}</option>
-                      <option value="overdue">{cStatus.overdue}</option>
-                    </select>
-                  </div>
-
-                  {status === 'paid' && (
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-[#475569]">
-                        {lang === 'zh' ? '付款确认号' : 'Confirmation #'}{' '}
-                        <span className="text-rose-600">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={paymentConfirmationNumber}
-                        onChange={(e) =>
-                          setPaymentConfirmationNumber(e.target.value)
-                        }
-                        placeholder={
-                          lang === 'zh'
-                            ? '例如 TXN-88412 或支票号 #1042'
-                            : 'e.g. TXN-88412 or Check #1042'
-                        }
-                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
-                      />
-                    </div>
-                  )}
                 </div>
 
                 {/* Line Items */}
@@ -1120,15 +1078,16 @@ export function InvoiceUploadModal({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-[#475569]">
-                        {lang === 'zh' ? '加价率 % (可选)' : 'Markup % (optional)'}
+                        {lang === 'zh'
+                          ? `贷项通知单（可选） (${currency})`
+                          : `Credit Note (Optional) (${currency})`}
                       </label>
                       <input
                         type="number"
-                        step="0.5"
+                        step="0.01"
                         min="0"
-                        placeholder={String(defaultMinMarkupPercent)}
-                        value={markupOverride}
-                        onChange={(e) => setMarkupOverride(e.target.value)}
+                        value={creditNoteAmount}
+                        onChange={(e) => setCreditNoteAmount(e.target.value)}
                         className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
                       />
                     </div>
@@ -1159,15 +1118,6 @@ export function InvoiceUploadModal({
                       parsedTotal,
                       parsedTax,
                     );
-                    const effMarkup = resolveEffectiveMarkupPercent(
-                      markupOverride.trim() !== '' ? markupOverride : null,
-                      defaultMinMarkupPercent,
-                    );
-                    const estProfit = calculateEstMinProfit(preTaxSub, effMarkup);
-                    const formattedProfit = estProfit.toLocaleString('en-US', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    });
                     return (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5 text-xs">
                         <span className="text-[#64748B]">
@@ -1179,11 +1129,6 @@ export function InvoiceUploadModal({
                               maximumFractionDigits: 2,
                             })}
                           </strong>
-                        </span>
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
-                          {lang === 'zh'
-                            ? `预计最低毛利: +${currency} ${formattedProfit} (${effMarkup}% 加价率)`
-                            : `Est. Min Profit: +${currency} ${formattedProfit} (${effMarkup}% markup)`}
                         </span>
                       </div>
                     );
@@ -1205,19 +1150,15 @@ export function InvoiceUploadModal({
                   disabled={saving}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer disabled:opacity-60"
                 >
-                  {saving ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
-                  )}
+                  {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   <span>
                     {saving
                       ? lang === 'zh'
-                        ? '正在保存与同步…'
-                        : 'Saving & Syncing…'
+                        ? '正在保存…'
+                        : 'Saving...'
                       : lang === 'zh'
-                        ? '保存并同步到账本'
-                        : 'Save & Sync Invoice'}
+                        ? '确认并保存'
+                        : 'Confirm and save'}
                   </span>
                 </button>
               </div>
