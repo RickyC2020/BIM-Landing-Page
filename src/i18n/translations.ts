@@ -637,58 +637,58 @@ export const translations: Record<Language, TranslationContent> = {
     legal: {
       eyebrow: 'Legal & Compliance',
       title: 'Privacy Policy & Terms of Service',
-      effectiveDate: 'Effective Date: November 18, 2026',
+      effectiveDate: 'Last Updated: December 6, 2026',
       privacy: {
         title: 'Privacy Policy',
         intro:
-          'BIM (Business Invoice Manager) respects the confidentiality of your business records. This Privacy Policy explains how we collect, use, and protect information when you use the BIM mobile and tablet applications and related web services.',
+          'BIM (Business Invoice Manager) respects the confidentiality of your business records. This Privacy Policy explains how we collect, use, and protect information across the BIM mobile/tablet apps (iOS & Android) and the BIM Web Portal (biminvoice.com).',
         clauses: [
           {
-            heading: '1. Information We Collect',
-            body: 'We collect account details you provide (such as your business name, email address, and optional contact number) and the business documents you choose to upload or scan, including supplier invoices, receipts, line-item pricing, credit terms, and currency/GCT figures.',
+            heading: '1. Information We Collect & Device Permissions',
+            body: 'We collect account details you provide (such as your business name, email address, and optional contact number) and the business documents you scan or upload, including supplier invoices, receipts, line-item pricing, credit terms, and currency/tax figures. On mobile devices, Camera and Photo Library permissions are used solely to capture or select invoice images for scanning. Optional Biometric App Lock (Face ID / Fingerprint) is evaluated strictly on-device by your operating system and is never transmitted to BIM servers.',
           },
           {
             heading: '2. How We Use Your Data',
-            body: 'Your data is used solely to provide BIM core functionality: OCR invoice extraction, cross-device cloud sync across iPhone, iPad, and Android phones & tablets, price-change detection, credit due-date reminders, PDF report generation, and customer support.',
+            body: 'Your data is used solely to provide BIM core functionality: OCR invoice extraction, cross-device cloud sync across iPhone, iPad, Android, and Web Portal, price-change detection, credit due-date reminders, reorder forecasts, PDF/CSV exports, and customer support.',
           },
           {
-            heading: '3. Data Storage, Security & Retention',
-            body: 'All data is encrypted in transit using TLS and encrypted at rest. We retain your invoices and images for as long as your account remains active or as needed to provide the service. You may export or request deletion of your workspace data at any time by contacting support@biminvoice.com.',
+            heading: '3. Data Storage, Local Caching & Security',
+            body: 'All data is encrypted in transit using HTTPS/TLS and encrypted at rest on Google Firebase (Firebase Authentication, Cloud Firestore, and Firebase Storage). Sensitive mobile preferences and offline caches are protected on-device using encrypted storage. We retain your invoices and images while your account remains active.',
           },
           {
             heading: '4. No Sale of Merchant Data',
-            body: 'We do not sell, rent, or trade your supplier lists, purchase prices, or invoice records to third parties, advertisers, or competitors. Third-party infrastructure providers (such as cloud storage and OCR processing) act strictly as data processors under confidentiality obligations.',
+            body: 'We do not sell, rent, or trade your supplier lists, purchase prices, or invoice records to third parties, advertisers, or competitors. Cloud storage and OCR processing providers act strictly as data processors under confidentiality obligations.',
           },
           {
             heading: '5. Cookies & Browser Storage',
-            body: 'Business Invoice Manager (BIM) uses only strictly necessary cookies and local browser storage required to operate the service: maintaining user authentication sessions via Firebase, saving interface preferences (such as language selection between EN and 中文), and securing subscription checkout and billing sessions via Paddle. BIM does not use advertising, cross-site behavioral tracking, or third-party analytics cookies.',
+            body: 'The BIM Web Portal uses only strictly necessary cookies and browser session/local storage required to authenticate admin and staff portal sessions via Firebase, remember language preferences (EN / 中文), and secure subscription checkout and billing sessions via Paddle. BIM does not use advertising or cross-site tracking cookies.',
           },
           {
-            heading: '6. Your Rights & Contact',
-            body: 'You may access, correct, export, or delete your account information at any time. For privacy inquiries or deletion requests, email support@biminvoice.com.',
+            heading: '6. Account Deletion, Billing & Contact',
+            body: 'You can access, export, or permanently delete your account and all cloud records (invoices, receipt images, supplier records, staff access codes, and profile data) directly via Settings > Delete Account & Data on both mobile and web. Active Apple App Store, Google Play, or Paddle subscriptions must be canceled separately in their respective billing portals. Contact support@biminvoice.com or WhatsApp 1-876-370-5242 with any privacy questions.',
           },
         ],
       },
       terms: {
         title: 'Terms of Service',
         intro:
-          'Business Invoice Manager ("BIM") is operated by Ricardo Campbell (St. James, Jamaica). By downloading, accessing, or using BIM, you agree to these Terms of Service on behalf of yourself and the business entity you represent.',
+          'Business Invoice Manager ("BIM") is operated by Ricardo Campbell (St. James, Jamaica). By downloading, accessing, or using BIM on mobile or Web, you agree to these Terms of Service on behalf of yourself and the business entity you represent.',
         clauses: [
           {
             heading: '1. License & Permitted Use',
-            body: 'BIM grants you a limited, non-exclusive, non-transferable license to use the application on Web, iPhone, iPad, and Android devices for managing your internal wholesale or retail invoices, receipts, and supplier workflows.',
+            body: 'BIM grants you a limited, non-exclusive, non-transferable license to use the application on Web (biminvoice.com), iPhone, iPad, and Android devices for managing your internal wholesale or retail invoices, receipts, and supplier workflows.',
           },
           {
-            heading: '2. Subscriptions, Billing & Merchant of Record',
-            body: 'Our order process is conducted by our online reseller Paddle.com. Paddle.com is the Merchant of Record for all our orders. Paddle provides all customer service inquiries and handles returns. Paid subscriptions (Shop Pro and Wholesale & Multi-Store) renew automatically on a recurring monthly or yearly cycle until canceled via the billing portal, and all purchases are subject to Paddle’s Buyer Terms (https://www.paddle.com/legal/buyer-terms).',
+            heading: '2. Subscriptions, Billing & Cancellation',
+            body: 'Paid plans (Shop Pro and Wholesale & Multi-Store) may be purchased via Apple App Store, Google Play, or our web reseller Paddle.com (Merchant of Record for web orders, subject to Paddle’s Buyer Terms at https://www.paddle.com/legal/buyer-terms). Subscriptions renew automatically until canceled through the respective billing portal (App Store, Google Play, or Paddle). Deleting your BIM account does not automatically cancel an external store subscription.',
           },
           {
             heading: '3. Accuracy of Scanned Data & Tax Compliance',
             body: 'While BIM uses automated scanning to extract line items, totals, and local tax figures, you are responsible for reviewing scanned entries before relying on them for supplier payments, accounting, or local tax filings. BIM is a workflow tool and does not provide legal or tax advice.',
           },
           {
-            heading: '4. Account Responsibility',
-            body: 'You are responsible for maintaining the security of your account login, device passcodes, and workspace credentials, as well as for all activity performed by staff granted access to your merchant account.',
+            heading: '4. Account & Staff Access Responsibility',
+            body: 'You are responsible for maintaining the security of your account login, device passcodes, Biometric App Lock, and Staff Access Codes, as well as all activity performed by staff granted access to your merchant workspace.',
           },
           {
             heading: '5. Availability & Limitation of Liability',
@@ -696,7 +696,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '6. Updates & Operator Contact',
-            body: 'We may update these Terms from time to time and will reflect the revised effective date on this page. Business Invoice Manager is operated by Ricardo Campbell (St. James, Jamaica). Support and legal inquiries may be directed to support@biminvoice.com.',
+            body: 'We may update these Terms from time to time and will reflect the revised Last Updated date on this page. Business Invoice Manager is operated by Ricardo Campbell (St. James, Jamaica). Support and legal inquiries may be directed to support@biminvoice.com or WhatsApp 1-876-370-5242.',
           },
         ],
       },
@@ -1183,58 +1183,58 @@ export const translations: Record<Language, TranslationContent> = {
     legal: {
       eyebrow: '法律与合规',
       title: '隐私政策与服务条款',
-      effectiveDate: '生效日期：2026 年 11 月 18 日',
+      effectiveDate: '最后更新日期：2026 年 12 月 6 日',
       privacy: {
         title: '隐私政策 (Privacy Policy)',
         intro:
-          'BIM（商业发票管家 / Business Invoice Manager）高度重视您的商业记录保密性。本隐私政策说明您在使用 BIM 移动及平板应用及相关网页服务时，我们如何收集、使用和保护您的信息。',
+          'BIM（商业发票管家 / Business Invoice Manager）高度重视您的商业记录保密性。本隐私政策说明您在使用 BIM 移动/平板应用（iOS 与 Android）及网页端门户（biminvoice.com）时，我们如何收集、使用和保护您的信息。',
         clauses: [
           {
-            heading: '1. 我们收集的信息',
-            body: '我们收集您主动提供的账户信息（如商户名称、电子邮箱及可选联系电话），以及您选择上传或扫描的商业单据，包括供应商发票、收据、商品单价明细、账期及币种/GCT 税额数据。',
+            heading: '1. 我们收集的信息与设备权限',
+            body: '我们收集您主动提供的账户信息（如商户名称、电子邮箱及可选联系电话），以及您扫描或上传的商业单据，包括供应商发票、收据、商品单价明细、账期及币种/税额数据。在移动端，相机和相册权限仅用于拍摄或选择发票图片进行扫描。可选的生物识别应用锁（面容 ID / 指纹）完全由您的设备操作系统在本地验证，绝不会上传至 BIM 服务器。',
           },
           {
             heading: '2. 我们如何使用您的数据',
-            body: '您的数据仅用于提供 BIM 的核心功能：OCR 发票识别提取、iPhone、iPad 以及 Android 手机和平板电脑跨设备云端同步、单价上涨检测、账期到期提醒、PDF 报表生成以及客户支持服务。',
+            body: '您的数据仅用于提供 BIM 的核心功能：OCR 发票识别提取、iPhone、iPad、Android 及网页端门户跨设备云端同步、单价上涨检测、账期到期提醒、补货预测、PDF/CSV 导出以及客户支持服务。',
           },
           {
-            heading: '3. 数据存储、安全与保留',
-            body: '所有数据均通过 TLS 加密传输并在云端加密存储。在您的账户有效期间，我们将为您保留发票记录与图像。您可随时通过 support@biminvoice.com 联系我们导出或申请删除您的工作区数据。',
+            heading: '3. 数据存储、本地缓存与安全',
+            body: '所有数据均通过 HTTPS/TLS 加密传输，并在 Google Firebase（Firebase Authentication、Cloud Firestore 与 Firebase Storage）上加密存储。移动端敏感偏好设置与离线缓存均采用设备端加密存储保护。在您的账户有效期间，我们将为您保留发票记录与图像。',
           },
           {
             heading: '4. 绝不出售商户数据',
-            body: '我们绝不会向第三方、广告商或竞争对手出售、出租或交易您的供应商名单、采购价格或发票记录。云存储与 OCR 处理等第三方基础设施提供商均受严格保密协议约束，仅作为数据处理方运作。',
+            body: '我们绝不会向第三方、广告商或竞争对手出售、出租或交易您的供应商名单、采购价格或发票记录。云存储与 OCR 处理提供商仅作为受保密义务约束的数据处理方运作。',
           },
           {
-            heading: '5. Cookie 与浏览器存储',
-            body: 'Business Invoice Manager (BIM) 仅使用运行本服务所严格必需的 Cookie 与浏览器本地存储：通过 Firebase 维持用户登录认证会话、保存界面偏好设置（如 EN 与中文之间的语言选择），以及通过 Paddle 保障订阅结账与账单会话安全。BIM 不使用任何广告 Cookie、跨站行为追踪 Cookie 或第三方分析追踪 Cookie。',
+            heading: '5. Cookie 与浏览器会话存储',
+            body: 'BIM 网页端门户仅使用运行服务所严格必需的 Cookie 与浏览器会话/本地存储，用于通过 Firebase 维持管理员与员工门户的登录认证会话、保存语言偏好（EN / 中文），以及通过 Paddle 保障订阅结账与账单会话安全。BIM 不使用广告或跨站追踪 Cookie。',
           },
           {
-            heading: '6. 您的权利与联系方式',
-            body: '您有权随时访问、更正、导出或删除您的账户信息。如有隐私相关疑问或数据删除请求，请发送邮件至 support@biminvoice.com。',
+            heading: '6. 账户删除、计费与联系方式',
+            body: '您可随时在移动端与网页端的“设置 > 删除账户与数据”中访问、导出或永久删除您的账户及所有云端记录（发票、收据图片、供应商记录、员工访问码与账户资料）。有效的 Apple App Store、Google Play 或 Paddle 订阅需在对应账单门户中单独取消。如有隐私问题，请联系 support@biminvoice.com 或 WhatsApp 1-876-370-5242。',
           },
         ],
       },
       terms: {
         title: '服务条款 (Terms of Service)',
         intro:
-          'Business Invoice Manager（“BIM”）由 Ricardo Campbell（St. James, Jamaica）运营。下载、访问或使用 BIM，即表示您代表您本人及您所代表的商业实体同意遵守本服务条款。',
+          'Business Invoice Manager（“BIM”）由 Ricardo Campbell（St. James, Jamaica）运营。在移动端或网页端下载、访问或使用 BIM，即表示您代表您本人及您所代表的商业实体同意遵守本服务条款。',
         clauses: [
           {
             heading: '1. 许可与允许的使用范围',
-            body: 'BIM 授予您有限的、非排他性的、不可转让的许可，允许您在网页端、iPhone、iPad 以及 Android 设备上使用本应用管理您内部批发或零售业务的发票、收据及供应商工作流。',
+            body: 'BIM 授予您有限的、非排他性的、不可转让的许可，允许您在网页端（biminvoice.com）、iPhone、iPad 以及 Android 设备上使用本应用管理您内部批发或零售业务的发票、收据及供应商工作流。',
           },
           {
-            heading: '2. 订阅、计费与记录商户',
-            body: '我们的订单流程由在线授权经销商 Paddle.com 处理。Paddle.com 是我们所有订单的记录商户（Merchant of Record），负责处理所有客户服务咨询及退换货。付费订阅（Shop Pro 与 Wholesale & Multi-Store）将按月度或年度周期自动续费，直至您通过账单门户取消订阅；所有购买均受 Paddle 买家条款（https://www.paddle.com/legal/buyer-terms）约束。',
+            heading: '2. 订阅、计费与取消方式',
+            body: '付费套餐（Shop Pro 与 Wholesale & Multi-Store）可通过 Apple App Store、Google Play 或网页端授权经销商 Paddle.com（网页订单的记录商户，受 Paddle 买家条款 https://www.paddle.com/legal/buyer-terms 约束）购买。订阅将自动续费，直至您通过对应的账单门户（App Store、Google Play 或 Paddle）单独取消。删除 BIM 账户不会自动取消外部应用商店或支付平台上的订阅。',
           },
           {
             heading: '3. 扫描数据准确性与税务合规责任',
             body: '尽管 BIM 采用自动识别技术提取商品明细、总额及本地税额，您在依据该数据进行供应商付款、财务记账或当地税务申报前，仍需自行核对扫描结果。BIM 是一款效率工具，不构成法律或税务建议。',
           },
           {
-            heading: '4. 账户安全责任',
-            body: '您有责任妥善保管您的登录凭据、设备锁屏密码及工作区账号，并对获授权访问您商户账户的员工所执行的所有操作负责。',
+            heading: '4. 账户与员工访问安全责任',
+            body: '您有责任妥善保管您的登录凭据、设备密码、生物识别应用锁及员工访问码，并对获授权访问您商户工作区的员工所执行的所有操作负责。',
           },
           {
             heading: '5. 服务可用性与责任限制',
@@ -1242,7 +1242,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '6. 条款更新与运营方联系方式',
-            body: '我们可能会不时更新本条款，并在本页面更新生效日期。Business Invoice Manager 由 Ricardo Campbell（St. James, Jamaica）运营。如有客服或法律相关疑问，请联系 support@biminvoice.com。',
+            body: '我们可能会不时更新本条款，并在本页面更新最后更新日期。Business Invoice Manager 由 Ricardo Campbell（St. James, Jamaica）运营。如有客服或法律相关疑问，请联系 support@biminvoice.com 或 WhatsApp 1-876-370-5242。',
           },
         ],
       },
