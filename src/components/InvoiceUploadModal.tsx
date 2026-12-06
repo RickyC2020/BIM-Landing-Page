@@ -686,11 +686,6 @@ export function InvoiceUploadModal({
                     ? '选择发票录入方式'
                     : 'How would you like to record this invoice?'}
                 </h4>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#64748B]">
-                  {lang === 'zh'
-                    ? '自动识别所有字段与明细，或直接进入表单手动输入。'
-                    : 'Automatically extract all fields and line items, or enter details manually.'}
-                </p>
               </div>
               <div className="grid w-full max-w-md gap-3 sm:grid-cols-2">
                 <button
