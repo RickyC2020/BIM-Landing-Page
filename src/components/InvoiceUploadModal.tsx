@@ -14,6 +14,8 @@ import {
   Trash2,
   Upload,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
 import {
@@ -159,6 +161,15 @@ export function InvoiceUploadModal({
   const [scanWarning, setScanWarning] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedReceiptImage | null>(null);
   const [rotation, setRotation] = useState(0);
+  const [previewZoom, setPreviewZoom] = useState(1);
+  const [previewPan, setPreviewPan] = useState({ x: 0, y: 0 });
+  const [isPanningPreview, setIsPanningPreview] = useState(false);
+  const panDragStartRef = useRef<{
+    x: number;
+    y: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
 
   const [supplier, setSupplier] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
@@ -246,6 +257,10 @@ export function InvoiceUploadModal({
     setSaving(false);
     setDuplicateMatch(null);
     setRotation(0);
+    setPreviewZoom(1);
+    setPreviewPan({ x: 0, y: 0 });
+    setIsPanningPreview(false);
+    panDragStartRef.current = null;
     resetFormDefaults();
 
     prepareReceiptImageFile(activeFile)
@@ -371,7 +386,13 @@ export function InvoiceUploadModal({
   };
 
   useEffect(() => {
-    if (!file) return;
+    if (!file) {
+      setPreviewZoom(1);
+      setPreviewPan({ x: 0, y: 0 });
+      setIsPanningPreview(false);
+      panDragStartRef.current = null;
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || saving) return;
       if (duplicateMatch) {
@@ -666,28 +687,179 @@ export function InvoiceUploadModal({
         <div className="min-h-0 flex-1 overflow-y-auto lg:grid lg:grid-cols-12 lg:overflow-hidden">
           {/* Left: Uploaded Receipt Preview */}
           <div className="flex flex-col border-b border-[#E2E8F0] bg-[#F8FAFC] p-4 lg:col-span-5 lg:min-h-0 lg:border-b-0 lg:border-r">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">
                 {lang === 'zh' ? '发票原图预览' : 'Receipt Image Preview'}
               </span>
               {prepared && (
-                <button
-                  type="button"
-                  onClick={() => setRotation((prev) => (prev + 90) % 360)}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 text-[11px] font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
-                >
-                  <RotateCw className="h-3.5 w-3.5" />
-                  <span>{l.rotate}</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex h-7 items-center rounded-lg border border-[#E2E8F0] bg-white p-0.5">
+                    <button
+                      type="button"
+                      disabled={previewZoom <= 1}
+                      onClick={() =>
+                        setPreviewZoom((prev) => {
+                          const next = Math.max(1, +(prev - 0.25).toFixed(2));
+                          if (next <= 1) setPreviewPan({ x: 0, y: 0 });
+                          return next;
+                        })
+                      }
+                      aria-label={lang === 'zh' ? '缩小' : 'Zoom out'}
+                      title={lang === 'zh' ? '缩小' : 'Zoom out'}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#475569] transition hover:bg-[#F1F5F9] hover:text-[#3B6E9C] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewZoom(1);
+                        setPreviewPan({ x: 0, y: 0 });
+                        setIsPanningPreview(false);
+                        panDragStartRef.current = null;
+                      }}
+                      title={lang === 'zh' ? '重置缩放' : 'Reset zoom'}
+                      className="min-w-[42px] px-1 text-center font-mono text-[11px] font-semibold text-[#475569] transition hover:text-[#3B6E9C] cursor-pointer"
+                    >
+                      {Math.round(previewZoom * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      disabled={previewZoom >= 3}
+                      onClick={() =>
+                        setPreviewZoom((prev) =>
+                          Math.min(3, +(prev + 0.25).toFixed(2)),
+                        )
+                      }
+                      aria-label={lang === 'zh' ? '放大' : 'Zoom in'}
+                      title={lang === 'zh' ? '放大' : 'Zoom in'}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#475569] transition hover:bg-[#F1F5F9] hover:text-[#3B6E9C] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRotation((prev) => (prev + 90) % 360)}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 text-[11px] font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" />
+                    <span>{l.rotate}</span>
+                  </button>
+                </div>
               )}
             </div>
-            <div className="flex min-h-[180px] max-h-[240px] items-center justify-center overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-3 lg:min-h-[240px] lg:max-h-none lg:flex-1">
+            <div
+              onDoubleClick={() => {
+                if (!prepared) return;
+                if (previewZoom > 1) {
+                  setPreviewZoom(1);
+                  setPreviewPan({ x: 0, y: 0 });
+                  setIsPanningPreview(false);
+                  panDragStartRef.current = null;
+                } else {
+                  setPreviewZoom(2);
+                }
+              }}
+              onWheel={(e) => {
+                if (!prepared) return;
+                e.preventDefault();
+                if (e.deltaY < 0) {
+                  setPreviewZoom((prev) =>
+                    Math.min(3, +(prev + 0.25).toFixed(2)),
+                  );
+                } else if (e.deltaY > 0) {
+                  setPreviewZoom((prev) => {
+                    const next = Math.max(1, +(prev - 0.25).toFixed(2));
+                    if (next <= 1) setPreviewPan({ x: 0, y: 0 });
+                    return next;
+                  });
+                }
+              }}
+              onMouseDown={(e) => {
+                if (!prepared || previewZoom <= 1) return;
+                e.preventDefault();
+                setIsPanningPreview(true);
+                panDragStartRef.current = {
+                  x: e.clientX,
+                  y: e.clientY,
+                  originX: previewPan.x,
+                  originY: previewPan.y,
+                };
+              }}
+              onMouseMove={(e) => {
+                if (!isPanningPreview || !panDragStartRef.current) return;
+                setPreviewPan({
+                  x:
+                    panDragStartRef.current.originX +
+                    (e.clientX - panDragStartRef.current.x),
+                  y:
+                    panDragStartRef.current.originY +
+                    (e.clientY - panDragStartRef.current.y),
+                });
+              }}
+              onMouseUp={() => {
+                setIsPanningPreview(false);
+                panDragStartRef.current = null;
+              }}
+              onMouseLeave={() => {
+                setIsPanningPreview(false);
+                panDragStartRef.current = null;
+              }}
+              onTouchStart={(e) => {
+                if (!prepared || previewZoom <= 1 || e.touches.length !== 1) return;
+                const touch = e.touches[0];
+                setIsPanningPreview(true);
+                panDragStartRef.current = {
+                  x: touch.clientX,
+                  y: touch.clientY,
+                  originX: previewPan.x,
+                  originY: previewPan.y,
+                };
+              }}
+              onTouchMove={(e) => {
+                if (
+                  !isPanningPreview ||
+                  !panDragStartRef.current ||
+                  e.touches.length !== 1
+                ) {
+                  return;
+                }
+                const touch = e.touches[0];
+                setPreviewPan({
+                  x:
+                    panDragStartRef.current.originX +
+                    (touch.clientX - panDragStartRef.current.x),
+                  y:
+                    panDragStartRef.current.originY +
+                    (touch.clientY - panDragStartRef.current.y),
+                });
+              }}
+              onTouchEnd={() => {
+                setIsPanningPreview(false);
+                panDragStartRef.current = null;
+              }}
+              className={`flex min-h-[180px] max-h-[240px] select-none items-center justify-center overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-3 lg:min-h-[240px] lg:max-h-none lg:flex-1 ${
+                previewZoom > 1
+                  ? isPanningPreview
+                    ? 'cursor-grabbing'
+                    : 'cursor-grab'
+                  : prepared
+                    ? 'cursor-zoom-in'
+                    : ''
+              }`}
+            >
               {prepared ? (
                 <img
                   src={prepared.previewUrl}
                   alt={activeFile?.name || file.name}
-                  style={{ transform: `rotate(${rotation}deg)` }}
-                  className="max-h-[210px] w-auto rounded-lg object-contain transition-transform duration-150 lg:max-h-[58vh]"
+                  draggable={false}
+                  style={{
+                    transform: `translate(${previewPan.x}px, ${previewPan.y}px) scale(${previewZoom}) rotate(${rotation}deg)`,
+                  }}
+                  className={`max-h-[210px] w-auto rounded-lg object-contain lg:max-h-[58vh] ${
+                    isPanningPreview ? '' : 'transition-transform duration-150'
+                  }`}
                 />
               ) : (
                 <Loader2 className="h-6 w-6 animate-spin text-[#3B6E9C]" />
