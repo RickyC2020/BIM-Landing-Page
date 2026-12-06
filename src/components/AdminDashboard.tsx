@@ -410,10 +410,10 @@ export function AdminDashboard({
   const [confirmRevokeCode, setConfirmRevokeCode] = useState<StaffCodeRecord | null>(null);
   const [deleteAccountModalOpen, setDeleteAccountModalOpen] = useState(false);
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
-  const [deleteAccountPassword, setDeleteAccountPassword] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
   const [deleteAccountNeedsReauth, setDeleteAccountNeedsReauth] = useState(false);
+  const [deleteAccountReauthPassword, setDeleteAccountReauthPassword] = useState('');
   const [linkingApple, setLinkingApple] = useState(false);
   const [appleLinked, setAppleLinked] = useState(false);
   const [dismissedAppleLinkBanner, setDismissedAppleLinkBanner] = useState(false);
@@ -1039,12 +1039,6 @@ export function AdminDashboard({
   ]);
 
   const isOwnerAdmin = !user?.isAnonymous && !getStoredStaffSession();
-  const ownerProviderIds = (user?.providerData || [])
-    .map((p) => p?.providerId)
-    .filter(Boolean);
-  const isPasswordOnlyAccount =
-    ownerProviderIds.length > 0 &&
-    ownerProviderIds.every((id) => id === 'password');
 
   const handleConfirmDeleteAccount = async () => {
     if (
@@ -1059,9 +1053,12 @@ export function AdminDashboard({
     setDeleteAccountNeedsReauth(false);
     try {
       await deleteStoreAccountAndData(
-        deleteAccountPassword ? { password: deleteAccountPassword } : undefined,
+        deleteAccountReauthPassword
+          ? { password: deleteAccountReauthPassword }
+          : undefined,
       );
       setDeleteAccountModalOpen(false);
+      setDeleteAccountReauthPassword('');
       onCloseProfileModal();
       onBackToLanding();
     } catch (err) {
@@ -1073,27 +1070,20 @@ export function AdminDashboard({
       if (
         code.includes('requires-recent-login') ||
         msg.toLowerCase().includes('sign out and sign back in') ||
-        msg.toLowerCase().includes('account password')
+        msg.toLowerCase().includes('verify your sign-in')
       ) {
         setDeleteAccountNeedsReauth(true);
-        setDeleteAccountError(
-          isPasswordOnlyAccount
-            ? lang === 'zh'
-              ? '出于安全原因，请输入您的账户密码以确认删除。'
-              : 'For your security, please enter your account password to confirm deletion.'
-            : lang === 'zh'
-              ? '出于安全原因，请完成弹窗重新验证，或退出后重新登录再试。'
-              : 'For your security, please complete the re-authentication prompt or sign out and sign back in before deleting your account.',
+        const hasPasswordProvider = Boolean(
+          user?.providerData?.some((p) => p?.providerId === 'password'),
         );
-      } else if (
-        code.includes('wrong-password') ||
-        code.includes('invalid-credential')
-      ) {
-        setDeleteAccountNeedsReauth(true);
         setDeleteAccountError(
-          lang === 'zh'
-            ? '密码错误，请重新输入后再试。'
-            : 'Incorrect password. Please check your password and try again.',
+          hasPasswordProvider
+            ? lang === 'zh'
+              ? '出于安全原因，请输入您的登录密码以重新验证身份，或退出后重新登录。'
+              : 'For your security, enter your account password below to verify your identity, or sign out and sign back in.'
+            : lang === 'zh'
+              ? '出于安全原因，请重新验证您的登录身份（Google 或 Apple），或退出后重新登录。'
+              : 'For your security, please verify your sign-in (with Google or Apple) or sign out and sign back in before deleting your account.',
         );
       } else {
         setDeleteAccountError(
@@ -3527,9 +3517,9 @@ export function AdminDashboard({
                       type="button"
                       onClick={() => {
                         setDeleteAccountConfirmText('');
-                        setDeleteAccountPassword('');
                         setDeleteAccountError(null);
                         setDeleteAccountNeedsReauth(false);
+                        setDeleteAccountReauthPassword('');
                         setDeleteAccountModalOpen(true);
                       }}
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-rose-700 cursor-pointer"
@@ -3676,24 +3666,29 @@ export function AdminDashboard({
               />
             </div>
 
-            {isPasswordOnlyAccount && deleteAccountNeedsReauth && (
-              <div className="mt-3">
-                <label className="block text-xs font-semibold text-[#475569]">
-                  {lang === 'zh'
-                    ? '请输入您的账户密码以完成验证：'
-                    : 'Enter your account password to re-authenticate:'}
-                </label>
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  disabled={deletingAccount}
-                  value={deleteAccountPassword}
-                  onChange={(e) => setDeleteAccountPassword(e.target.value)}
-                  placeholder={lang === 'zh' ? '账户密码' : 'Account password'}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-sm text-[#0F172A] focus:border-rose-500 focus:bg-white focus:outline-none"
-                />
-              </div>
-            )}
+            {deleteAccountNeedsReauth &&
+              Boolean(
+                user?.providerData?.some((p) => p?.providerId === 'password'),
+              ) && (
+                <div className="mt-3">
+                  <label className="block text-xs font-semibold text-[#475569]">
+                    {lang === 'zh'
+                      ? '输入当前密码以重新验证：'
+                      : 'Enter current password to re-authenticate:'}
+                  </label>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    disabled={deletingAccount}
+                    value={deleteAccountReauthPassword}
+                    onChange={(e) =>
+                      setDeleteAccountReauthPassword(e.target.value)
+                    }
+                    placeholder="••••••••"
+                    className="mt-1.5 h-10 w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-sm text-[#0F172A] focus:border-rose-500 focus:bg-white focus:outline-none"
+                  />
+                </div>
+              )}
 
             {deleteAccountError && (
               <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">

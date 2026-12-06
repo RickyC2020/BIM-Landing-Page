@@ -2,8 +2,8 @@ import {
   EmailAuthProvider,
   GoogleAuthProvider,
   OAuthProvider,
+  type User,
   createUserWithEmailAndPassword,
-  deleteUser,
   linkWithPopup,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
@@ -11,7 +11,6 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
-  type User,
 } from 'firebase/auth';
 import {
   extractPackSizeToken,
@@ -47,11 +46,11 @@ import {
 import {
   deleteObject,
   getDownloadURL,
-  listAll,
   ref,
   uploadBytes,
 } from 'firebase/storage';
-import { auth, db, storage } from '../firebase';
+import { httpsCallable } from 'firebase/functions';
+import { auth, db, functions, storage } from '../firebase';
 
 export type PlanTier = 'starter' | 'pro' | 'wholesale';
 
@@ -7254,19 +7253,35 @@ export function downloadPdfStatement(
   win.print();
 }
 
-async function reauthenticateOwnerUser(
+function buildRequiresRecentLoginError(): Error & { code?: string } {
+  const recentErr = new Error(
+    'For your security, please verify your sign-in before deleting your account.',
+  ) as Error & { code?: string };
+  recentErr.code = 'auth/requires-recent-login';
+  return recentErr;
+}
+
+async function reauthenticateOwnerForDeletion(
   currentUser: User,
   password?: string,
-): Promise<void> {
+): Promise<boolean> {
   const providerIds = (currentUser.providerData || [])
     .map((p) => p?.providerId)
     .filter(Boolean);
+
+  if (password && currentUser.email) {
+    const cred = EmailAuthProvider.credential(currentUser.email, password);
+    await reauthenticateWithCredential(currentUser, cred);
+    await currentUser.getIdToken(true);
+    return true;
+  }
 
   if (providerIds.includes('google.com')) {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     await reauthenticateWithPopup(currentUser, provider);
-    return;
+    await currentUser.getIdToken(true);
+    return true;
   }
 
   if (providerIds.includes('apple.com')) {
@@ -7274,29 +7289,11 @@ async function reauthenticateOwnerUser(
     provider.addScope('email');
     provider.addScope('name');
     await reauthenticateWithPopup(currentUser, provider);
-    return;
+    await currentUser.getIdToken(true);
+    return true;
   }
 
-  if (providerIds.includes('password')) {
-    const cleanPassword = String(password || '');
-    if (!currentUser.email || !cleanPassword) {
-      const recentErr = new Error(
-        'Please enter your account password to confirm deletion.',
-      );
-      (recentErr as Error & { code?: string }).code =
-        'auth/requires-recent-login';
-      throw recentErr;
-    }
-    const cred = EmailAuthProvider.credential(currentUser.email, cleanPassword);
-    await reauthenticateWithCredential(currentUser, cred);
-    return;
-  }
-
-  const recentErr = new Error(
-    'For your security, please sign out and sign back in before deleting your account.',
-  );
-  (recentErr as Error & { code?: string }).code = 'auth/requires-recent-login';
-  throw recentErr;
+  return false;
 }
 
 export async function deleteStoreAccountAndData(options?: {
@@ -7307,138 +7304,81 @@ export async function deleteStoreAccountAndData(options?: {
     throw new Error('Owner sign-in is required to delete an account.');
   }
 
-  const lastSignInStr = currentUser.metadata?.lastSignInTime;
-  const lastSignInMs = lastSignInStr ? Date.parse(lastSignInStr) : NaN;
-  if (
-    Number.isFinite(lastSignInMs) &&
-    Date.now() - lastSignInMs > 4 * 60 * 1000
-  ) {
-    await reauthenticateOwnerUser(currentUser, options?.password);
+  const password = options?.password ? String(options.password) : undefined;
+  let reauthenticated = false;
+
+  // Check token auth_time (must be <= 5 minutes for deleteUserAccount)
+  let isAuthStale = false;
+  try {
+    const tokenResult = await currentUser.getIdTokenResult();
+    const authTimeSec = tokenResult.authTime
+      ? Math.floor(Date.parse(tokenResult.authTime) / 1000)
+      : NaN;
+    if (
+      Number.isFinite(authTimeSec) &&
+      Math.floor(Date.now() / 1000) - authTimeSec > 270
+    ) {
+      isAuthStale = true;
+    }
+  } catch {
+    const lastSignInStr = currentUser.metadata?.lastSignInTime;
+    const lastSignInMs = lastSignInStr ? Date.parse(lastSignInStr) : NaN;
+    if (
+      Number.isFinite(lastSignInMs) &&
+      Date.now() - lastSignInMs > 4.5 * 60 * 1000
+    ) {
+      isAuthStale = true;
+    }
   }
 
-  const uid = currentUser.uid;
-  teardownActiveListeners();
-
-  const deleteDocRefsInBatches = async (
-    refs: Array<ReturnType<typeof doc>>,
-  ): Promise<void> => {
-    for (let i = 0; i < refs.length; i += 400) {
-      const chunk = refs.slice(i, i + 400);
-      const batch = writeBatch(db);
-      chunk.forEach((r) => batch.delete(r));
-      await batch.commit();
-    }
-  };
-
-  const storagePaths = new Set<string>();
-
-  // 1. Top-level receipts owned by this store
-  try {
-    const receiptQueries = [
-      query(collection(db, 'receipts'), where('ownerUid', '==', uid)),
-      query(collection(db, 'receipts'), where('uid', '==', uid)),
-      query(collection(db, 'receipts'), where('adminUid', '==', uid)),
-    ];
-    const receiptSnaps = await Promise.all(
-      receiptQueries.map((q) => getDocs(q).catch(() => null)),
+  if (isAuthStale || password) {
+    reauthenticated = await reauthenticateOwnerForDeletion(
+      currentUser,
+      password,
     );
-    const receiptRefMap = new Map<string, ReturnType<typeof doc>>();
-    receiptSnaps.forEach((snap) => {
-      snap?.docs.forEach((d) => {
-        receiptRefMap.set(d.id, d.ref);
-        const sp = String(d.data()?.storagePath || '').trim();
-        if (sp) storagePaths.add(sp);
-      });
-    });
-    if (receiptRefMap.size > 0) {
-      await deleteDocRefsInBatches(Array.from(receiptRefMap.values()));
-    }
-  } catch {
-    // Best-effort cleanup
-  }
-
-  // 2. Store subcollections under users/{uid}
-  const subcollections = [
-    'invoices',
-    'suppliers',
-    'staffCodes',
-    'devices',
-    'extractionRules',
-    'stats',
-  ];
-  for (const sub of subcollections) {
-    try {
-      const snap = await getDocs(collection(db, 'users', uid, sub));
-      if (!snap.empty) {
-        snap.docs.forEach((d) => {
-          const sp = String(d.data()?.storagePath || '').trim();
-          if (sp) storagePaths.add(sp);
-        });
-        await deleteDocRefsInBatches(snap.docs.map((d) => d.ref));
-      }
-    } catch {
-      // Best-effort cleanup
+    if (!reauthenticated && isAuthStale) {
+      throw buildRequiresRecentLoginError();
     }
   }
 
-  // 3. Top-level staffCodes & staffCodeIndex for this owner
-  for (const colName of ['staffCodes', 'staffCodeIndex']) {
-    try {
-      const snap = await getDocs(
-        query(collection(db, colName), where('adminUid', '==', uid)),
-      );
-      if (!snap.empty) {
-        await deleteDocRefsInBatches(snap.docs.map((d) => d.ref));
-      }
-    } catch {
-      // Best-effort cleanup
-    }
-  }
+  const deleteUserAccountCallable = httpsCallable<
+    Record<string, never>,
+    { success: boolean; uid: string }
+  >(functions, 'deleteUserAccount');
 
-  // 4. User settings document
   try {
-    await deleteDoc(doc(db, 'userSettings', uid));
-  } catch {
-    // Best-effort cleanup
-  }
-
-  // 5. Firebase Storage receipt images
-  try {
-    const folderRef = ref(storage, `receipts/${uid}`);
-    const listRes = await listAll(folderRef).catch(() => null);
-    if (listRes?.items?.length) {
-      await Promise.all(
-        listRes.items.map((itemRef) => deleteObject(itemRef).catch(() => {})),
-      );
-    }
-  } catch {
-    // Best-effort cleanup
-  }
-  if (storagePaths.size > 0) {
-    await Promise.all(
-      Array.from(storagePaths).map((sp) =>
-        deleteObject(ref(storage, sp)).catch(() => {}),
-      ),
-    );
-  }
-
-  // 6. Delete Firebase Auth account (auto-reauthenticating if required)
-  try {
-    await deleteUser(currentUser);
+    await deleteUserAccountCallable({});
   } catch (err: unknown) {
     const errCode =
       typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code: unknown }).code)
         : '';
-    if (errCode === 'auth/requires-recent-login') {
-      await reauthenticateOwnerUser(currentUser, options?.password);
-      await deleteUser(currentUser);
+    const errMsg = err instanceof Error ? err.message : '';
+    const needsRecentLogin =
+      errCode.includes('failed-precondition') ||
+      errCode.includes('requires-recent-login') ||
+      errMsg.includes('requires-recent-login');
+
+    if (needsRecentLogin && !reauthenticated) {
+      const didReauth = await reauthenticateOwnerForDeletion(
+        currentUser,
+        password,
+      );
+      if (!didReauth) {
+        throw buildRequiresRecentLoginError();
+      }
+      await deleteUserAccountCallable({});
+    } else if (needsRecentLogin) {
+      throw buildRequiresRecentLoginError();
     } else {
       throw err;
     }
   }
 
-  // 7. Clear local session & cached BIM storage keys
+  teardownActiveListeners();
+  await signOut(auth).catch(() => {});
+
+  // Clear local session & cached BIM storage keys
   clearStoredStaffSession();
   try {
     localStorage.clear();
