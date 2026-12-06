@@ -2230,38 +2230,6 @@ export function AdminDashboard({
                   </p>
                 )}
               </div>
-
-              {isOwnerAdmin && (
-                <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50/50 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="max-w-xl">
-                      <h3 className="text-sm font-bold text-rose-900">
-                        {lang === 'zh' ? '隐私与数据控制' : 'Privacy & Data Control'}
-                      </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-rose-800/80">
-                        {lang === 'zh'
-                          ? '永久删除您的账户及所有云端同步的发票、原图、供应商记录与员工访问码。'
-                          : 'Permanently delete your account and all cloud-synced invoices, receipt images, supplier records, and staff access codes.'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeleteAccountConfirmText('');
-                        setDeleteAccountError(null);
-                        setDeleteAccountNeedsReauth(false);
-                        setDeleteAccountModalOpen(true);
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-rose-700 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>
-                        {lang === 'zh' ? '删除账户与数据' : 'Delete Account & Data'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
 
             <div className="shrink-0">
@@ -3042,38 +3010,6 @@ export function AdminDashboard({
                   </div>
                 )}
               </div>
-
-              {isOwnerAdmin && (
-                <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50/50 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="max-w-xl">
-                      <h3 className="text-sm font-bold text-rose-900">
-                        {lang === 'zh' ? '隐私与数据控制' : 'Privacy & Data Control'}
-                      </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-rose-800/80">
-                        {lang === 'zh'
-                          ? '永久删除您的账户及所有云端同步的发票、原图、供应商记录与员工访问码。'
-                          : 'Permanently delete your account and all cloud-synced invoices, receipt images, supplier records, and staff access codes.'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeleteAccountConfirmText('');
-                        setDeleteAccountError(null);
-                        setDeleteAccountNeedsReauth(false);
-                        setDeleteAccountModalOpen(true);
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-rose-700 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>
-                        {lang === 'zh' ? '删除账户与数据' : 'Delete Account & Data'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         )}
