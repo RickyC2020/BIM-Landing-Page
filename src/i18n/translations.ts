@@ -135,9 +135,6 @@ export interface TranslationContent {
     emailLabel: string;
     emailValue: string;
     emailNote: string;
-    whatsappLabel: string;
-    whatsappValue: string;
-    whatsappNote: string;
     hoursLabel: string;
     hoursValue: string;
     faqTitle: string;
@@ -629,9 +626,6 @@ export const translations: Record<Language, TranslationContent> = {
       emailLabel: 'Email Support',
       emailValue: 'support@biminvoice.com',
       emailNote: 'We usually reply within 1 business day',
-      whatsappLabel: 'Merchant Onboarding & Help',
-      whatsappValue: '1 (876) 370-5242',
-      whatsappNote: 'Mon – Fri · Priority assistance for store admins & teams',
       hoursLabel: 'Support Hours',
       hoursValue: 'Mon – Fri · 9:00 AM – 5:00 PM EST',
       faqTitle: 'Common Questions',
@@ -729,7 +723,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '6. Account Deletion, Billing & Contact',
-            body: 'You can access, export, or permanently delete your account and all cloud records (invoices, receipt images, supplier records, staff access codes, and profile data) directly via Settings > Delete Account & Data on both mobile and web. Active Apple App Store, Google Play, or Paddle subscriptions must be canceled separately in their respective billing portals. Contact support@biminvoice.com or WhatsApp 1-876-370-5242 with any privacy questions.',
+            body: 'You can access, export, or permanently delete your account and all cloud records (invoices, receipt images, supplier records, staff access codes, and profile data) directly via Settings > Delete Account & Data on both mobile and web. Active Apple App Store, Google Play, or Paddle subscriptions must be canceled separately in their respective billing portals. Contact support@biminvoice.com with any privacy questions.',
           },
         ],
       },
@@ -1249,9 +1243,6 @@ export const translations: Record<Language, TranslationContent> = {
       emailLabel: '电子邮件支持',
       emailValue: 'support@biminvoice.com',
       emailNote: '通常在 1 个工作日内回复',
-      whatsappLabel: '门店配置与客服支持',
-      whatsappValue: '1 (876) 370-5242',
-      whatsappNote: '周一至周五 · 为店主与团队提供优先协助',
       hoursLabel: '服务时间',
       hoursValue: '周一至周五 · 9:00 AM – 5:00 PM EST',
       faqTitle: '常见问题',
@@ -1349,7 +1340,7 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '6. 账户删除、计费与联系方式',
-            body: '您可随时在移动端与网页端的“设置 > 删除账户与数据”中访问、导出或永久删除您的账户及所有云端记录（发票、收据图片、供应商记录、员工访问码与账户资料）。有效的 Apple App Store、Google Play 或 Paddle 订阅需在对应账单门户中单独取消。如有隐私问题，请联系 support@biminvoice.com 或 WhatsApp 1-876-370-5242。',
+            body: '您可随时在移动端与网页端的“设置 > 删除账户与数据”中访问、导出或永久删除您的账户及所有云端记录（发票、收据图片、供应商记录、员工访问码与账户资料）。有效的 Apple App Store、Google Play 或 Paddle 订阅需在对应账单门户中单独取消。如有隐私问题，请联系 support@biminvoice.com。',
           },
         ],
       },

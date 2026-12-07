@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
-import { ArrowRight, Clock3, FileText, Globe, Mail, MessageCircle, ShieldCheck, Smartphone, X } from 'lucide-react';
+import { ArrowRight, Clock3, FileText, Globe, Mail, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { auth, db } from './firebase';
 import {
   clearStoredStaffSession,
@@ -31,6 +31,7 @@ import { RefundPolicyPage } from './components/RefundPolicyPage';
 import { ComingSoonPage } from './components/ComingSoonPage';
 import { InvoiceComparisonSlider } from './components/InvoiceComparisonSlider';
 import { SupportFaqSection } from './components/SupportFaqSection';
+import { SupportContactForm } from './components/SupportContactForm';
 import type { AuthMode } from './components/EarlyAccessModal';
 const EarlyAccessModal = lazy(() =>
   import('./components/EarlyAccessModal').then((m) => ({
@@ -843,7 +844,12 @@ export function App() {
               onSelectPlan={handleSelectPricingPlan}
               onManageBilling={handleManageBilling}
             />
-            <SupportFaqSection t={t} />
+            <SupportFaqSection
+              t={t}
+              lang={lang}
+              storeName={storeName || authUser?.displayName || ''}
+              userEmail={authUser?.email || ''}
+            />
           </>
         )}
       </main>
@@ -1036,7 +1042,7 @@ export function App() {
           onClick={() => setSupportModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
@@ -1070,24 +1076,6 @@ export function App() {
                 </div>
               </a>
 
-              <a
-                href="https://wa.me/18763705242"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-start gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 transition hover:border-[#3B6E9C]/40"
-              >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700">
-                  <MessageCircle className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[#64748B]">{t.support.whatsappLabel}</p>
-                  <p className="mt-0.5 text-sm font-semibold text-[#0F172A]">
-                    {t.support.whatsappValue}
-                  </p>
-                  <p className="mt-0.5 text-xs text-[#64748B]">{t.support.whatsappNote}</p>
-                </div>
-              </a>
-
               <div className="flex items-start gap-3 rounded-xl border border-[#E2E8F0] bg-white p-3.5">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F1F5F9] text-[#475569]">
                   <Clock3 className="h-4 w-4" />
@@ -1099,6 +1087,13 @@ export function App() {
                   </p>
                 </div>
               </div>
+
+              <SupportContactForm
+                lang={lang}
+                defaultName={storeName || authUser?.displayName || ''}
+                defaultEmail={authUser?.email || ''}
+                compact
+              />
             </div>
 
             <div className="mt-5 flex justify-end">

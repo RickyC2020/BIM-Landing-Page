@@ -1,13 +1,22 @@
 import { useState } from 'react';
-import { ChevronDown, Clock3, Mail, MessageCircle } from 'lucide-react';
-import type { TranslationContent } from '../i18n/translations';
+import { ChevronDown, Clock3, Mail } from 'lucide-react';
+import type { Language, TranslationContent } from '../i18n/translations';
 import { useScrollReveal } from '../hooks/useScrollReveal';
+import { SupportContactForm } from './SupportContactForm';
 
 interface SupportFaqSectionProps {
   t: TranslationContent;
+  lang: Language;
+  storeName?: string;
+  userEmail?: string;
 }
 
-export function SupportFaqSection({ t }: SupportFaqSectionProps) {
+export function SupportFaqSection({
+  t,
+  lang,
+  storeName = '',
+  userEmail = '',
+}: SupportFaqSectionProps) {
   const [openFaqId, setOpenFaqId] = useState<string>(t.support.faqs[0]?.id ?? 'sync');
   const { ref, isVisible } = useScrollReveal<HTMLDivElement>(0.15);
 
@@ -53,25 +62,6 @@ export function SupportFaqSection({ t }: SupportFaqSectionProps) {
                   </div>
                 </a>
 
-                {/* Onboarding & Support Card */}
-                <a
-                  href="https://wa.me/18763705242"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-start gap-3.5 rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#3B6E9C]/40 hover:shadow-xs"
-                >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <MessageCircle className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-[#64748B]">{t.support.whatsappLabel}</p>
-                    <p className="mt-0.5 break-words font-mono text-sm font-semibold text-[#0F172A]">
-                      {t.support.whatsappValue}
-                    </p>
-                    <p className="mt-0.5 break-words text-xs text-[#64748B]">{t.support.whatsappNote}</p>
-                  </div>
-                </a>
-
                 {/* Hours */}
                 <div className="flex items-start gap-3.5 rounded-xl border border-[#E2E8F0] bg-white/80 p-4">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#F1F5F9] text-[#475569]">
@@ -84,6 +74,13 @@ export function SupportFaqSection({ t }: SupportFaqSectionProps) {
                     </p>
                   </div>
                 </div>
+
+                <SupportContactForm
+                  lang={lang}
+                  defaultName={storeName}
+                  defaultEmail={userEmail}
+                  compact
+                />
               </div>
             </div>
           </div>
