@@ -192,21 +192,27 @@ export function Navbar({
                   className="inline-block h-[30px] min-w-[116px] animate-pulse rounded-full border border-[#BAE6FD]/60 bg-[#E0F2FE]/70"
                 />
               ) : (
-                <button
-                  type="button"
-                  onClick={onOpenDashboard}
-                  title={lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
-                  className="inline-flex min-w-[112px] max-w-[210px] items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[#2F5A82]/25 bg-[#3B6E9C] px-4 py-2 text-xs font-bold text-white shadow-sm shadow-[#3B6E9C]/25 transition-all duration-200 hover:-translate-y-px hover:bg-[#2F5A82] hover:shadow-md cursor-pointer"
-                >
+                <span className="relative inline-flex max-w-[220px] overflow-hidden rounded-full p-[1.5px] shadow-sm">
                   <span
                     aria-hidden="true"
-                    className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 ring-2 ring-emerald-400/30"
+                    className="portal-pill-ring pointer-events-none absolute inset-[-1000%] animate-[spin_4s_linear_infinite] motion-reduce:animate-none"
                   />
-                  <span className="truncate">
-                    {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
-                  </span>
-                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-90" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={onOpenDashboard}
+                    title={lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
+                    className="relative z-10 inline-flex min-w-[108px] max-w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-sky-50 px-3.5 py-1.5 text-xs font-semibold text-[#1E4872] transition-colors hover:bg-blue-100/90 cursor-pointer"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 ring-2 ring-emerald-500/25"
+                    />
+                    <span className="truncate">
+                      {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
+                    </span>
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#1E4872]/80" />
+                  </button>
+                </span>
               )
             ) : (
               <button
@@ -302,29 +308,35 @@ export function Navbar({
                 ))}
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   {isAuthenticated ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileOpen(false);
-                        onOpenDashboard?.();
-                      }}
-                      className="col-span-2 inline-flex items-center justify-center gap-2 truncate rounded-xl bg-[#3B6E9C] px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-[#3B6E9C]/25 hover:bg-[#2F5A82] cursor-pointer"
-                    >
-                      {!storeName && profileLoading ? (
-                        <span className="inline-block h-3.5 w-20 animate-pulse rounded bg-white/40 align-middle" />
-                      ) : (
-                        <>
-                          <span
-                            aria-hidden="true"
-                            className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 ring-2 ring-emerald-400/30"
-                          />
-                          <span className="truncate">
-                            {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
-                          </span>
-                          <ArrowUpRight className="h-4 w-4 shrink-0 opacity-90" />
-                        </>
-                      )}
-                    </button>
+                    <span className="relative col-span-2 inline-flex w-full overflow-hidden rounded-full p-[1.5px] shadow-sm">
+                      <span
+                        aria-hidden="true"
+                        className="portal-pill-ring pointer-events-none absolute inset-[-1000%] animate-[spin_4s_linear_infinite] motion-reduce:animate-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileOpen(false);
+                          onOpenDashboard?.();
+                        }}
+                        className="relative z-10 inline-flex w-full items-center justify-center gap-2 truncate rounded-full bg-sky-50 px-4 py-2.5 text-sm font-semibold text-[#1E4872] transition-colors hover:bg-blue-100/90 cursor-pointer"
+                      >
+                        {!storeName && profileLoading ? (
+                          <span className="inline-block h-3.5 w-20 animate-pulse rounded bg-[#1E4872]/20 align-middle" />
+                        ) : (
+                          <>
+                            <span
+                              aria-hidden="true"
+                              className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 ring-2 ring-emerald-500/25"
+                            />
+                            <span className="truncate">
+                              {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
+                            </span>
+                            <ArrowUpRight className="h-4 w-4 shrink-0 text-[#1E4872]/80" />
+                          </>
+                        )}
+                      </button>
+                    </span>
                   ) : (
                     <button
                       type="button"

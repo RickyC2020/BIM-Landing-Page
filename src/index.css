@@ -122,3 +122,16 @@
   mask-composite: exclude;
   padding: 2px;
 }
+
+/* Rotating multicolour conic gradient ring for signed-in portal pill */
+.portal-pill-ring {
+  background: conic-gradient(
+    from 0deg,
+    #2563eb,
+    #06b6d4,
+    #10b981,
+    #6366f1,
+    #f59e0b,
+    #2563eb
+  );
+}
