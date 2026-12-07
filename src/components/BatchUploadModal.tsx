@@ -58,6 +58,7 @@ export interface BatchUploadModalProps {
 }
 
 type BatchItemStatus =
+  | 'staged'
   | 'queued'
   | 'scanning'
   | 'ready'
@@ -169,7 +170,7 @@ function createEmptyQueueItem(file: File, defaultCurrency: string, idx: number):
   return {
     id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
     file,
-    status: 'queued',
+    status: 'staged',
     prepared: null,
     rotation: 0,
     errorMsg: null,
@@ -209,6 +210,7 @@ export function BatchUploadModal({
   const l = translations[lang].portalLedger;
 
   const [queue, setQueue] = useState<BatchQueueItem[]>([]);
+  const [phase, setPhase] = useState<'staging' | 'review'>('staging');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isProcessingQueue, setIsProcessingQueue] = useState(false);
   const [isSavingAll, setIsSavingAll] = useState(false);
@@ -223,6 +225,7 @@ export function BatchUploadModal({
   } | null>(null);
 
   const addFilesInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const scansRemainingRef = useRef(remainingScans);
@@ -491,7 +494,39 @@ export function BatchUploadModal({
     ],
   );
 
-  // Initialize queue when files prop changes
+  const prepareStagedPreviews = useCallback(async (itemsToPrep: BatchQueueItem[]) => {
+    for (const item of itemsToPrep) {
+      if (!mountedRef.current || item.prepared) continue;
+      try {
+        const prep = await prepareReceiptImageFile(item.file);
+        if (!mountedRef.current) {
+          URL.revokeObjectURL(prep.previewUrl);
+          return;
+        }
+        setQueue((prev) =>
+          prev.map((it) => (it.id === item.id ? { ...it, prepared: prep } : it)),
+        );
+      } catch {
+        if (!mountedRef.current) return;
+        setQueue((prev) =>
+          prev.map((it) =>
+            it.id === item.id
+              ? {
+                  ...it,
+                  status: 'failed',
+                  errorMsg:
+                    lang === 'zh'
+                      ? '无法读取文件，请检查格式。'
+                      : 'Could not read file.',
+                }
+              : it,
+          ),
+        );
+      }
+    }
+  }, [lang]);
+
+  // Initialize queue in staging phase when files prop changes (no immediate OCR)
   useEffect(() => {
     if (!files || files.length === 0) return;
     const initial = files.map((f, idx) =>
@@ -499,12 +534,32 @@ export function BatchUploadModal({
     );
     queueRef.current = initial;
     setQueue(initial);
+    setPhase('staging');
     setSelectedId(initial[0]?.id ?? null);
     setGlobalError(null);
     setPriceCheckPrompt(null);
-    void processQueuedItems();
+    void prepareStagedPreviews(initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files]);
+
+  const handleStartBatchAutoScan = () => {
+    const updated = queueRef.current.map((it) =>
+      it.status === 'staged' ? { ...it, status: 'queued' as const } : it,
+    );
+    queueRef.current = updated;
+    setQueue(updated);
+    setPhase('review');
+    void processQueuedItems();
+  };
+
+  const handleStartBatchManualEntry = () => {
+    const updated = queueRef.current.map((it) =>
+      it.status === 'staged' ? { ...it, status: 'ready' as const } : it,
+    );
+    queueRef.current = updated;
+    setQueue(updated);
+    setPhase('review');
+  };
 
   const selectedItem = useMemo(
     () => queue.find((it) => it.id === selectedId) ?? queue[0] ?? null,
@@ -575,9 +630,10 @@ export function BatchUploadModal({
 
   const handleAddFiles = (newFiles: File[]) => {
     if (newFiles.length === 0) return;
-    const added = newFiles.map((f, idx) =>
-      createEmptyQueueItem(f, defaultCurrency || 'JMD', queue.length + idx),
-    );
+    const added = newFiles.map((f, idx) => {
+      const item = createEmptyQueueItem(f, defaultCurrency || 'JMD', queue.length + idx);
+      return phase === 'staging' ? item : { ...item, status: 'queued' as const };
+    });
     const addedIds = new Set(added.map((a) => a.id));
     setQueue((prev) => {
       const next = [...prev, ...added];
@@ -587,7 +643,59 @@ export function BatchUploadModal({
     if (!selectedId && added[0]) {
       setSelectedId(added[0].id);
     }
-    void processQueuedItems(addedIds);
+    if (phase === 'staging') {
+      void prepareStagedPreviews(added);
+    } else {
+      void processQueuedItems(addedIds);
+    }
+  };
+
+  const handleReplaceSelectedFile = async (nextFile: File) => {
+    if (!selectedItem) return;
+    const targetId = selectedItem.id;
+    if (selectedItem.prepared?.previewUrl) {
+      URL.revokeObjectURL(selectedItem.prepared.previewUrl);
+    }
+    setQueue((prev) =>
+      prev.map((it) =>
+        it.id === targetId
+          ? {
+              ...it,
+              file: nextFile,
+              prepared: null,
+              rotation: 0,
+              status: phase === 'staging' ? 'staged' : 'queued',
+              errorMsg: null,
+            }
+          : it,
+      ),
+    );
+    try {
+      const prep = await prepareReceiptImageFile(nextFile);
+      if (!mountedRef.current) {
+        URL.revokeObjectURL(prep.previewUrl);
+        return;
+      }
+      setQueue((prev) =>
+        prev.map((it) => (it.id === targetId ? { ...it, prepared: prep } : it)),
+      );
+    } catch {
+      if (!mountedRef.current) return;
+      setQueue((prev) =>
+        prev.map((it) =>
+          it.id === targetId
+            ? {
+                ...it,
+                status: 'failed',
+                errorMsg:
+                  lang === 'zh'
+                    ? '无法读取文件，请检查格式。'
+                    : 'Could not read file.',
+              }
+            : it,
+        ),
+      );
+    }
   };
 
   const handleRemoveItem = (id: string) => {
@@ -858,32 +966,34 @@ export function BatchUploadModal({
               <span>{b.addMoreFiles}</span>
             </button>
 
-            <button
-              type="button"
-              disabled={isSavingAll || readyItems.length === 0}
-              onClick={() => void executeSaveAllReady(false)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isSavingAll ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>
-                    {saveProgress
-                      ? b.savingProgress
-                          .replace('{current}', String(saveProgress.current))
-                          .replace('{total}', String(saveProgress.total))
-                      : l.saveChangesBtn}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>
-                    {b.saveAllReady.replace('{count}', String(readyItems.length))}
-                  </span>
-                </>
-              )}
-            </button>
+            {phase === 'review' && (
+              <button
+                type="button"
+                disabled={isSavingAll || readyItems.length === 0}
+                onClick={() => void executeSaveAllReady(false)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isSavingAll ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>
+                      {saveProgress
+                        ? b.savingProgress
+                            .replace('{current}', String(saveProgress.current))
+                            .replace('{total}', String(saveProgress.total))
+                        : l.saveChangesBtn}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>
+                      {b.saveAllReady.replace('{count}', String(readyItems.length))}
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
 
             <button
               type="button"
@@ -929,17 +1039,19 @@ export function BatchUploadModal({
               {queue.map((item) => {
                 const isSelected = selectedItem?.id === item.id;
                 const statusBadge =
-                  item.status === 'scanning'
-                    ? { label: b.statusScanning, cls: 'bg-[#F0F9FF] text-[#1C608C] border-[#BAE6FD]' }
-                    : item.status === 'ready'
-                      ? { label: b.statusReady, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
-                      : item.status === 'saved'
-                        ? { label: b.statusSaved, cls: 'bg-slate-100 text-slate-700 border-slate-300' }
-                        : item.status === 'quota_paused'
-                          ? { label: b.statusQuotaPaused, cls: 'bg-amber-50 text-amber-800 border-amber-200' }
-                          : item.status === 'failed'
-                            ? { label: b.statusFailed, cls: 'bg-rose-50 text-rose-700 border-rose-200' }
-                            : { label: b.statusQueued, cls: 'bg-slate-100 text-slate-600 border-slate-200' };
+                  item.status === 'staged'
+                    ? { label: b.statusStaged, cls: 'bg-[#F0F9FF] text-[#1C608C] border-[#BAE6FD]' }
+                    : item.status === 'scanning'
+                      ? { label: b.statusScanning, cls: 'bg-[#F0F9FF] text-[#1C608C] border-[#BAE6FD]' }
+                      : item.status === 'ready'
+                        ? { label: b.statusReady, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+                        : item.status === 'saved'
+                          ? { label: b.statusSaved, cls: 'bg-slate-100 text-slate-700 border-slate-300' }
+                          : item.status === 'quota_paused'
+                            ? { label: b.statusQuotaPaused, cls: 'bg-amber-50 text-amber-800 border-amber-200' }
+                            : item.status === 'failed'
+                              ? { label: b.statusFailed, cls: 'bg-rose-50 text-rose-700 border-rose-200' }
+                              : { label: b.statusQueued, cls: 'bg-slate-100 text-slate-600 border-slate-200' };
 
                 return (
                   <div
@@ -1067,11 +1179,139 @@ export function BatchUploadModal({
             </div>
           </div>
 
-          {/* Right Column: Selected Invoice Preview + Editor */}
+          {/* Right Column: Pre-Scan Staging OR Selected Invoice Review/Editor */}
           <div className="p-4 sm:p-6 lg:col-span-8 lg:min-h-0 lg:overflow-y-auto">
+            <input
+              ref={replaceFileInputRef}
+              type="file"
+              accept="image/*,application/pdf,.pdf"
+              className="hidden"
+              onChange={(e) => {
+                const next = e.target.files?.[0];
+                e.target.value = '';
+                if (next) void handleReplaceSelectedFile(next);
+              }}
+            />
+
             {!selectedItem ? (
               <div className="flex h-full items-center justify-center text-sm text-[#64748B]">
                 {b.emptySelectPrompt}
+              </div>
+            ) : phase === 'staging' ? (
+              <div className="space-y-4">
+                {/* Large Staged Receipt Preview */}
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="truncate font-mono text-xs font-bold text-[#0F172A]">
+                      {selectedItem.file.name}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => replaceFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#475569] hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>{b.swapFileBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSelectedItem((it) => ({
+                            ...it,
+                            rotation: (it.rotation + 90) % 360,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#475569] hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+                      >
+                        <RotateCw className="h-3.5 w-3.5" />
+                        <span>{l.rotate}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex h-56 items-center justify-center overflow-hidden rounded-lg border border-[#E2E8F0] bg-white p-2 sm:h-64">
+                    {selectedItem.prepared?.previewUrl ? (
+                      <img
+                        src={selectedItem.prepared.previewUrl}
+                        alt={selectedItem.file.name}
+                        style={{ transform: `rotate(${selectedItem.rotation}deg)` }}
+                        className="max-h-full max-w-full object-contain transition-transform"
+                      />
+                    ) : (
+                      <Loader2 className="h-6 w-6 animate-spin text-[#3B6E9C]" />
+                    )}
+                  </div>
+                </div>
+
+                {/* Quality Checklist Card */}
+                <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/60 p-4">
+                  <span className="inline-flex rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-[#1C608C] border border-[#BAE6FD]">
+                    {b.qualityChecklistStep}
+                  </span>
+                  <h4 className="mt-2 text-sm font-bold text-[#0F172A]">
+                    {b.qualityChecklistTitle}
+                  </h4>
+                  <p className="mt-1 text-xs leading-relaxed text-[#475569]">
+                    {b.qualityChecklistDesc}
+                  </p>
+                  <ul className="mt-2.5 grid gap-1.5 sm:grid-cols-3">
+                    {[b.qualityTipFlat, b.qualityTipLighting, b.qualityTipLegible].map(
+                      (tip) => (
+                        <li
+                          key={tip}
+                          className="flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#334155]"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          <span>{tip}</span>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                </div>
+
+                {/* Explicit Upload Method Choice */}
+                <div>
+                  <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#475569]">
+                    {b.chooseMethodLabel}
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      disabled={queue.length === 0}
+                      onClick={handleStartBatchAutoScan}
+                      className="flex items-start gap-3 rounded-xl bg-[#3B6E9C] p-4 text-left text-white shadow-sm transition hover:bg-[#2F5A82] cursor-pointer disabled:opacity-50"
+                    >
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/15">
+                        <ScanLine className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold">{b.autoScanAll}</p>
+                        <p className="mt-0.5 text-xs text-white/85">
+                          {b.autoScanSub
+                            .replace('{needed}', String(queue.length))
+                            .replace('{remaining}', String(Math.max(0, remainingScans)))}
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={queue.length === 0}
+                      onClick={handleStartBatchManualEntry}
+                      className="flex items-start gap-3 rounded-xl border border-[#CBD5E1] bg-white p-4 text-left text-[#0F172A] shadow-2xs transition hover:border-[#3B6E9C] hover:bg-[#F8FAFC] cursor-pointer disabled:opacity-50"
+                    >
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F1F5F9] text-[#334155]">
+                        <FileEdit className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold">{b.manualEntryAll}</p>
+                        <p className="mt-0.5 text-xs text-[#64748B]">
+                          {b.manualEntrySub}
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : (
               <div className="space-y-4">

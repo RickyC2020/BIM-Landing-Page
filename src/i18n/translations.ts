@@ -394,6 +394,18 @@ export interface TranslationContent {
     summarySaved: string;
     emptySelectPrompt: string;
     dropMultiHint: string;
+    statusStaged: string;
+    qualityChecklistStep: string;
+    qualityChecklistTitle: string;
+    qualityChecklistDesc: string;
+    qualityTipFlat: string;
+    qualityTipLighting: string;
+    qualityTipLegible: string;
+    chooseMethodLabel: string;
+    autoScanSub: string;
+    manualEntryAll: string;
+    manualEntrySub: string;
+    swapFileBtn: string;
   };
 }
 
@@ -992,6 +1004,19 @@ export const translations: Record<Language, TranslationContent> = {
         'Select an invoice from the queue on the left to review or edit its details.',
       dropMultiHint:
         'Select or drop multiple images (JPG, PNG, HEIC) or PDFs to batch-scan',
+      statusStaged: 'Staged',
+      qualityChecklistStep: 'Pre-Scan Quality Check',
+      qualityChecklistTitle: 'Are all receipts flat, well-lit, and clear?',
+      qualityChecklistDesc:
+        'Review each staged image on the left before scanning. Remove or replace any blurry photo so you never waste a scan.',
+      qualityTipFlat: 'Receipt is flat & uncropped',
+      qualityTipLighting: 'Well-lit with no harsh glare or shadows',
+      qualityTipLegible: 'Supplier, line items & totals are sharp',
+      chooseMethodLabel: 'Choose Upload Method',
+      autoScanSub: 'Uses {needed} scan(s) · {remaining} remaining this month',
+      manualEntryAll: 'Manual Entry',
+      manualEntrySub: 'Unlimited · 0 scans used',
+      swapFileBtn: 'Replace File',
     },
   },
   zh: {
@@ -1584,6 +1609,19 @@ export const translations: Record<Language, TranslationContent> = {
       summarySaved: '{saved} 项已保存',
       emptySelectPrompt: '点击左侧队列中的任意发票，即可查看或修改明细。',
       dropMultiHint: '支持一次选择或拖放多张图片（JPG、PNG、HEIC）或 PDF 批量扫描',
+      statusStaged: '待确认',
+      qualityChecklistStep: '扫描前清晰度检查',
+      qualityChecklistTitle: '所有发票是否平整、光线充足且清晰？',
+      qualityChecklistDesc:
+        '开始扫描前请先核对左侧队列中的每张图片。您可以移除或替换模糊的照片，避免浪费扫描额度。',
+      qualityTipFlat: '单据平整、边缘完整无裁切',
+      qualityTipLighting: '光线均匀，无明显反光或阴影',
+      qualityTipLegible: '供应商名称、商品明细与总金额清晰可读',
+      chooseMethodLabel: '选择录入方式',
+      autoScanSub: '将消耗 {needed} 次扫描 · 本月剩余 {remaining} 次',
+      manualEntryAll: '手动录入',
+      manualEntrySub: '不限次数 · 消耗 0 次扫描',
+      swapFileBtn: '替换文件',
     },
   },
 };
