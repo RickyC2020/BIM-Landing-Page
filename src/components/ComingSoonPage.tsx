@@ -52,15 +52,12 @@ export function ComingSoonPage({
       {/* Top Bar */}
       <header className="sticky top-0 z-40 border-b border-[#E2E8F0]/80 bg-white/95 backdrop-blur-sm">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:h-[68px] sm:px-6">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center">
             <img
               src="/bim-ledger-logo.jpg"
               alt="BIM — Business Invoice Manager"
               className="h-8 w-auto shrink-0 object-contain sm:h-9"
             />
-            <span className="hidden text-xs font-semibold text-[#64748B] sm:inline">
-              {isZh ? '商业发票管家' : 'Business Invoice Manager'}
-            </span>
           </div>
 
           <div
