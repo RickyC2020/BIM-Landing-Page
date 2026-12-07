@@ -4,7 +4,6 @@ import { auth } from '../firebase';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   ChevronDown,
   Download,
@@ -2252,15 +2251,7 @@ export function AdminDashboard({
         {/* Portal Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-6">
           <div>
-            <button
-              type="button"
-              onClick={onBackToLanding}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3B6E9C] transition-colors hover:text-[#2F5A82] cursor-pointer"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>{c.backToHome}</span>
-            </button>
-            <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
               {(() => {
                 const resolvedName = (
                   settingsForm.businessName ||

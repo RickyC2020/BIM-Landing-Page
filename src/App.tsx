@@ -565,6 +565,7 @@ export function App() {
         profileLoading={authLoading || profileLoading}
         showDashboard={showDashboard}
         onOpenDashboard={() => setShowDashboard(true)}
+        onBackToLanding={() => setShowDashboard(false)}
         onSignOut={handleSignOut}
         activePortalTab={activePortalTab}
         onSelectPortalTab={setActivePortalTab}

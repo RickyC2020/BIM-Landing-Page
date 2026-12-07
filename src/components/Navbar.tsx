@@ -14,6 +14,7 @@ interface NavbarProps {
   profileLoading?: boolean;
   showDashboard?: boolean;
   onOpenDashboard?: () => void;
+  onBackToLanding?: () => void;
   onSignOut?: () => void;
   activePortalTab?: 'ledger' | 'suppliers';
   onSelectPortalTab?: (tab: 'ledger' | 'suppliers') => void;
@@ -33,6 +34,7 @@ export function Navbar({
   profileLoading = false,
   showDashboard = false,
   onOpenDashboard,
+  onBackToLanding,
   activePortalTab = 'ledger',
   onSelectPortalTab,
   onOpenPortalSupport,
@@ -52,17 +54,33 @@ export function Navbar({
   const headerEl = (
     <header className="fixed inset-x-0 top-0 z-40 border-b border-slate-200 bg-white">
       <div className="mx-auto grid min-h-[64px] max-w-7xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-3 py-3 sm:min-h-[68px] sm:gap-4 sm:px-6 lg:px-8">
-        {/* Left: Brand anchored left */}
-        <a
-          href="#"
-          className="group flex shrink-0 items-center justify-self-start focus:outline-none"
-        >
-          <img
-            src="/bim-ledger-logo.jpg"
-            alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
-            className="h-9 w-auto shrink-0 object-contain sm:h-10"
-          />
-        </a>
+        {/* Left: Brand anchored left (clickable return to landing in portal view) */}
+        {isPortalView && onBackToLanding ? (
+          <button
+            type="button"
+            onClick={onBackToLanding}
+            aria-label={lang === 'zh' ? '返回首页' : 'Back to Home'}
+            title={lang === 'zh' ? '返回首页' : 'Back to Home'}
+            className="group flex shrink-0 items-center justify-self-start focus:outline-none cursor-pointer"
+          >
+            <img
+              src="/bim-ledger-logo.jpg"
+              alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
+              className="h-9 w-auto shrink-0 object-contain sm:h-10"
+            />
+          </button>
+        ) : (
+          <a
+            href="#"
+            className="group flex shrink-0 items-center justify-self-start focus:outline-none"
+          >
+            <img
+              src="/bim-ledger-logo.jpg"
+              alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
+              className="h-9 w-auto shrink-0 object-contain sm:h-10"
+            />
+          </a>
+        )}
 
         {/* Center: Portal Nav (when in portal) or Landing Nav Links */}
         {isPortalView ? (
@@ -70,6 +88,13 @@ export function Navbar({
             className="hidden items-center justify-center gap-6 justify-self-center md:flex"
             aria-label="Portal sections"
           >
+            <button
+              type="button"
+              onClick={() => onBackToLanding?.()}
+              className="whitespace-nowrap text-sm font-medium text-[#475569] transition-colors duration-200 hover:text-[#3B6E9C] cursor-pointer"
+            >
+              {lang === 'zh' ? '首页' : 'Home'}
+            </button>
             <button
               type="button"
               onClick={() => onSelectPortalTab?.('ledger')}
@@ -124,15 +149,13 @@ export function Navbar({
               type="button"
               onClick={onRefreshPortal}
               disabled={isPortalRefreshing}
-              aria-label={lang === 'zh' ? '刷新数据' : 'Refresh'}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs font-semibold text-[#0F172A] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer disabled:opacity-60"
+              title={lang === 'zh' ? '刷新' : 'Refresh'}
+              aria-label={lang === 'zh' ? '刷新' : 'Refresh'}
+              className="inline-flex shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50 hover:text-[#3B6E9C] cursor-pointer disabled:opacity-60"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isPortalRefreshing ? 'animate-spin text-[#3B6E9C]' : ''}`}
+                className={`h-4 w-4 ${isPortalRefreshing ? 'animate-spin text-[#3B6E9C]' : ''}`}
               />
-              <span className="hidden sm:inline">
-                {lang === 'zh' ? '刷新数据' : 'Refresh'}
-              </span>
             </button>
           )}
           {/* Bilingual Switcher with Sliding Thumb */}
@@ -244,6 +267,16 @@ export function Navbar({
           <nav className="flex flex-col gap-2">
             {isPortalView ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onBackToLanding?.();
+                  }}
+                  className="rounded-lg px-3 py-2 text-left text-sm font-semibold text-[#1E293B] hover:bg-[#F8FAFC] hover:text-[#3B6E9C] cursor-pointer"
+                >
+                  {lang === 'zh' ? '首页' : 'Home'}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
