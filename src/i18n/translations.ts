@@ -748,7 +748,7 @@ export const translations: Record<Language, TranslationContent> = {
     },
     footer: {
       description:
-        'Business Invoice Manager (BIM) helps Jamaican wholesale and retail merchants digitize supplier invoices, control credit terms, and protect margins.',
+        'Business Invoice Manager (BIM) helps wholesale and retail merchants digitize supplier invoices, control credit terms, and protect margins.',
       linksTitle: 'Navigation',
       copyright:
         '© 2026 Business Invoice Manager. Operated by Ricardo Campbell. Payments and order processing are conducted by our online reseller and Merchant of Record, Paddle.com.',
@@ -1296,7 +1296,7 @@ export const translations: Record<Language, TranslationContent> = {
     },
     footer: {
       description:
-        '商业发票管家 (BIM) 助力牙买加批发与零售商户实现供应商发票数字化、精准把控账期并守护利润空间。',
+        '商业发票管家 (BIM) 帮助批发和零售商户数字化管理供应商发票、掌控账期并保护利润率。',
       linksTitle: '页面导航',
       copyright:
         '© 2026 Business Invoice Manager. 由 Ricardo Campbell 运营。付款与订单处理由我们的在线授权经销商及记录商户 Paddle.com 负责。',

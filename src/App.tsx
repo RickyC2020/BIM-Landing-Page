@@ -794,8 +794,8 @@ export function App() {
                     <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#1C608C]" />
                     <span>
                       {lang === 'zh'
-                        ? 'iOS 与 Android 应用 — 即将上线'
-                        : 'iOS & Android Apps — Coming Soon'}
+                        ? 'iOS 版已上线 · Android 版即将推出'
+                        : 'Available on iOS · Android Coming Soon'}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748B]">
@@ -812,7 +812,7 @@ export function App() {
                     </button>
                     <span aria-hidden="true">·</span>
                     <span>
-                      {lang === 'zh' ? '移动端内测申请：' : 'Early mobile beta access: '}
+                      {lang === 'zh' ? '需要上手协助？' : 'Need onboarding help? '}
                       <a
                         href="mailto:support@biminvoice.com"
                         className="font-medium text-[#475569] transition-colors hover:text-[#1C608C] hover:underline"
