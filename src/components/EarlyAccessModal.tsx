@@ -490,9 +490,7 @@ export function EarlyAccessModal({
       }}
     >
       <div
-        className={`relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl ${
-          isRegistering && !registrationComplete ? 'max-w-md sm:max-w-lg' : 'max-w-md'
-        }`}
+        className="relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all duration-300"
       >
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
         <button
@@ -562,10 +560,17 @@ export function EarlyAccessModal({
               />
             </div>
 
-            <h3 id="auth-modal-title" className="mt-3 text-xl font-bold text-[#0F172A]">
+            <h3
+              key={`title-${authMode}`}
+              id="auth-modal-title"
+              className="mt-3 text-xl font-bold text-[#0F172A] transition-all duration-200 animate-auth-mode"
+            >
               {isRegistering ? m.registerTitle : m.signInTitle}
             </h3>
-            <p className="mt-1 text-sm text-[#64748B]">
+            <p
+              key={`sub-${authMode}`}
+              className="mt-1 text-sm text-[#64748B] transition-all duration-200 animate-auth-mode"
+            >
               {pendingCheckoutLabel
                 ? lang === 'zh'
                   ? `请先登录或注册商店账号，然后继续订阅 ${pendingCheckoutLabel}`
@@ -655,25 +660,41 @@ export function EarlyAccessModal({
                 </div>
               )}
 
-              {isRegistering && (
-                <div>
-                  <label className="block text-xs font-medium text-[#1E293B]">
-                    {m.storeNameLabel}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    disabled={isSubmitting}
-                    value={storeName}
-                    onChange={(e) => setStoreName(e.target.value)}
-                    placeholder={m.storeNamePlaceholder}
-                    className="mt-1 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1E293B] focus:bg-white focus:outline-none"
-                  />
+              <div
+                aria-hidden={!isRegistering}
+                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                  isRegistering
+                    ? 'grid-rows-[1fr] opacity-100'
+                    : 'pointer-events-none grid-rows-[0fr] opacity-0'
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <div className={isRegistering ? 'pb-0.5' : ''}>
+                    <label className="block text-xs font-medium text-[#1E293B]">
+                      {m.storeNameLabel}
+                    </label>
+                    <input
+                      type="text"
+                      required={isRegistering}
+                      disabled={isSubmitting || !isRegistering}
+                      tabIndex={isRegistering ? 0 : -1}
+                      value={storeName}
+                      onChange={(e) => setStoreName(e.target.value)}
+                      placeholder={m.storeNamePlaceholder}
+                      className="mt-1 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2B649B] focus:bg-white focus:outline-none"
+                    />
+                  </div>
                 </div>
-              )}
+              </div>
 
-              <div className={isRegistering ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
-                <div>
+              <div
+                className={`grid grid-cols-1 transition-[grid-template-columns,gap] duration-300 ease-out ${
+                  isRegistering
+                    ? 'gap-3 sm:grid-cols-[1fr_1fr]'
+                    : 'gap-0 sm:grid-cols-[1fr_0fr]'
+                }`}
+              >
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-[#1E293B]">
                     {m.emailLabel}
                   </label>
@@ -684,29 +705,35 @@ export function EarlyAccessModal({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={m.emailPlaceholder}
-                    className={`mt-1 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
-                      isRegistering ? 'focus:border-[#1E293B]' : 'focus:border-[#3B6E9C]'
-                    }`}
+                    className="mt-1 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2B649B] focus:bg-white focus:outline-none"
                   />
                 </div>
 
                 {/* Confirm Email (Create Account mode only) */}
-                {isRegistering && (
-                  <div>
-                    <label className="block text-xs font-medium text-[#1E293B]">
+                <div
+                  aria-hidden={!isRegistering}
+                  className={`grid min-w-0 transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                    isRegistering
+                      ? 'grid-rows-[1fr] opacity-100'
+                      : 'pointer-events-none grid-rows-[0fr] opacity-0'
+                  }`}
+                >
+                  <div className="min-w-0 overflow-hidden">
+                    <label className="block truncate text-xs font-medium text-[#1E293B]">
                       {m.confirmEmailLabel}
                     </label>
                     <input
                       type="email"
-                      required
-                      disabled={isSubmitting}
+                      required={isRegistering}
+                      disabled={isSubmitting || !isRegistering}
+                      tabIndex={isRegistering ? 0 : -1}
                       value={confirmEmail}
                       onChange={(e) => setConfirmEmail(e.target.value)}
                       placeholder={m.confirmEmailPlaceholder}
                       className={`mt-1 w-full rounded-xl border bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
                         hasEmailMismatch
                           ? 'border-rose-400 focus:border-rose-500'
-                          : 'border-[#E2E8F0] focus:border-[#1E293B]'
+                          : 'border-[#E2E8F0] focus:border-[#2B649B]'
                       }`}
                     />
                     {hasEmailMismatch && (
@@ -715,11 +742,17 @@ export function EarlyAccessModal({
                       </p>
                     )}
                   </div>
-                )}
+                </div>
               </div>
 
-              <div className={isRegistering ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
-                <div>
+              <div
+                className={`grid grid-cols-1 transition-[grid-template-columns,gap] duration-300 ease-out ${
+                  isRegistering
+                    ? 'gap-3 sm:grid-cols-[1fr_1fr]'
+                    : 'gap-0 sm:grid-cols-[1fr_0fr]'
+                }`}
+              >
+                <div className="min-w-0">
                   <div className="flex items-center justify-between">
                     <label className="block text-xs font-medium text-[#1E293B]">
                       {m.passwordLabel}
@@ -743,9 +776,7 @@ export function EarlyAccessModal({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={m.passwordPlaceholder}
-                      className={`w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
-                        isRegistering ? 'focus:border-[#1E293B]' : 'focus:border-[#3B6E9C]'
-                      }`}
+                      className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2B649B] focus:bg-white focus:outline-none"
                     />
                     <button
                       type="button"
@@ -775,27 +806,37 @@ export function EarlyAccessModal({
                 </div>
 
                 {/* Confirm Password (Create Account mode only) */}
-                {isRegistering && (
-                  <div>
-                    <label className="block text-xs font-medium text-[#1E293B]">
+                <div
+                  aria-hidden={!isRegistering}
+                  className={`grid min-w-0 transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                    isRegistering
+                      ? 'grid-rows-[1fr] opacity-100'
+                      : 'pointer-events-none grid-rows-[0fr] opacity-0'
+                  }`}
+                >
+                  <div className="min-w-0 overflow-hidden">
+                    <label className="block truncate text-xs font-medium text-[#1E293B]">
                       {m.confirmPasswordLabel}
                     </label>
                     <div className="relative mt-1">
                       <input
                         type={showConfirmPassword ? 'text' : 'password'}
-                        required
-                        disabled={isSubmitting}
+                        required={isRegistering}
+                        disabled={isSubmitting || !isRegistering}
+                        tabIndex={isRegistering ? 0 : -1}
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder={m.confirmPasswordPlaceholder}
                         className={`w-full rounded-xl border bg-[#F8FAFC] px-3.5 py-2 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
                           hasPasswordMismatch
                             ? 'border-rose-400 focus:border-rose-500'
-                            : 'border-[#E2E8F0] focus:border-[#1E293B]'
+                            : 'border-[#E2E8F0] focus:border-[#2B649B]'
                         }`}
                       />
                       <button
                         type="button"
+                        disabled={!isRegistering}
+                        tabIndex={isRegistering ? 0 : -1}
                         onClick={() => setShowConfirmPassword((prev) => !prev)}
                         className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
                         aria-label={
@@ -817,25 +858,26 @@ export function EarlyAccessModal({
                       </p>
                     )}
                   </div>
-                )}
+                </div>
               </div>
 
               {/* Primary Submit Button */}
               <button
                 type="submit"
                 disabled={isSubmitting || registerSubmitBlocked}
-                className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
-                  isRegistering
-                    ? 'bg-[#1E293B] hover:bg-[#0F172A]'
-                    : 'bg-[#3B6E9C] hover:bg-[#2F5A82]'
-                }`}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2B649B] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-[#1E4872] cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>{isRegistering ? m.submitRegister : m.submitSignIn}</span>
+                <span key={`cta-${authMode}`} className="animate-auth-mode">
+                  {isRegistering ? m.submitRegister : m.submitSignIn}
+                </span>
               </button>
 
               {/* Inline Mode Switch Link */}
-              <p className="pt-0.5 text-center text-xs text-[#64748B]">
+              <p
+                key={`switch-${authMode}`}
+                className="pt-0.5 text-center text-xs text-[#64748B] transition-all duration-200 animate-auth-mode"
+              >
                 {isRegistering ? m.haveAccountPrefix : m.needAccountPrefix}{' '}
                 <button
                   type="button"

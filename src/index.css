@@ -92,11 +92,27 @@
   animation: lang-fade-in 150ms ease-out forwards;
 }
 
+@keyframes auth-mode-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-auth-mode {
+  animation: auth-mode-fade 200ms ease-out forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-scan-sweep,
   .animate-sync-slide-in,
   .animate-radar-once,
-  .animate-lang-fade {
+  .animate-lang-fade,
+  .animate-auth-mode {
     animation: none !important;
   }
 }
