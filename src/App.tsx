@@ -184,34 +184,29 @@ export function App() {
   const [billingError, setBillingError] = useState<string | null>(null);
   const [isComingSoonActive] = useState<boolean>(() => {
     try {
-      if (import.meta.env.VITE_COMING_SOON_MODE !== 'true') {
-        return false;
-      }
       const host = window.location.hostname.toLowerCase();
-      if (
-        host === 'localhost' ||
-        host === '127.0.0.1' ||
-        host.endsWith('.vercel.app')
-      ) {
+      const isBimDomain =
+        host === 'biminvoice.com' || host === 'www.biminvoice.com';
+      if (!isBimDomain) {
         return false;
       }
       const url = new URL(window.location.href);
       const previewParam = url.searchParams.get('preview');
-      if (previewParam === 'true') {
-        localStorage.setItem('bim_preview_unlocked', 'true');
+      if (previewParam === '1' || previewParam === 'true') {
+        sessionStorage.setItem('bim_preview', 'true');
         url.searchParams.delete('preview');
         const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
         window.history.replaceState({}, '', cleanUrl || '/');
         return false;
       }
-      if (previewParam === 'false') {
-        localStorage.removeItem('bim_preview_unlocked');
+      if (previewParam === '0' || previewParam === 'false') {
+        sessionStorage.removeItem('bim_preview');
         url.searchParams.delete('preview');
         const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
         window.history.replaceState({}, '', cleanUrl || '/');
         return true;
       }
-      return localStorage.getItem('bim_preview_unlocked') !== 'true';
+      return sessionStorage.getItem('bim_preview') !== 'true';
     } catch {
       return false;
     }

@@ -150,7 +150,13 @@ export function ComingSoonPage({
               ? '© 2026 Business Invoice Manager (BIM). 保留所有权利。'
               : '© 2026 Business Invoice Manager (BIM). All rights reserved.'}
           </p>
-          <div className="flex items-center gap-5 font-medium text-[#475569]">
+          <div className="flex flex-wrap items-center gap-5 font-medium text-[#475569]">
+            <a
+              href="mailto:support@biminvoice.com"
+              className="transition hover:text-[#1C608C]"
+            >
+              support@biminvoice.com
+            </a>
             <a
               href="/privacy"
               onClick={(e) => {
