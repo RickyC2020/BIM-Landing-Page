@@ -302,13 +302,13 @@ export function AdminDashboard({
   const [loading, setLoading] = useState(true);
   const [settingsForm, setSettingsForm] = useState<StoreSettings>({
     businessName: '',
-    businessEmail: user.email || '',
+    businessEmail: user?.email || '',
     currency: 'JMD',
     defaultTaxRate: '15',
     defaultMinMarkupPercent: '25',
     language: lang,
   });
-  const resolvedStoreNameRef = useRef<string>(user.displayName?.trim() || '');
+  const resolvedStoreNameRef = useRef<string>(user?.displayName?.trim() || '');
   const hasEditedStoreNameRef = useRef(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
@@ -353,6 +353,7 @@ export function AdminDashboard({
   const staffSyncVersionRef = useRef(0);
   const [cachedTier, setCachedTier] = useState<PlanTier | null>(() => {
     try {
+      if (!user?.uid) return null;
       const raw = localStorage.getItem(`bim_cached_tier_${user.uid}`);
       return raw ? normalizePlanTier(raw) : null;
     } catch {
@@ -361,6 +362,7 @@ export function AdminDashboard({
   });
   const [cachedStaffCodes, setCachedStaffCodes] = useState<StaffCodeRecord[]>(() => {
     try {
+      if (!user?.uid) return [];
       const raw = localStorage.getItem(`bim_cached_staff_codes_${user.uid}`);
       if (!raw) return [];
       const parsed = JSON.parse(raw);

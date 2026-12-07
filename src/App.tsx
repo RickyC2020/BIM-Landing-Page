@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { ArrowRight, Clock3, FileText, Globe, Mail, MessageCircle, ShieldCheck, Smartphone, X } from 'lucide-react';
@@ -123,6 +123,46 @@ export function App() {
     () => !readCachedStoreProfile()?.storeName,
   );
   const [showDashboard, setShowDashboard] = useState(false);
+  const pendingPortalVisibilityCleanupRef = useRef<(() => void) | null>(null);
+
+  const openPortalSafely = useCallback(() => {
+    if (pendingPortalVisibilityCleanupRef.current) {
+      pendingPortalVisibilityCleanupRef.current();
+      pendingPortalVisibilityCleanupRef.current = null;
+    }
+    const mountOnNextFrame = () => {
+      const rafId = window.requestAnimationFrame(() => {
+        setShowDashboard(true);
+      });
+      pendingPortalVisibilityCleanupRef.current = () => {
+        window.cancelAnimationFrame(rafId);
+      };
+    };
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') {
+          document.removeEventListener('visibilitychange', onVisible);
+          pendingPortalVisibilityCleanupRef.current = null;
+          mountOnNextFrame();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisible);
+      pendingPortalVisibilityCleanupRef.current = () => {
+        document.removeEventListener('visibilitychange', onVisible);
+      };
+      return;
+    }
+    mountOnNextFrame();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pendingPortalVisibilityCleanupRef.current) {
+        pendingPortalVisibilityCleanupRef.current();
+        pendingPortalVisibilityCleanupRef.current = null;
+      }
+    };
+  }, []);
   const [activePortalTab, setActivePortalTab] = useState<'ledger' | 'suppliers'>('ledger');
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [supportModalOpen, setSupportModalOpen] = useState(false);
@@ -505,7 +545,7 @@ export function App() {
       if (billingProfile?.hasPaddleCustomer) {
         await handleManageBilling();
       } else {
-        setShowDashboard(true);
+        openPortalSafely();
       }
       return;
     }
@@ -580,7 +620,7 @@ export function App() {
         storeName={storeName}
         profileLoading={authLoading || profileLoading}
         showDashboard={showDashboard}
-        onOpenDashboard={() => setShowDashboard(true)}
+        onOpenDashboard={openPortalSafely}
         onBackToLanding={() => setShowDashboard(false)}
         onSignOut={handleSignOut}
         activePortalTab={activePortalTab}
@@ -737,7 +777,7 @@ export function App() {
                         type="button"
                         onClick={() =>
                           authUser
-                            ? setShowDashboard(true)
+                            ? openPortalSafely()
                             : handleOpenEarlyAccess('register')
                         }
                         className="group inline-flex items-center justify-center gap-2.5 rounded-full bg-gradient-to-b from-[#2B649B] to-[#1E4872] px-6 py-3.5 text-sm font-semibold text-white shadow-md shadow-[#25598B]/25 transition-all duration-200 hover:-translate-y-0.5 hover:from-[#235687] hover:to-[#183B5E] hover:shadow-lg hover:shadow-[#25598B]/30 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C608C] cursor-pointer"
@@ -832,7 +872,7 @@ export function App() {
                       type="button"
                       onClick={() =>
                         authUser
-                          ? setShowDashboard(true)
+                          ? openPortalSafely()
                           : handleOpenEarlyAccess('signin')
                       }
                       className="font-semibold text-[#1C608C] transition-colors hover:underline cursor-pointer"
@@ -976,7 +1016,7 @@ export function App() {
               }
               void handleManageBilling();
             } else {
-              setShowDashboard(true);
+              openPortalSafely();
             }
           }}
         />

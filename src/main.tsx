@@ -6,17 +6,53 @@ import App from './App.tsx';
 
 class RootErrorBoundary extends Component<
   { children: ReactNode },
-  { hasError: boolean }
+  { hasError: boolean; autoResetCount: number }
 > {
-  state = { hasError: false };
+  state = { hasError: false, autoResetCount: 0 };
+  private resetRafId: number | null = null;
 
-  static getDerivedStateFromError(): { hasError: boolean } {
+  static getDerivedStateFromError(): Partial<{
+    hasError: boolean;
+    autoResetCount: number;
+  }> {
     return { hasError: true };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('[BIM ErrorBoundary] Uncaught render error:', error, info);
+    console.error(
+      '[BIM ErrorBoundary] Uncaught render error:',
+      error?.message || error,
+      info,
+    );
   }
+
+  componentDidMount() {
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  componentWillUnmount() {
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    if (this.resetRafId !== null) {
+      window.cancelAnimationFrame(this.resetRafId);
+      this.resetRafId = null;
+    }
+  }
+
+  private handleVisibilityChange = () => {
+    if (
+      document.visibilityState === 'visible' &&
+      this.state.hasError &&
+      this.state.autoResetCount < 1
+    ) {
+      this.resetRafId = window.requestAnimationFrame(() => {
+        this.resetRafId = null;
+        this.setState((prev) => ({
+          hasError: false,
+          autoResetCount: prev.autoResetCount + 1,
+        }));
+      });
+    }
+  };
 
   render() {
     if (this.state.hasError) {
