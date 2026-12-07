@@ -95,6 +95,11 @@ const InvoiceUploadModal = lazy(() =>
     default: m.InvoiceUploadModal,
   })),
 );
+const BatchUploadModal = lazy(() =>
+  import('./BatchUploadModal').then((m) => ({
+    default: m.BatchUploadModal,
+  })),
+);
 const SuppliersTab = lazy(() =>
   import('./SuppliersTab').then((m) => ({ default: m.SuppliersTab })),
 );
@@ -439,6 +444,7 @@ export function AdminDashboard({
   const [deletingInvoiceSaving, setDeletingInvoiceSaving] = useState(false);
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadBatchFiles, setUploadBatchFiles] = useState<File[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const isDragOverRef = useRef(false);
@@ -480,6 +486,22 @@ export function AdminDashboard({
   const handleSelectedReceiptFileRef = useRef(handleSelectedReceiptFile);
   handleSelectedReceiptFileRef.current = handleSelectedReceiptFile;
 
+  const handleSelectedReceiptFiles = (selectedList: File[]) => {
+    const accepted = selectedList.filter(isAcceptedImageFile);
+    if (accepted.length === 0) {
+      handleSelectedReceiptFile(selectedList[0]);
+      return;
+    }
+    setDropNotice(null);
+    if (accepted.length === 1) {
+      setUploadFile(accepted[0]);
+      return;
+    }
+    setUploadBatchFiles(accepted);
+  };
+  const handleSelectedReceiptFilesRef = useRef(handleSelectedReceiptFiles);
+  handleSelectedReceiptFilesRef.current = handleSelectedReceiptFiles;
+
   const isEventInsideDropZone = (e: DragEvent, el: HTMLElement | null): boolean => {
     if (!el) return false;
     if (e.target instanceof Node && el.contains(e.target)) return true;
@@ -505,11 +527,12 @@ export function AdminDashboard({
       '';
     const candidates =
       fileList && fileList.length > 0 ? Array.from(fileList) : itemFiles;
-    const dropped =
-      candidates.find(isAcceptedImageFile) ??
-      fileList?.[0] ??
-      itemFiles[0] ??
-      null;
+    const accepted = candidates.filter(isAcceptedImageFile);
+    if (accepted.length > 0) {
+      handleSelectedReceiptFilesRef.current?.(accepted);
+      return;
+    }
+    const dropped = fileList?.[0] ?? itemFiles[0] ?? null;
     if (dropped) {
       handleSelectedReceiptFileRef.current?.(dropped);
       return;
@@ -2252,12 +2275,15 @@ export function AdminDashboard({
           <input
             ref={uploadInputRef}
             type="file"
+            multiple
             accept="image/*,application/pdf,.pdf"
             className="hidden"
             onChange={(e) => {
-              const selected = e.target.files?.[0];
+              const selected = Array.from(e.target.files || []);
               e.target.value = '';
-              handleSelectedReceiptFile(selected);
+              if (selected.length > 0) {
+                handleSelectedReceiptFiles(selected);
+              }
             }}
           />
           <div
@@ -2292,8 +2318,8 @@ export function AdminDashboard({
                   </button>
                   <span className="text-[11px] font-medium text-[#64748B]">
                     {lang === 'zh'
-                      ? '支持 JPG、PNG、WebP、PDF'
-                      : 'Supports JPG, PNG, WebP, PDF'}
+                      ? '支持单张或批量上传 JPG、PNG、WebP、HEIC、PDF'
+                      : 'Supports single or batch JPG, PNG, WebP, HEIC, PDF'}
                   </span>
                 </div>
                 {dropNotice && (
@@ -4291,6 +4317,48 @@ export function AdminDashboard({
             ]);
           }}
         />
+
+        {uploadBatchFiles.length > 0 && (
+          <BatchUploadModal
+            files={uploadBatchFiles}
+            ownerUid={user.uid}
+            defaultCurrency={settingsForm.currency}
+            existingSuppliers={data?.suppliers ?? []}
+            allInvoices={resolvedInvoices}
+            remainingScans={Math.max(
+              0,
+              activeLimits.scanLimit - (data?.scanCount ?? 0),
+            )}
+            lang={lang}
+            onClose={() => setUploadBatchFiles([])}
+            onScanConsumed={() => {
+              setData((prev) =>
+                prev ? { ...prev, scanCount: prev.scanCount + 1 } : prev,
+              );
+            }}
+            onSaved={(created, createdSupplier) => {
+              setData((prev) => {
+                if (!prev) return prev;
+                const nextInvoices = [
+                  created,
+                  ...prev.invoices.filter((it) => it.id !== created.id),
+                ];
+                const nextSuppliers = createdSupplier
+                  ? [...prev.suppliers, createdSupplier]
+                  : prev.suppliers;
+                return {
+                  ...prev,
+                  invoices: nextInvoices,
+                  suppliers: nextSuppliers,
+                };
+              });
+              setAllAlertInvoices((prev) => [
+                created,
+                ...prev.filter((it) => it.id !== created.id),
+              ]);
+            }}
+          />
+        )}
       </Suspense>
     </section>
   );

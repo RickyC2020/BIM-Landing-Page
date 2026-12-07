@@ -370,6 +370,31 @@ export interface TranslationContent {
     whatsappRestockTemplate: string;
     whatsappGreetingTemplate: string;
   };
+  batchUpload: {
+    modalTitle: string;
+    queueCount: string;
+    addMoreFiles: string;
+    autoScanAll: string;
+    saveAllReady: string;
+    savingProgress: string;
+    statusQueued: string;
+    statusScanning: string;
+    statusReady: string;
+    statusFailed: string;
+    statusQuotaPaused: string;
+    statusSaved: string;
+    retryBtn: string;
+    enterManuallyBtn: string;
+    removeBtn: string;
+    quotaWarning: string;
+    quotaExhausted: string;
+    duplicateBadge: string;
+    priceHikeBadge: string;
+    summaryReady: string;
+    summarySaved: string;
+    emptySelectPrompt: string;
+    dropMultiHint: string;
+  };
 }
 
 export const translations: Record<Language, TranslationContent> = {
@@ -939,6 +964,35 @@ export const translations: Record<Language, TranslationContent> = {
       whatsappGreetingTemplate:
         'Hello {supplier}, I would like to check on an order.',
     },
+    batchUpload: {
+      modalTitle: 'Batch Upload & Scan Invoices',
+      queueCount: '{count} invoices in queue',
+      addMoreFiles: 'Add Files',
+      autoScanAll: 'Auto-Scan All',
+      saveAllReady: 'Save All Ready ({count})',
+      savingProgress: 'Saving {current} / {total}...',
+      statusQueued: 'Queued',
+      statusScanning: 'Scanning...',
+      statusReady: 'Ready',
+      statusFailed: 'Failed',
+      statusQuotaPaused: 'Quota Limit',
+      statusSaved: 'Saved',
+      retryBtn: 'Retry',
+      enterManuallyBtn: 'Enter Manually',
+      removeBtn: 'Remove',
+      quotaWarning:
+        'Remaining Auto-Scan quota: {remaining}. {paused} item(s) paused—enter them manually or upgrade your plan.',
+      quotaExhausted:
+        'Monthly Auto-Scan quota reached (0 remaining). Enter invoice details manually or upgrade your plan.',
+      duplicateBadge: 'Possible Duplicate',
+      priceHikeBadge: '▲ +{percent}% Hike',
+      summaryReady: '{ready} ready',
+      summarySaved: '{saved} saved',
+      emptySelectPrompt:
+        'Select an invoice from the queue on the left to review or edit its details.',
+      dropMultiHint:
+        'Select or drop multiple images (JPG, PNG, HEIC) or PDFs to batch-scan',
+    },
   },
   zh: {
     meta: {
@@ -1503,6 +1557,33 @@ export const translations: Record<Language, TranslationContent> = {
       whatsappRestockTemplate:
         '您好 {supplier}，我们希望补货以下商品：\n{items}\n\n请确认库存与配送时间，谢谢！',
       whatsappGreetingTemplate: '您好 {supplier}，想向您咨询一下订货事宜。',
+    },
+    batchUpload: {
+      modalTitle: '批量上传与扫描发票',
+      queueCount: '队列中共有 {count} 张发票',
+      addMoreFiles: '添加文件',
+      autoScanAll: '全部自动扫描',
+      saveAllReady: '保存全部就绪 ({count})',
+      savingProgress: '正在保存 {current} / {total}...',
+      statusQueued: '等待中',
+      statusScanning: '扫描中...',
+      statusReady: '已就绪',
+      statusFailed: '扫描失败',
+      statusQuotaPaused: '额度已满',
+      statusSaved: '已保存',
+      retryBtn: '重试',
+      enterManuallyBtn: '手动录入',
+      removeBtn: '移除',
+      quotaWarning:
+        '本月剩余自动扫描额度：{remaining} 次。已暂停 {paused} 个文件，您可以手动录入或升级套餐后继续。',
+      quotaExhausted:
+        '本月自动扫描额度已用完（剩余 0 次）。您可以手动录入发票明细或升级套餐。',
+      duplicateBadge: '疑似重复',
+      priceHikeBadge: '▲ +{percent}% 涨价',
+      summaryReady: '{ready} 项就绪',
+      summarySaved: '{saved} 项已保存',
+      emptySelectPrompt: '点击左侧队列中的任意发票，即可查看或修改明细。',
+      dropMultiHint: '支持一次选择或拖放多张图片（JPG、PNG、HEIC）或 PDF 批量扫描',
     },
   },
 };
