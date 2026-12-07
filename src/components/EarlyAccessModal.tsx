@@ -24,17 +24,45 @@ interface EarlyAccessModalProps {
   onAuthSuccess?: () => void;
 }
 
-function getFriendlyAuthError(err: unknown, lang: Language): string {
+function getNetworkDropMessage(lang: Language): string {
+  return lang === 'zh'
+    ? '登录时网络连接中断，请检查您的网络后重试。'
+    : 'Connection lost while signing in. Please check your internet connection and try again.';
+}
+
+function getAuthErrorCodeAndMessage(err: unknown): { code: string; message: string } {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code: unknown }).code)
       : '';
-  const rawMessage =
+  const message =
     err instanceof Error && err.message
       ? err.message
       : typeof err === 'object' && err !== null && 'message' in err
         ? String((err as { message: unknown }).message)
         : '';
+  return { code, message };
+}
+
+function isNetworkDropError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const { code, message } = getAuthErrorCodeAndMessage(err);
+  if (code.includes('network-request-failed')) return true;
+  return /failed to fetch|networkerror|network request failed|offline|err_internet_disconnected/i.test(
+    message,
+  );
+}
+
+function isPopupDismissedError(err: unknown): boolean {
+  const { code } = getAuthErrorCodeAndMessage(err);
+  return (
+    code.includes('popup-closed-by-user') ||
+    code.includes('cancelled-popup-request')
+  );
+}
+
+function getFriendlyAuthError(err: unknown, lang: Language): string {
+  const { code, message: rawMessage } = getAuthErrorCodeAndMessage(err);
   const detail = (code || rawMessage).trim();
   const customEmailRaw =
     typeof err === 'object' &&
@@ -81,7 +109,7 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
         : '该邮箱已关联 Google 或邮箱密码账号。请先使用 Google 或邮箱登录，以将 Apple ID 绑定到现有店铺账本。';
     }
     if (code.includes('network-request-failed')) {
-      return '网络连接失败，请检查网络后重试。';
+      return getNetworkDropMessage('zh');
     }
     return detail ? `操作失败（${detail}），请稍后重试。` : '操作失败，请稍后重试。';
   }
@@ -119,7 +147,7 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
       : 'An account already exists with this email using Google or Email/Password. Please sign in with Google or Email first so your Apple ID links to your existing store ledger.';
   }
   if (code.includes('network-request-failed')) {
-    return 'Network error while signing in. Check your connection and try again.';
+    return getNetworkDropMessage('en');
   }
   return detail
     ? `Authentication failed (${detail}). Please try again.`
@@ -146,6 +174,7 @@ export function EarlyAccessModal({
   const [authMode, setAuthMode] = useState<AuthMode>(defaultAuthMode);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [isNetworkErrorState, setIsNetworkErrorState] = useState(false);
   const [emailAlreadyInUse, setEmailAlreadyInUse] = useState(false);
   const [pendingAppleLink, setPendingAppleLink] = useState(false);
   const [resetSent, setResetSent] = useState(false);
@@ -156,14 +185,26 @@ export function EarlyAccessModal({
     setConfirmEmail('');
     setConfirmPassword('');
     setErrorMsg('');
+    setIsNetworkErrorState(false);
     setEmailAlreadyInUse(false);
     setPendingAppleLink(false);
     setResetSent(false);
     setRegistrationComplete(false);
   }, [defaultAuthMode, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen || !isNetworkErrorState) return;
+    const handleOnline = () => {
+      setErrorMsg('');
+      setIsNetworkErrorState(false);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [isOpen, isNetworkErrorState]);
+
   const handleResetAndClose = useCallback(() => {
     setErrorMsg('');
+    setIsNetworkErrorState(false);
     setEmailAlreadyInUse(false);
     setPendingAppleLink(false);
     setResetSent(false);
@@ -255,15 +296,26 @@ export function EarlyAccessModal({
     setConfirmPassword('');
     setShowConfirmPassword(false);
     setErrorMsg('');
+    setIsNetworkErrorState(false);
     setEmailAlreadyInUse(false);
     setPendingAppleLink(false);
     setResetSent(false);
+  };
+
+  const ensureOnlineBeforeAuth = (): boolean => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsNetworkErrorState(true);
+      setErrorMsg(getNetworkDropMessage(lang));
+      return false;
+    }
+    return true;
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
     setErrorMsg('');
+    setIsNetworkErrorState(false);
     setEmailAlreadyInUse(false);
     if (!email.trim() || !password.trim()) return;
     if (isRegistering) {
@@ -281,6 +333,7 @@ export function EarlyAccessModal({
         return;
       }
     }
+    if (!ensureOnlineBeforeAuth()) return;
 
     setIsSubmitting(true);
     try {
@@ -298,14 +351,16 @@ export function EarlyAccessModal({
         onAuthSuccess?.();
       }
     } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code: unknown }).code)
-          : '';
-      if (isRegistering && code.includes('email-already-in-use')) {
-        setEmailAlreadyInUse(true);
+      if (isNetworkDropError(err)) {
+        setIsNetworkErrorState(true);
+        setErrorMsg(getNetworkDropMessage(lang));
+      } else {
+        const { code } = getAuthErrorCodeAndMessage(err);
+        if (isRegistering && code.includes('email-already-in-use')) {
+          setEmailAlreadyInUse(true);
+        }
+        setErrorMsg(getFriendlyAuthError(err, lang));
       }
-      setErrorMsg(getFriendlyAuthError(err, lang));
     } finally {
       setIsSubmitting(false);
     }
@@ -314,7 +369,9 @@ export function EarlyAccessModal({
   const handleOAuthSignIn = async (provider: 'google' | 'apple') => {
     if (isSubmitting) return;
     setErrorMsg('');
+    setIsNetworkErrorState(false);
     setPendingAppleLink(false);
+    if (!ensureOnlineBeforeAuth()) return;
     setIsSubmitting(true);
     try {
       if (provider === 'google') {
@@ -325,12 +382,19 @@ export function EarlyAccessModal({
       handleResetAndClose();
       onAuthSuccess?.();
     } catch (err) {
+      if (isPopupDismissedError(err)) {
+        setErrorMsg('');
+        setIsNetworkErrorState(false);
+        return;
+      }
+      if (isNetworkDropError(err)) {
+        setIsNetworkErrorState(true);
+        setErrorMsg(getNetworkDropMessage(lang));
+        return;
+      }
       if (provider === 'apple') {
         console.error('[AppleSignInError]', err);
-        const code =
-          typeof err === 'object' && err !== null && 'code' in err
-            ? String((err as { code: unknown }).code)
-            : '';
+        const { code } = getAuthErrorCodeAndMessage(err);
         if (code.includes('account-exists-with-different-credential')) {
           setPendingAppleLink(true);
         }
@@ -344,16 +408,15 @@ export function EarlyAccessModal({
   const handleGoogleAndLinkApple = async () => {
     if (isSubmitting) return;
     setErrorMsg('');
+    setIsNetworkErrorState(false);
+    if (!ensureOnlineBeforeAuth()) return;
     setIsSubmitting(true);
     try {
       await signInAdminWithGoogle();
       try {
         await linkAppleToCurrentUser();
       } catch (linkErr) {
-        const linkCode =
-          typeof linkErr === 'object' && linkErr !== null && 'code' in linkErr
-            ? String((linkErr as { code: unknown }).code)
-            : '';
+        const { code: linkCode } = getAuthErrorCodeAndMessage(linkErr);
         if (!linkCode.includes('provider-already-linked')) {
           throw linkErr;
         }
@@ -362,6 +425,16 @@ export function EarlyAccessModal({
       handleResetAndClose();
       onAuthSuccess?.();
     } catch (err) {
+      if (isPopupDismissedError(err)) {
+        setErrorMsg('');
+        setIsNetworkErrorState(false);
+        return;
+      }
+      if (isNetworkDropError(err)) {
+        setIsNetworkErrorState(true);
+        setErrorMsg(getNetworkDropMessage(lang));
+        return;
+      }
       console.error('[AppleSignInError]', err);
       setErrorMsg(getFriendlyAuthError(err, lang));
     } finally {
@@ -371,6 +444,7 @@ export function EarlyAccessModal({
 
   const handleForgotPassword = async () => {
     setErrorMsg('');
+    setIsNetworkErrorState(false);
     setResetSent(false);
     if (!email.trim()) {
       setErrorMsg(
@@ -380,11 +454,17 @@ export function EarlyAccessModal({
       );
       return;
     }
+    if (!ensureOnlineBeforeAuth()) return;
     try {
       await sendAdminPasswordReset(email);
       setResetSent(true);
     } catch (err) {
-      setErrorMsg(getFriendlyAuthError(err, lang));
+      if (isNetworkDropError(err)) {
+        setIsNetworkErrorState(true);
+        setErrorMsg(getNetworkDropMessage(lang));
+      } else {
+        setErrorMsg(getFriendlyAuthError(err, lang));
+      }
     }
   };
 
