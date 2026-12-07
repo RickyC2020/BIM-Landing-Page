@@ -585,7 +585,7 @@ export const translations: Record<Language, TranslationContent> = {
       eyebrow: 'Support & FAQ',
       title: 'We are here to help your store run smoothly',
       subtitle:
-        'Have a question about getting started, syncing phones and tablets, or setting your local tax rate? Reach out to our team anytime.',
+        'Have a question about getting started, uploading supplier invoices, or setting your local tax rate? Reach out to our team anytime.',
       contactTitle: 'Talk to Our Support Team',
       contactDesc:
         'Friendly help in both English and Simplified Chinese for onboarding, cross-device syncing, and billing questions.',
@@ -1146,7 +1146,7 @@ export const translations: Record<Language, TranslationContent> = {
       eyebrow: '支持与常见问题',
       title: '随时为您提供贴心支持，让门店运转更省心',
       subtitle:
-        '关于开始使用、手机与平板同步，或设置门店适用税率有任何疑问？欢迎随时联系我们的团队。',
+        '对快速上手、上传供应商发票或设置本地税率有任何疑问？欢迎随时联系我们的支持团队。',
       contactTitle: '联系支持团队',
       contactDesc:
         '提供亲切的英文与简体中文服务，协助您完成门店配置、跨设备同步与订阅咨询。',
