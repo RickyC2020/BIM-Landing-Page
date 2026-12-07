@@ -106,8 +106,8 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
     }
     if (code.includes('account-exists-with-different-credential')) {
       return customEmail
-        ? `该邮箱（${customEmail}）已关联 Google 或邮箱密码账号。请先使用 Google 或邮箱登录，以将 Apple ID 绑定到现有店铺账本。`
-        : '该邮箱已关联 Google 或邮箱密码账号。请先使用 Google 或邮箱登录，以将 Apple ID 绑定到现有店铺账本。';
+        ? `该邮箱（${customEmail}）已关联其他登录方式。请先使用原登录方式登录，然后在「企业资料与账号」中绑定 Google 或 Apple。`
+        : '该邮箱已关联其他登录方式。请先使用原登录方式登录，然后在「企业资料与账号」中绑定 Google 或 Apple。';
     }
     if (code.includes('network-request-failed')) {
       return getNetworkDropMessage('zh');
@@ -144,8 +144,8 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
   }
   if (code.includes('account-exists-with-different-credential')) {
     return customEmail
-      ? `An account already exists for ${customEmail} with Google or Email/Password. Please sign in with Google or Email first so your Apple ID links to your existing store ledger.`
-      : 'An account already exists with this email using Google or Email/Password. Please sign in with Google or Email first so your Apple ID links to your existing store ledger.';
+      ? `An account already exists for ${customEmail}. Sign in with your original provider first, then link Google or Apple in Store Profile & Account.`
+      : 'An account already exists with this email. Sign in with your original provider first, then link Google or Apple in Store Profile & Account.';
   }
   if (code.includes('network-request-failed')) {
     return getNetworkDropMessage('en');

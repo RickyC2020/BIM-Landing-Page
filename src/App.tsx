@@ -691,6 +691,12 @@ export function App() {
               profileModalOpen={profileModalOpen}
               onCloseProfileModal={() => setProfileModalOpen(false)}
               onSignOut={handleSignOut}
+              onSwitchAccount={() =>
+                void handleSignOut().then(() => {
+                  setSelectedAuthMode('signin');
+                  setModalOpen(true);
+                })
+              }
               refreshTrigger={portalRefreshKey}
               onLoadingChange={setPortalRefreshing}
               hasPaddleCustomer={Boolean(billingProfile?.hasPaddleCustomer)}

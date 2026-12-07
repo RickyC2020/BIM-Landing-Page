@@ -1,5 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { sendEmailVerification, type User } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  linkWithPopup,
+  sendEmailVerification,
+  type User,
+} from 'firebase/auth';
 import { auth } from '../firebase';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
@@ -119,6 +124,7 @@ interface AdminDashboardProps {
   profileModalOpen: boolean;
   onCloseProfileModal: () => void;
   onSignOut: () => void;
+  onSwitchAccount?: () => void;
   refreshTrigger?: number;
   onLoadingChange?: (loading: boolean) => void;
   hasPaddleCustomer?: boolean;
@@ -294,6 +300,7 @@ export function AdminDashboard({
   profileModalOpen,
   onCloseProfileModal,
   onSignOut,
+  onSwitchAccount,
   refreshTrigger = 0,
   onLoadingChange,
   hasPaddleCustomer = false,
@@ -430,6 +437,8 @@ export function AdminDashboard({
   const [verifyResendCooldownUntil, setVerifyResendCooldownUntil] = useState(0);
   const [linkingApple, setLinkingApple] = useState(false);
   const [appleLinked, setAppleLinked] = useState(false);
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [googleLinked, setGoogleLinked] = useState(false);
   const [dismissedAppleLinkBanner, setDismissedAppleLinkBanner] = useState(false);
   const [appleLinkFeedback, setAppleLinkFeedback] = useState<{
     type: 'success' | 'error';
@@ -1197,6 +1206,65 @@ export function AdminDashboard({
   const isAppleLinked =
     appleLinked ||
     Boolean(user?.providerData?.some((p) => p?.providerId === 'apple.com'));
+
+  const isGoogleLinked =
+    googleLinked ||
+    Boolean(user?.providerData?.some((p) => p?.providerId === 'google.com'));
+
+  const handleLinkGoogleAccount = async () => {
+    if (linkingGoogle || isGoogleLinked || !auth.currentUser) return;
+    setAppleLinkFeedback(null);
+    setLinkingGoogle(true);
+    try {
+      await linkWithPopup(auth.currentUser, new GoogleAuthProvider());
+      setGoogleLinked(true);
+      setAppleLinkFeedback({
+        type: 'success',
+        message:
+          lang === 'zh'
+            ? 'Google 账号已成功绑定到当前账号。'
+            : 'Google account linked to your account.',
+      });
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      if (code.includes('provider-already-linked')) {
+        setGoogleLinked(true);
+        setAppleLinkFeedback({
+          type: 'success',
+          message:
+            lang === 'zh'
+              ? '您的账号已绑定 Google。'
+              : 'Google is already linked to this account.',
+        });
+      } else if (code.includes('credential-already-in-use')) {
+        setAppleLinkFeedback({
+          type: 'error',
+          message:
+            lang === 'zh'
+              ? '此 Google 账号已绑定到另一个账号。'
+              : 'This Google account is already linked to a different account.',
+        });
+      } else if (
+        code.includes('popup-closed-by-user') ||
+        code.includes('cancelled-popup-request')
+      ) {
+        setAppleLinkFeedback(null);
+      } else {
+        setAppleLinkFeedback({
+          type: 'error',
+          message:
+            lang === 'zh'
+              ? '绑定 Google 账号失败，请重试。'
+              : 'Could not link Google account. Please try again.',
+        });
+      }
+    } finally {
+      setLinkingGoogle(false);
+    }
+  };
 
   const handleLinkAppleId = async () => {
     if (linkingApple || isAppleLinked) return;
@@ -2272,23 +2340,51 @@ export function AdminDashboard({
     const isAppleOnly =
       providerIds.length > 0 && providerIds.every((id) => id === 'apple.com');
     if (!isAppleOnly) return false;
-    return (
+    const isPrivateRelay = String(user?.email || '')
+      .toLowerCase()
+      .endsWith('@privaterelay.appleid.com');
+    const hasNoLedgerData =
       (data.suppliers?.length ?? 0) === 0 &&
       (data.invoices?.length ?? 0) === 0 &&
-      kpiInvoices.length === 0
-    );
+      kpiInvoices.length === 0;
+    return hasNoLedgerData || (isPrivateRelay && kpiInvoices.length === 0);
   })();
 
   return (
     <section className="min-h-[calc(100dvh-72px)] overflow-x-clip bg-[#F8FAFC] py-10 sm:py-12">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         {showUnlinkedAppleEmptyBanner && (
-          <div className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] px-4 py-3 text-xs text-[#0F172A]">
-            <p className="font-medium leading-relaxed">
-              {lang === 'zh'
-                ? '已有 Google 或邮箱登录的 BIM 账号？请先退出登录，使用原账号登录后在「企业资料」中点击「绑定 Apple ID」即可同步您的账本。'
-                : "Already have a BIM account with Google or Email? Sign out, log in with that account first, and click 'Link Apple ID' in Store Profile to sync your ledger."}
-            </p>
+          <div className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] px-4 py-3.5 text-xs text-[#0F172A] shadow-2xs">
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-[#1C608C]">
+                {lang === 'zh'
+                  ? '正在寻找原有的 Google 或邮箱账本？'
+                  : 'Looking for your existing Google or Email ledger?'}
+              </p>
+              <p className="mt-1 font-medium leading-relaxed text-[#334155]">
+                {lang === 'zh'
+                  ? '您当前通过 Apple 登录，且此账号下暂无发票。如果您已有 Google 或邮箱 BIM 账号，请先切换并登录原账号，然后在「企业资料与账号」中点击「绑定 Apple ID」即可同步。'
+                  : "You're signed in with Apple on an empty ledger. Switch to your original Google or Email account first, then link your Apple ID inside Store Profile & Account."}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => (onSwitchAccount ? onSwitchAccount() : onSignOut())}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C608C] px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#164E73] cursor-pointer"
+                >
+                  <span>
+                    {lang === 'zh' ? '切换账号并绑定 →' : 'Switch Account to Link →'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedAppleLinkBanner(true)}
+                  className="inline-flex items-center rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] transition hover:bg-[#F8FAFC] cursor-pointer"
+                >
+                  {lang === 'zh' ? '在此创建新门店' : 'Set Up New Store Here'}
+                </button>
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => setDismissedAppleLinkBanner(true)}
@@ -3730,6 +3826,43 @@ export function AdminDashboard({
                 <span className="text-xs font-semibold text-[#64748B]">
                   {lang === 'zh' ? '登录方式：' : 'Sign-in Methods:'}
                 </span>
+                {isGoogleLinked ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{lang === 'zh' ? '已绑定 Google' : 'Google Linked'}</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={linkingGoogle}
+                    onClick={() => void handleLinkGoogleAccount()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-xs font-bold text-[#0F172A] shadow-2xs transition hover:border-[#3B6E9C] hover:bg-[#F8FAFC] disabled:opacity-60 cursor-pointer"
+                  >
+                    {linkingGoogle ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.37 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                        />
+                      </svg>
+                    )}
+                    <span>{lang === 'zh' ? '绑定 Google 账号' : 'Link Google Account'}</span>
+                  </button>
+                )}
                 {isAppleLinked ? (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
                     <Check className="h-3.5 w-3.5" />
