@@ -740,12 +740,24 @@ export function App() {
                             ? setShowDashboard(true)
                             : handleOpenEarlyAccess('register')
                         }
-                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1C608C] px-6 py-3.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#164E73] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C608C] cursor-pointer"
+                        className="group inline-flex items-center justify-center gap-2.5 rounded-full bg-gradient-to-b from-[#2B649B] to-[#1E4872] px-6 py-3.5 text-sm font-semibold text-white shadow-md shadow-[#25598B]/25 transition-all duration-200 hover:-translate-y-0.5 hover:from-[#235687] hover:to-[#183B5E] hover:shadow-lg hover:shadow-[#25598B]/30 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C608C] cursor-pointer"
                       >
+                        {authUser && storeName.trim() && (
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 shrink-0 rounded-full bg-emerald-400"
+                          />
+                        )}
                         <span>
-                          {lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
+                          {authUser && storeName.trim()
+                            ? lang === 'zh'
+                              ? `进入 ${storeName.trim()} 管理后台`
+                              : `Open ${storeName.trim()} Portal`
+                            : lang === 'zh'
+                              ? '打开网页端后台'
+                              : 'Open Web Portal'}
                         </span>
-                        <ArrowRight className="h-4 w-4 shrink-0" />
+                        <ArrowRight className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:translate-x-1" />
                       </button>
 
                       <p className="mt-3.5 flex flex-wrap items-center gap-2 text-xs font-medium text-[#64748B]">
