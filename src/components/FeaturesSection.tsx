@@ -193,7 +193,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
   return (
     <section
       id="features"
-      className="scroll-mt-20 border-t border-[#E2E8F0] bg-[#F8FAFC] py-20 sm:py-24"
+      className="scroll-mt-20 border-y border-slate-200/80 bg-slate-100/95 py-20 sm:py-24"
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="max-w-2xl">
@@ -217,7 +217,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               <article
                 onMouseMove={handleCardMouseMove}
                 onMouseLeave={handleCardMouseLeave}
-                style={{ '--spotlight-color': 'rgba(37, 99, 235, 0.75)' } as CSSProperties}
+                style={{ '--spotlight-color': 'rgba(37, 99, 235, 0.9)' } as CSSProperties}
                 className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
               >
                 {spotlightBorder}
@@ -273,7 +273,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               <article
                 onMouseMove={handleCardMouseMove}
                 onMouseLeave={handleCardMouseLeave}
-                style={{ '--spotlight-color': 'rgba(225, 29, 72, 0.75)' } as CSSProperties}
+                style={{ '--spotlight-color': 'rgba(225, 29, 72, 0.9)' } as CSSProperties}
                 className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
               >
                 {spotlightBorder}
@@ -344,7 +344,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               <article
                 onMouseMove={handleCardMouseMove}
                 onMouseLeave={handleCardMouseLeave}
-                style={{ '--spotlight-color': 'rgba(217, 119, 6, 0.75)' } as CSSProperties}
+                style={{ '--spotlight-color': 'rgba(217, 119, 6, 0.9)' } as CSSProperties}
                 className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
               >
                 {spotlightBorder}
@@ -431,7 +431,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               <article
                 onMouseMove={handleCardMouseMove}
                 onMouseLeave={handleCardMouseLeave}
-                style={{ '--spotlight-color': 'rgba(16, 185, 129, 0.75)' } as CSSProperties}
+                style={{ '--spotlight-color': 'rgba(16, 185, 129, 0.9)' } as CSSProperties}
                 className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
               >
                 {spotlightBorder}
@@ -501,7 +501,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               <article
                 onMouseMove={handleCardMouseMove}
                 onMouseLeave={handleCardMouseLeave}
-                style={{ '--spotlight-color': 'rgba(14, 165, 233, 0.75)' } as CSSProperties}
+                style={{ '--spotlight-color': 'rgba(14, 165, 233, 0.9)' } as CSSProperties}
                 className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
               >
                 {spotlightBorder}
@@ -568,7 +568,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               <article
                 onMouseMove={handleCardMouseMove}
                 onMouseLeave={handleCardMouseLeave}
-                style={{ '--spotlight-color': 'rgba(99, 102, 241, 0.75)' } as CSSProperties}
+                style={{ '--spotlight-color': 'rgba(99, 102, 241, 0.9)' } as CSSProperties}
                 className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
               >
                 {spotlightBorder}
