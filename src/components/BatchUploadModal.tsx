@@ -41,8 +41,11 @@ import {
   type PreSavePriceCheckResult,
 } from '../utils/priceCheck';
 
+export const MAX_BATCH_SIZE = 10;
+
 export interface BatchUploadModalProps {
   files: File[];
+  initialNotice?: string | null;
   ownerUid: string;
   defaultCurrency: string;
   existingSuppliers: SupplierProfileRecord[];
@@ -196,6 +199,7 @@ function createEmptyQueueItem(file: File, defaultCurrency: string, idx: number):
 
 export function BatchUploadModal({
   files,
+  initialNotice = null,
   ownerUid,
   defaultCurrency,
   existingSuppliers,
@@ -218,6 +222,7 @@ export function BatchUploadModal({
     null,
   );
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [batchNotice, setBatchNotice] = useState<string | null>(initialNotice);
   const [priceCheckPrompt, setPriceCheckPrompt] = useState<{
     itemId: string;
     supplier: string;
@@ -529,7 +534,8 @@ export function BatchUploadModal({
   // Initialize queue in staging phase when files prop changes (no immediate OCR)
   useEffect(() => {
     if (!files || files.length === 0) return;
-    const initial = files.map((f, idx) =>
+    const cappedFiles = files.slice(0, MAX_BATCH_SIZE);
+    const initial = cappedFiles.map((f, idx) =>
       createEmptyQueueItem(f, defaultCurrency || 'JMD', idx),
     );
     queueRef.current = initial;
@@ -537,6 +543,10 @@ export function BatchUploadModal({
     setPhase('staging');
     setSelectedId(initial[0]?.id ?? null);
     setGlobalError(null);
+    setBatchNotice(
+      initialNotice ||
+        (files.length > MAX_BATCH_SIZE ? b.batchCapNotice : null),
+    );
     setPriceCheckPrompt(null);
     void prepareStagedPreviews(initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -630,7 +640,20 @@ export function BatchUploadModal({
 
   const handleAddFiles = (newFiles: File[]) => {
     if (newFiles.length === 0) return;
-    const added = newFiles.map((f, idx) => {
+    const availableSlots = Math.max(0, MAX_BATCH_SIZE - queue.length);
+    if (availableSlots <= 0) {
+      setBatchNotice(b.batchCapNotice);
+      return;
+    }
+    const filesToAdd = newFiles.slice(0, availableSlots);
+    if (newFiles.length > availableSlots) {
+      setBatchNotice(
+        b.batchAddCapNotice.replace('{added}', String(availableSlots)),
+      );
+    } else {
+      setBatchNotice(null);
+    }
+    const added = filesToAdd.map((f, idx) => {
       const item = createEmptyQueueItem(f, defaultCurrency || 'JMD', queue.length + idx);
       return phase === 'staging' ? item : { ...item, status: 'queued' as const };
     });
@@ -958,12 +981,16 @@ export function BatchUploadModal({
             />
             <button
               type="button"
-              disabled={isSavingAll}
+              disabled={isSavingAll || queue.length >= MAX_BATCH_SIZE}
               onClick={() => addFilesInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#334155] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#334155] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>{b.addMoreFiles}</span>
+              <span>
+                {queue.length >= MAX_BATCH_SIZE
+                  ? b.batchAtLimitLabel
+                  : b.addMoreFiles}
+              </span>
             </button>
 
             {phase === 'review' && (
@@ -1007,9 +1034,15 @@ export function BatchUploadModal({
           </div>
         </div>
 
-        {/* Quota / Global Warning Banners */}
-        {(quotaPausedCount > 0 || globalError) && (
+        {/* Quota / Cap / Global Warning Banners */}
+        {(quotaPausedCount > 0 || batchNotice || globalError) && (
           <div className="shrink-0 space-y-2 border-b border-[#E2E8F0] bg-[#FFFBEB] px-4 py-2.5 sm:px-6">
+            {batchNotice && (
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>{batchNotice}</span>
+              </div>
+            )}
             {quotaPausedCount > 0 && (
               <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />

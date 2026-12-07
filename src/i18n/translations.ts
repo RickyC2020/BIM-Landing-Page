@@ -406,6 +406,9 @@ export interface TranslationContent {
     manualEntryAll: string;
     manualEntrySub: string;
     swapFileBtn: string;
+    batchCapNotice: string;
+    batchAddCapNotice: string;
+    batchAtLimitLabel: string;
   };
 }
 
@@ -978,7 +981,7 @@ export const translations: Record<Language, TranslationContent> = {
     },
     batchUpload: {
       modalTitle: 'Batch Upload & Scan Invoices',
-      queueCount: '{count} invoices in queue',
+      queueCount: '{count} / 10 invoices',
       addMoreFiles: 'Add Files',
       autoScanAll: 'Auto-Scan All',
       saveAllReady: 'Save All Ready ({count})',
@@ -1017,6 +1020,11 @@ export const translations: Record<Language, TranslationContent> = {
       manualEntryAll: 'Manual Entry',
       manualEntrySub: 'Unlimited · 0 scans used',
       swapFileBtn: 'Replace File',
+      batchCapNotice:
+        'Maximum 10 invoices per batch — only the first 10 files were added.',
+      batchAddCapNotice:
+        'Maximum 10 invoices per batch — added {added} file(s) up to the 10-invoice limit.',
+      batchAtLimitLabel: '10 / 10 Max',
     },
   },
   zh: {
@@ -1585,7 +1593,7 @@ export const translations: Record<Language, TranslationContent> = {
     },
     batchUpload: {
       modalTitle: '批量上传与扫描发票',
-      queueCount: '队列中共有 {count} 张发票',
+      queueCount: '已选 {count} / 10 张发票',
       addMoreFiles: '添加文件',
       autoScanAll: '全部自动扫描',
       saveAllReady: '保存全部就绪 ({count})',
@@ -1622,6 +1630,11 @@ export const translations: Record<Language, TranslationContent> = {
       manualEntryAll: '手动录入',
       manualEntrySub: '不限次数 · 消耗 0 次扫描',
       swapFileBtn: '替换文件',
+      batchCapNotice:
+        '每批最多上传 10 张发票——仅前 10 个文件已加入队列。',
+      batchAddCapNotice:
+        '每批最多上传 10 张发票——已补充添加 {added} 个文件，达到 10 张上限。',
+      batchAtLimitLabel: '已达 10 张上限',
     },
   },
 };

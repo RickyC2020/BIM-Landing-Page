@@ -445,6 +445,7 @@ export function AdminDashboard({
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadBatchFiles, setUploadBatchFiles] = useState<File[]>([]);
+  const [uploadBatchNotice, setUploadBatchNotice] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const isDragOverRef = useRef(false);
@@ -487,16 +488,27 @@ export function AdminDashboard({
   handleSelectedReceiptFileRef.current = handleSelectedReceiptFile;
 
   const handleSelectedReceiptFiles = (selectedList: File[]) => {
+    const MAX_BATCH_SIZE = 10;
     const accepted = selectedList.filter(isAcceptedImageFile);
     if (accepted.length === 0) {
       handleSelectedReceiptFile(selectedList[0]);
       return;
     }
-    setDropNotice(null);
     if (accepted.length === 1) {
+      setDropNotice(null);
+      setUploadBatchNotice(null);
       setUploadFile(accepted[0]);
       return;
     }
+    if (accepted.length > MAX_BATCH_SIZE) {
+      const notice = translations[lang].batchUpload.batchCapNotice;
+      setDropNotice(notice);
+      setUploadBatchNotice(notice);
+      setUploadBatchFiles(accepted.slice(0, MAX_BATCH_SIZE));
+      return;
+    }
+    setDropNotice(null);
+    setUploadBatchNotice(null);
     setUploadBatchFiles(accepted);
   };
   const handleSelectedReceiptFilesRef = useRef(handleSelectedReceiptFiles);
@@ -4321,6 +4333,7 @@ export function AdminDashboard({
         {uploadBatchFiles.length > 0 && (
           <BatchUploadModal
             files={uploadBatchFiles}
+            initialNotice={uploadBatchNotice}
             ownerUid={user.uid}
             defaultCurrency={settingsForm.currency}
             existingSuppliers={data?.suppliers ?? []}
@@ -4330,7 +4343,10 @@ export function AdminDashboard({
               activeLimits.scanLimit - (data?.scanCount ?? 0),
             )}
             lang={lang}
-            onClose={() => setUploadBatchFiles([])}
+            onClose={() => {
+              setUploadBatchFiles([]);
+              setUploadBatchNotice(null);
+            }}
             onScanConsumed={() => {
               setData((prev) =>
                 prev ? { ...prev, scanCount: prev.scanCount + 1 } : prev,
