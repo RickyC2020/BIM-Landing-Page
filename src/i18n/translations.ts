@@ -588,7 +588,7 @@ export const translations: Record<Language, TranslationContent> = {
         'Have a question about getting started, uploading supplier invoices, or setting your local tax rate? Reach out to our team anytime.',
       contactTitle: 'Talk to Our Support Team',
       contactDesc:
-        'Friendly help in both English and Simplified Chinese for onboarding, cross-device syncing, and billing questions.',
+        'Dedicated English support for onboarding, invoice management, and billing questions—across both our English and Simplified Chinese interfaces.',
       emailLabel: 'Email Support',
       emailValue: 'support@biminvoice.com',
       emailNote: 'We usually reply within 1 business day',
@@ -1149,7 +1149,7 @@ export const translations: Record<Language, TranslationContent> = {
         '对快速上手、上传供应商发票或设置本地税率有任何疑问？欢迎随时联系我们的支持团队。',
       contactTitle: '联系支持团队',
       contactDesc:
-        '提供亲切的英文与简体中文服务，协助您完成门店配置、跨设备同步与订阅咨询。',
+        '为英文及简体中文界面用户提供专属英文客户支持，协助解决快速上手、发票管理及账单相关问题。',
       emailLabel: '电子邮件支持',
       emailValue: 'support@biminvoice.com',
       emailNote: '通常在 1 个工作日内回复',
