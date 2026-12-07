@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type CSSProperties, type MouseEvent } from 'react';
 import {
   AlertTriangle,
   Calculator,
@@ -172,6 +172,24 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
   const [scanItem, priceItem, billsItem, whatsappItem, syncItem, bilingualItem] =
     t.features.items;
 
+  const handleCardMouseMove = (e: MouseEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty('--mouse-x', `${e.clientX - rect.left}px`);
+    e.currentTarget.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`);
+    e.currentTarget.style.setProperty('--spotlight-opacity', '1');
+  };
+
+  const handleCardMouseLeave = (e: MouseEvent<HTMLElement>) => {
+    e.currentTarget.style.setProperty('--spotlight-opacity', '0');
+  };
+
+  const spotlightBorder = (
+    <div
+      aria-hidden="true"
+      className="feature-spotlight-border pointer-events-none absolute -inset-px z-20 rounded-[inherit] transition-opacity duration-300"
+    />
+  );
+
   return (
     <section
       id="features"
@@ -196,7 +214,13 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
                 }`}
             >
-              <article className="flex w-full flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:border-[#3B6E9C]/40 hover:shadow-md sm:p-7">
+              <article
+                onMouseMove={handleCardMouseMove}
+                onMouseLeave={handleCardMouseLeave}
+                style={{ '--spotlight-color': 'rgba(37, 99, 235, 0.75)' } as CSSProperties}
+                className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
+              >
+                {spotlightBorder}
                 <div>
                   <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#3B6E9C]/20 bg-[#3B6E9C]/10 text-[#3B6E9C]">
                     <Camera className="h-5 w-5" />
@@ -246,7 +270,13 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
                 }`}
             >
-              <article className="flex w-full flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:border-[#3B6E9C]/40 hover:shadow-md sm:p-7">
+              <article
+                onMouseMove={handleCardMouseMove}
+                onMouseLeave={handleCardMouseLeave}
+                style={{ '--spotlight-color': 'rgba(225, 29, 72, 0.75)' } as CSSProperties}
+                className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
+              >
+                {spotlightBorder}
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#3B6E9C]/20 bg-[#3B6E9C]/10 text-[#3B6E9C]">
@@ -311,7 +341,13 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
                 }`}
             >
-              <article className="flex w-full flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:border-[#3B6E9C]/40 hover:shadow-md sm:p-7">
+              <article
+                onMouseMove={handleCardMouseMove}
+                onMouseLeave={handleCardMouseLeave}
+                style={{ '--spotlight-color': 'rgba(217, 119, 6, 0.75)' } as CSSProperties}
+                className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
+              >
+                {spotlightBorder}
                 <div>
                   <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#3B6E9C]/20 bg-[#3B6E9C]/10 text-[#3B6E9C]">
                     <Clock className="h-5 w-5" />
@@ -392,7 +428,13 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
                 }`}
             >
-              <article className="flex w-full flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:border-[#3B6E9C]/40 hover:shadow-md sm:p-7">
+              <article
+                onMouseMove={handleCardMouseMove}
+                onMouseLeave={handleCardMouseLeave}
+                style={{ '--spotlight-color': 'rgba(16, 185, 129, 0.75)' } as CSSProperties}
+                className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
+              >
+                {spotlightBorder}
                 <div>
                   <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700">
                     <MessageCircle className="h-5 w-5" />
@@ -456,7 +498,13 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
                 }`}
             >
-              <article className="flex w-full flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:border-[#3B6E9C]/40 hover:shadow-md sm:p-7">
+              <article
+                onMouseMove={handleCardMouseMove}
+                onMouseLeave={handleCardMouseLeave}
+                style={{ '--spotlight-color': 'rgba(14, 165, 233, 0.75)' } as CSSProperties}
+                className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
+              >
+                {spotlightBorder}
                 <div>
                   <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#3B6E9C]/20 bg-[#3B6E9C]/10 text-[#3B6E9C]">
                     <Cloud className="h-5 w-5" />
@@ -517,7 +565,13 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
               className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
                 }`}
             >
-              <article className="flex w-full flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:border-[#3B6E9C]/40 hover:shadow-md sm:p-7">
+              <article
+                onMouseMove={handleCardMouseMove}
+                onMouseLeave={handleCardMouseLeave}
+                style={{ '--spotlight-color': 'rgba(99, 102, 241, 0.75)' } as CSSProperties}
+                className="feature-spotlight-card relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 hover:shadow-md sm:p-7"
+              >
+                {spotlightBorder}
                 <div>
                   <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#3B6E9C]/20 bg-[#3B6E9C]/10 text-[#3B6E9C]">
                     <Globe2 className="h-5 w-5" />
