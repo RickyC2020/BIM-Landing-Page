@@ -33,7 +33,6 @@ export function Navbar({
   profileLoading = false,
   showDashboard = false,
   onOpenDashboard,
-  onSignOut,
   activePortalTab = 'ledger',
   onSelectPortalTab,
   onOpenPortalSupport,
@@ -187,30 +186,21 @@ export function Navbar({
                 <User className="h-4 w-4" />
               </button>
             ) : isAuthenticated ? (
-              <>
-                {!storeName && profileLoading ? (
-                  <span
-                    aria-label={lang === 'zh' ? '正在加载门店信息' : 'Loading store profile'}
-                    className="inline-block h-[30px] min-w-[116px] animate-pulse rounded-full border border-[#BAE6FD]/60 bg-[#E0F2FE]/70"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onOpenDashboard}
-                    title={lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
-                    className="min-w-[96px] max-w-[180px] truncate whitespace-nowrap rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-1.5 text-center text-xs font-semibold text-[#3B6E9C] shadow-2xs transition-colors duration-200 hover:border-[#3B6E9C]/50 hover:bg-[#E0F2FE] cursor-pointer"
-                  >
-                    {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
-                  </button>
-                )}
+              !storeName && profileLoading ? (
+                <span
+                  aria-label={lang === 'zh' ? '正在加载门店信息' : 'Loading store profile'}
+                  className="inline-block h-[30px] min-w-[116px] animate-pulse rounded-full border border-[#BAE6FD]/60 bg-[#E0F2FE]/70"
+                />
+              ) : (
                 <button
                   type="button"
-                  onClick={onSignOut}
-                  className="min-w-[74px] whitespace-nowrap rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-center text-xs font-semibold text-[#475569] transition-colors duration-200 hover:border-[#CBD5E1] hover:text-[#0F172A] cursor-pointer"
+                  onClick={onOpenDashboard}
+                  title={lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
+                  className="min-w-[96px] max-w-[180px] truncate whitespace-nowrap rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-1.5 text-center text-xs font-semibold text-[#3B6E9C] shadow-2xs transition-colors duration-200 hover:border-[#3B6E9C]/50 hover:bg-[#E0F2FE] cursor-pointer"
                 >
-                  {lang === 'zh' ? '退出' : 'Sign Out'}
+                  {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
                 </button>
-              </>
+              )
             ) : (
               <button
                 type="button"
@@ -305,32 +295,20 @@ export function Navbar({
                 ))}
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   {isAuthenticated ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileOpen(false);
-                          onOpenDashboard?.();
-                        }}
-                        className="truncate rounded-lg bg-[#3B6E9C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#2F5A82] cursor-pointer"
-                      >
-                        {!storeName && profileLoading ? (
-                          <span className="inline-block h-3.5 w-20 animate-pulse rounded bg-white/40 align-middle" />
-                        ) : (
-                          storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileOpen(false);
-                          onSignOut?.();
-                        }}
-                        className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5 text-sm font-semibold text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
-                      >
-                        {lang === 'zh' ? '退出' : 'Sign Out'}
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        onOpenDashboard?.();
+                      }}
+                      className="col-span-2 truncate rounded-lg bg-[#3B6E9C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#2F5A82] cursor-pointer"
+                    >
+                      {!storeName && profileLoading ? (
+                        <span className="inline-block h-3.5 w-20 animate-pulse rounded bg-white/40 align-middle" />
+                      ) : (
+                        storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')
+                      )}
+                    </button>
                   ) : (
                     <button
                       type="button"
