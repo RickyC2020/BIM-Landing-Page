@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Check, CreditCard, Loader2, ShieldCheck } from 'lucide-react';
+import { Check, CreditCard, Loader2 } from 'lucide-react';
 import type { Language, TranslationContent } from '../i18n/translations';
 import type { PlanTier } from '../services/portalService';
 import { useScrollReveal } from '../hooks/useScrollReveal';
@@ -332,8 +332,8 @@ export function PricingSection({
         </div>
 
         {/* Value Callout & Billing Trust Banner */}
-        <div className="mx-auto mt-10 flex max-w-3xl items-center justify-center gap-2.5 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5 text-center text-xs font-medium text-[#475569] sm:text-sm">
-          <ShieldCheck className="h-4 w-4 shrink-0 text-[#3B6E9C]" />
+        <div className="mx-auto mt-10 flex max-w-3xl items-start justify-center gap-2.5 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5 text-left text-xs font-medium text-[#475569] sm:items-center sm:text-center sm:text-sm">
+          <CreditCard className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 sm:mt-0" />
           <span>{t.pricing.trustNote}</span>
         </div>
       </div>
