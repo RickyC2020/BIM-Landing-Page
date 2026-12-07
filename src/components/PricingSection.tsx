@@ -124,45 +124,73 @@ export function PricingSection({
             </button>
           </div>
 
-          {isAuthenticated && (
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-[#BAE6FD] bg-[#F0F9FF]/70 px-4 py-3 text-xs">
-              <span className="font-semibold text-[#475569]">
-                {lang === 'zh' ? '当前订阅方案：' : 'Active Plan:'}
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#3B6E9C] px-3 py-1 font-bold text-white">
-                {t.pricing.tiers.find((item) => TIER_ID_TO_PLAN[item.id] === currentTier)?.name ||
-                  currentTier}
-              </span>
-              {subscriptionStatus && (
+          {isAuthenticated && (() => {
+            const activeTierName =
+              t.pricing.tiers.find((item) => TIER_ID_TO_PLAN[item.id] === currentTier)?.name ||
+              currentTier;
+            const normalizedStatus = subscriptionStatus.toLowerCase();
+            const statusLabel =
+              currentTier === 'starter' && (!normalizedStatus || normalizedStatus === 'free')
+                ? lang === 'zh'
+                  ? '免费版'
+                  : 'Free'
+                : normalizedStatus === 'active'
+                  ? lang === 'zh'
+                    ? '已激活'
+                    : 'Active'
+                  : normalizedStatus === 'trialing'
+                    ? lang === 'zh'
+                      ? '试用中'
+                      : 'Trialing'
+                    : normalizedStatus === 'past_due'
+                      ? lang === 'zh'
+                        ? '待续费'
+                        : 'Past Due'
+                      : normalizedStatus
+                        ? subscriptionStatus.replace(/_/g, ' ')
+                        : lang === 'zh'
+                          ? '已激活'
+                          : 'Active';
+            const isPastDue = normalizedStatus === 'past_due';
+
+            return (
+              <div className="mx-auto mt-5 flex w-fit flex-wrap items-center justify-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-1.5 text-xs shadow-2xs">
                 <span
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
-                    subscriptionStatus === 'active' || subscriptionStatus === 'trialing'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                      : subscriptionStatus === 'past_due'
-                        ? 'border-amber-200 bg-amber-50 text-amber-800'
-                        : 'border-slate-200 bg-white text-slate-600'
+                  aria-hidden="true"
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    isPastDue ? 'bg-amber-500' : 'bg-emerald-500'
+                  }`}
+                />
+                <span className="font-semibold text-[#475569]">
+                  {lang === 'zh' ? '当前方案：' : 'Active Plan:'}
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-bold ${
+                    isPastDue
+                      ? 'border-amber-200 bg-amber-50 text-amber-800'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-700'
                   }`}
                 >
-                  {subscriptionStatus.replace(/_/g, ' ')}
+                  {activeTierName} · {statusLabel}
                 </span>
-              )}
-              {hasPaddleCustomer && onManageBilling && (
-                <button
-                  type="button"
-                  disabled={portalLoading}
-                  onClick={onManageBilling}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B6E9C]/40 bg-white px-3.5 py-1.5 text-xs font-bold text-[#3B6E9C] shadow-2xs transition hover:border-[#3B6E9C] hover:bg-[#3B6E9C] hover:text-white disabled:opacity-60 cursor-pointer"
-                >
-                  {portalLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <CreditCard className="h-3.5 w-3.5" />
-                  )}
-                  <span>{lang === 'zh' ? '管理账单与订阅' : 'Manage Billing'}</span>
-                </button>
-              )}
-            </div>
-          )}
+                {hasPaddleCustomer && onManageBilling && (
+                  <button
+                    type="button"
+                    disabled={portalLoading}
+                    onClick={onManageBilling}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E9C]/35 bg-white px-3 py-0.5 text-xs font-bold text-[#3B6E9C] transition hover:border-[#3B6E9C] hover:bg-[#3B6E9C] hover:text-white disabled:opacity-60 cursor-pointer"
+                  >
+                    {portalLoading ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <CreditCard className="h-3 w-3" />
+                    )}
+                    <span>{lang === 'zh' ? '管理账单' : 'Manage Billing'}</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
           {billingError && (
             <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
@@ -199,10 +227,12 @@ export function PricingSection({
                 }`}
               >
                 <article
-                  className={`relative flex w-full min-w-0 flex-col justify-between rounded-2xl border bg-white p-6 transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 sm:p-7 ${
-                    isPopular
-                      ? 'border-[#3B6E9C] shadow-lg shadow-[#3B6E9C]/10 ring-2 ring-[#3B6E9C]/20 hover:shadow-xl'
-                      : 'border-[#E2E8F0] shadow-xs hover:border-[#3B6E9C]/40 hover:shadow-md'
+                  className={`relative flex w-full min-w-0 flex-col justify-between rounded-2xl border p-6 transition-all duration-200 ease-out delay-0 hover:-translate-y-0.5 sm:p-7 ${
+                    isCurrentTier
+                      ? 'border-emerald-500/60 bg-emerald-50/15 shadow-lg shadow-emerald-500/10 ring-2 ring-emerald-500/30 hover:shadow-xl'
+                      : isPopular
+                        ? 'border-[#3B6E9C] bg-white shadow-lg shadow-[#3B6E9C]/10 ring-2 ring-[#3B6E9C]/20 hover:shadow-xl'
+                        : 'border-[#E2E8F0] bg-white shadow-xs hover:border-[#3B6E9C]/40 hover:shadow-md'
                   }`}
                 >
                   <div>
