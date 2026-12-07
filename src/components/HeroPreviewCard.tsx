@@ -420,7 +420,7 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
       {/* Multi-Device Layered Showcase Container */}
       <div className="relative flex w-full max-w-[660px] flex-col items-center gap-5 md:block md:h-[580px]">
         {/* ==================== BACKGROUND: IPAD PRO (LANDSCAPE) ==================== */}
-        <div className="w-full max-w-[495px] rounded-[28px] bg-[#1C1C1E] p-[10px] shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)] ring-1 ring-slate-700/80 md:absolute md:left-0 md:top-2 md:w-[490px]">
+        <div className="animate-hero-float-ipad w-full max-w-[495px] rounded-[28px] bg-[#1C1C1E] p-[10px] shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)] ring-1 ring-slate-700/80 md:absolute md:left-0 md:top-2 md:w-[490px]">
           {/* iPad Camera dot on top bezel */}
           <div
             aria-hidden="true"
@@ -630,7 +630,7 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
         )}
 
         {/* ==================== FOREGROUND: IPHONE 15 PRO ==================== */}
-        <div className="relative z-10 w-[285px] rounded-[40px] bg-[#1C1C1E] p-[9px] shadow-[0_28px_70px_-12px_rgba(15,23,42,0.45)] ring-1 ring-slate-700/90 sm:w-[295px] md:absolute md:bottom-0 md:right-0">
+        <div className="animate-hero-float-iphone relative z-10 w-[285px] rounded-[40px] bg-[#1C1C1E] p-[9px] shadow-[0_28px_70px_-12px_rgba(15,23,42,0.45)] ring-1 ring-slate-700/90 sm:w-[295px] md:absolute md:bottom-0 md:right-0">
           {/* Side hardware buttons */}
           <div aria-hidden="true" className="absolute -left-[3px] top-20 h-6 w-[3px] rounded-l bg-slate-600" />
           <div aria-hidden="true" className="absolute -left-[3px] top-30 h-10 w-[3px] rounded-l bg-slate-600" />
