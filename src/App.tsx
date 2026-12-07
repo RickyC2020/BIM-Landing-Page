@@ -972,9 +972,6 @@ export function App() {
                 <h3 className="mt-1 text-lg font-bold text-[#0F172A]">
                   {t.support.contactTitle}
                 </h3>
-                <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
-                  {t.support.contactDesc}
-                </p>
               </div>
               <button
                 type="button"

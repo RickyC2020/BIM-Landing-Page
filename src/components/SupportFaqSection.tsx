@@ -24,12 +24,9 @@ export function SupportFaqSection({ t }: SupportFaqSectionProps) {
           <h2 className="mt-2.5 text-3xl font-bold tracking-tight text-[#0F172A] sm:text-4xl">
             {t.support.title}
           </h2>
-          <p className="mt-3.5 text-base leading-relaxed text-[#64748B]">
-            {t.support.subtitle}
-          </p>
         </div>
 
-        <div ref={ref} className="mt-12 grid gap-8 lg:grid-cols-12">
+        <div ref={ref} className="mt-10 grid gap-8 lg:grid-cols-12">
           {/* Contact Details Column */}
           <div
             className={`min-w-0 space-y-4 motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none lg:col-span-5 ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
@@ -37,11 +34,8 @@ export function SupportFaqSection({ t }: SupportFaqSectionProps) {
           >
             <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-6">
               <h3 className="text-lg font-semibold text-[#0F172A]">{t.support.contactTitle}</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-[#64748B]">
-                {t.support.contactDesc}
-              </p>
 
-              <div className="mt-6 space-y-3.5">
+              <div className="mt-4 space-y-3.5">
                 {/* Email Card */}
                 <a
                   href={`mailto:${t.support.emailValue}`}
