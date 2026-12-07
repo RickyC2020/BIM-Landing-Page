@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ExternalLink,
   FileImage,
   RotateCcw,
@@ -38,6 +39,8 @@ interface InvoiceDetailModalProps {
   displayCurrency?: string;
   defaultMinMarkupPercent?: number;
   usdRates?: Record<string, number>;
+  isDuplicate?: boolean;
+  onDismissDuplicate?: (invoice: InvoiceRecord) => void;
   onClose: () => void;
 }
 
@@ -141,6 +144,8 @@ export function InvoiceDetailModal({
   displayCurrency,
   defaultMinMarkupPercent = DEFAULT_MIN_MARKUP_PCT,
   usdRates = DEFAULT_USD_RATES,
+  isDuplicate = false,
+  onDismissDuplicate,
   onClose,
 }: InvoiceDetailModalProps) {
   const {
@@ -345,9 +350,28 @@ export function InvoiceDetailModal({
         {/* Modal Header */}
         <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">
           <div className="min-w-0 flex-1">
-            <h3 id="invoice-viewer-title" className="text-base font-bold text-[#0F172A]">
-              {c.title}
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 id="invoice-viewer-title" className="text-base font-bold text-[#0F172A]">
+                {c.title}
+              </h3>
+              {isDuplicate && (
+                <>
+                  <span className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    {lang === 'zh' ? '重复' : 'Duplicate'}
+                  </span>
+                  {onDismissDuplicate && (
+                    <button
+                      type="button"
+                      onClick={() => onDismissDuplicate(invoice)}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[10.5px] font-bold text-amber-800 transition-colors hover:bg-amber-50 cursor-pointer"
+                    >
+                      <Check className="h-3 w-3 shrink-0" />
+                      <span>{lang === 'zh' ? '非重复发票' : 'Not a Duplicate'}</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
             <p className="mt-0.5 truncate font-mono text-xs text-[#64748B]">
               {invoice.supplier} · {normalizeInvoiceNumberDisplay(invoice.invoiceNumber)}
             </p>

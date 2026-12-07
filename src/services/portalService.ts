@@ -128,6 +128,7 @@ export interface InvoiceRecord {
   markupPercent?: number | null;
   priceHikeDismissed?: boolean;
   priceCheckDismissed?: boolean;
+  duplicateDismissed?: boolean;
   dismissedAlertKeys?: string[];
   mergedFromSupplierId?: string | null;
   mergedFromSupplierName?: string | null;
@@ -693,7 +694,9 @@ export function getDuplicateInvoiceIds(invoices: InvoiceRecord[]): Set<string> {
     if (!supKey || !invKey) continue;
     const composite = `${supKey}::${invKey}`;
     if (seen.has(composite)) {
-      duplicateIds.add(inv.id);
+      if (inv.duplicateDismissed !== true) {
+        duplicateIds.add(inv.id);
+      }
     } else {
       seen.add(composite);
     }
@@ -958,6 +961,7 @@ function hydrateSummaryReceiptRecord(
           : null,
       priceHikeDismissed: Boolean(data.priceHikeDismissed),
       priceCheckDismissed: Boolean(data.priceCheckDismissed),
+      duplicateDismissed: Boolean(data.duplicateDismissed),
       dismissedAlertKeys: extractDismissedAlertKeys(data),
       mergedFromSupplierId: data.mergedFromSupplierId
         ? String(data.mergedFromSupplierId).trim()
@@ -3038,6 +3042,7 @@ export async function fetchStoreDashboardData(
             : null,
         priceHikeDismissed: Boolean(data.priceHikeDismissed),
         priceCheckDismissed: Boolean(data.priceCheckDismissed),
+        duplicateDismissed: Boolean(data.duplicateDismissed),
         dismissedAlertKeys: extractDismissedAlertKeys(data),
         mergedFromSupplierId: data.mergedFromSupplierId
           ? String(data.mergedFromSupplierId).trim()
@@ -5861,6 +5866,7 @@ export function subscribeToStoreReceipts(
               : null,
           priceHikeDismissed: Boolean(data.priceHikeDismissed),
           priceCheckDismissed: Boolean(data.priceCheckDismissed),
+          duplicateDismissed: Boolean(data.duplicateDismissed),
           dismissedAlertKeys: extractDismissedAlertKeys(data),
           mergedFromSupplierId: data.mergedFromSupplierId
             ? String(data.mergedFromSupplierId).trim()
@@ -6441,6 +6447,37 @@ export async function dismissInvoicePriceAlert(
       : { priceCheckDismissed: true, priceCheckDismissedAt: serverTimestamp() }),
     updatedAt: serverTimestamp(),
   });
+}
+
+export async function dismissDuplicateInvoiceFlag(
+  invoiceId: string,
+  ownerUid?: string,
+  docPaths?: string[],
+): Promise<void> {
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanId) return;
+  const candidatePaths = buildInvoiceCandidatePaths(cleanId, ownerUid, docPaths);
+  const patch = {
+    duplicateDismissed: true,
+    isDuplicate: false,
+    updatedAt: serverTimestamp(),
+  };
+
+  const updateResults = await Promise.allSettled(
+    candidatePaths.map(async (p) => {
+      const segments = p.split('/').filter(Boolean);
+      if (segments.length % 2 !== 0) {
+        throw new Error(`Invalid path: ${p}`);
+      }
+      const refDoc = doc(db, segments[0], ...segments.slice(1));
+      await updateDoc(refDoc, patch);
+    }),
+  );
+
+  const anyUpdated = updateResults.some((r) => r.status === 'fulfilled');
+  if (!anyUpdated) {
+    await setDoc(doc(db, 'receipts', cleanId), patch, { merge: true });
+  }
 }
 
 export async function updateInvoiceRecord(

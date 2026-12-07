@@ -1,5 +1,5 @@
 import { Fragment, memo } from 'react';
-import { ChevronDown, Eye, Pencil, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, Eye, Pencil, Trash2, X } from 'lucide-react';
 import type { Language } from '../i18n/translations';
 import { convertCurrency } from '../services/currencyService';
 import {
@@ -39,6 +39,7 @@ export interface LedgerRowProps {
   onRequestDelete: (inv: InvoiceRecord) => void;
   onToggleExpand: (id: string) => void;
   onDismissAlert: (inv: InvoiceRecord, alertType: 'priceHike' | 'priceCheck') => void;
+  onDismissDuplicate: (inv: InvoiceRecord) => void;
   onRemoveDuplicate: (inv: InvoiceRecord) => void;
 }
 
@@ -70,6 +71,7 @@ export const LedgerRow = memo(function LedgerRow({
   onRequestDelete,
   onToggleExpand,
   onDismissAlert,
+  onDismissDuplicate,
   onRemoveDuplicate,
 }: LedgerRowProps) {
   return (
@@ -160,26 +162,45 @@ export const LedgerRow = memo(function LedgerRow({
               </span>
             )}
             {isDuplicate && (
-              <button
-                type="button"
-                disabled={isRemovingDup}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRemoveDuplicate(inv);
-                }}
-                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-bold text-rose-700 transition-colors hover:bg-rose-50 cursor-pointer disabled:opacity-50"
-              >
-                <Trash2 className="h-2.5 w-2.5 shrink-0" />
-                <span>
-                  {isRemovingDup
-                    ? lang === 'zh'
-                      ? '删除中...'
-                      : 'Removing...'
-                    : lang === 'zh'
-                      ? '删除重复'
-                      : 'Remove Duplicate'}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={isRemovingDup}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDismissDuplicate(inv);
+                  }}
+                  title={
+                    lang === 'zh'
+                      ? '标记为非重复发票并移除重复标签'
+                      : 'Mark as not a duplicate and remove the Duplicate label'
+                  }
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold text-amber-800 transition-colors hover:bg-amber-50 cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="h-2.5 w-2.5 shrink-0" />
+                  <span>{lang === 'zh' ? '非重复发票' : 'Not a Duplicate'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isRemovingDup}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemoveDuplicate(inv);
+                  }}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[10px] font-bold text-rose-700 transition-colors hover:bg-rose-50 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="h-2.5 w-2.5 shrink-0" />
+                  <span>
+                    {isRemovingDup
+                      ? lang === 'zh'
+                        ? '删除中...'
+                        : 'Removing...'
+                      : lang === 'zh'
+                        ? '删除重复'
+                        : 'Remove Duplicate'}
+                  </span>
+                </button>
+              </>
             )}
           </div>
         </td>

@@ -40,6 +40,7 @@ import {
   buildSupplierTermsMap,
   deleteInvoiceRecord,
   deleteStoreAccountAndData,
+  dismissDuplicateInvoiceFlag,
   dismissInvoicePriceAlert,
   downloadPdfStatement,
   exportInvoicesCsv,
@@ -1486,6 +1487,51 @@ export function AdminDashboard({
       setDeletingInvoiceSaving(false);
     }
   };
+
+  const handleDismissDuplicate = useCallback(
+    async (inv: InvoiceRecord) => {
+      setLedgerError(null);
+      setRemovingDuplicateIds((prev) => {
+        if (prev[inv.id]) return prev;
+        return { ...prev, [inv.id]: true };
+      });
+      const patch = { duplicateDismissed: true, isDuplicate: false };
+      setOlderInvoices((prev) =>
+        prev.map((item) => (item.id === inv.id ? { ...item, ...patch } : item)),
+      );
+      setAllAlertInvoices((prev) =>
+        prev.map((item) => (item.id === inv.id ? { ...item, ...patch } : item)),
+      );
+      setOpenUnpaidInvoices((prev) =>
+        prev.map((item) => (item.id === inv.id ? { ...item, ...patch } : item)),
+      );
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              invoices: prev.invoices.map((item) =>
+                item.id === inv.id ? { ...item, ...patch } : item,
+              ),
+            }
+          : prev,
+      );
+      setSelectedInvoice((prev) =>
+        prev?.id === inv.id ? { ...prev, ...patch } : prev,
+      );
+      try {
+        await dismissDuplicateInvoiceFlag(inv.id, user.uid, inv._docPaths);
+      } catch {
+        setLedgerError(l.statusUpdateError);
+      } finally {
+        setRemovingDuplicateIds((prev) => {
+          const next = { ...prev };
+          delete next[inv.id];
+          return next;
+        });
+      }
+    },
+    [user.uid, l.statusUpdateError],
+  );
 
   const handleRemoveDuplicate = useCallback(
     async (inv: InvoiceRecord) => {
@@ -3080,6 +3126,7 @@ export function AdminDashboard({
                             onRequestDelete={setDeletingInvoice}
                             onToggleExpand={toggleExpandInvoice}
                             onDismissAlert={handleDismissInvoiceAlert}
+                            onDismissDuplicate={handleDismissDuplicate}
                             onRemoveDuplicate={handleRemoveDuplicate}
                           />
                         ))}
@@ -4259,6 +4306,10 @@ export function AdminDashboard({
           lang={lang}
           displayCurrency={settingsForm.currency}
           usdRates={usdRates}
+          isDuplicate={Boolean(
+            selectedInvoice && duplicateInvoiceIds.has(selectedInvoice.id),
+          )}
+          onDismissDuplicate={handleDismissDuplicate}
           onClose={() => setSelectedInvoice(null)}
         />
 
