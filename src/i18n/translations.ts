@@ -409,6 +409,10 @@ export interface TranslationContent {
     batchCapNotice: string;
     batchAddCapNotice: string;
     batchAtLimitLabel: string;
+    qualityYesBtn: string;
+    qualityNoBtn: string;
+    qualityNoWarning: string;
+    autoScanSingleBtn: string;
   };
 }
 
@@ -1025,6 +1029,11 @@ export const translations: Record<Language, TranslationContent> = {
       batchAddCapNotice:
         'Maximum 10 invoices per batch — added {added} file(s) up to the 10-invoice limit.',
       batchAtLimitLabel: '10 / 10 Max',
+      qualityYesBtn: 'Yes',
+      qualityNoBtn: 'No',
+      qualityNoWarning:
+        'Please replace or remove any blurry, dark, or cropped receipts on the left, then select Yes to continue.',
+      autoScanSingleBtn: 'Auto-Scan Item',
     },
   },
   zh: {
@@ -1635,6 +1644,11 @@ export const translations: Record<Language, TranslationContent> = {
       batchAddCapNotice:
         '每批最多上传 10 张发票——已补充添加 {added} 个文件，达到 10 张上限。',
       batchAtLimitLabel: '已达 10 张上限',
+      qualityYesBtn: '是',
+      qualityNoBtn: '否',
+      qualityNoWarning:
+        '请在左侧替换或移除模糊、光线不足或裁剪不全的发票图片，然后选择「是」继续。',
+      autoScanSingleBtn: '自动扫描此项',
     },
   },
 };
