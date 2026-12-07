@@ -51,8 +51,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: 'BIM Support <onboarding@resend.dev>',
-        to: ['support@biminvoice.com'],
+        from:
+          String(process.env.CONTACT_FROM_EMAIL || '').trim() ||
+          'BIM Support <support@biminvoice.com>',
+        to: [
+          String(process.env.CONTACT_TO_EMAIL || '').trim() ||
+            'support@biminvoice.com',
+        ],
         reply_to: email,
         subject: `[BIM Web Support] ${subject}`,
         text: `From: ${name} <${email}>\n\n${message}`,
