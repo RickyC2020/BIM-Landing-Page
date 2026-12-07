@@ -633,6 +633,18 @@ export const translations: Record<Language, TranslationContent> = {
             'Whenever you upload or scan a supplier invoice, BIM compares each line item\'s unit cost against your store\'s historical price for that product. If a supplier raises a unit cost, BIM flags the hike immediately so you can review the change and adjust your retail pricing before losing margin.',
         },
         {
+          id: 'price-hike-accuracy',
+          question: 'What if a price-hike alert looks inaccurate due to pack sizes, promos, or faded receipts?',
+          answer:
+            'BIM matches pack sizes and product names when comparing unit costs, and lets you review or edit any scanned line item anytime. If an alert came from a one-off promotional discount, a pack-size switch (such as single units vs. a 24-pack case), or a faded thermal print misread, simply edit the quantity or unit cost—BIM updates your baseline right away so future alerts stay accurate.',
+        },
+        {
+          id: 'reorder-accuracy',
+          question: 'How does BIM calculate reorder reminders, and how can I keep them accurate?',
+          answer:
+            'BIM estimates restock timing from your historical purchase intervals for each supplier and product rather than live POS register sales. To keep reminders accurate, verify that each entry\'s Invoice Date matches the actual delivery date—especially when uploading older bills in batches—and log all deliveries for that supplier.',
+        },
+        {
           id: 'cancel-export',
           question: 'Can I cancel my subscription or export my data anytime?',
           answer:
@@ -1186,6 +1198,18 @@ export const translations: Record<Language, TranslationContent> = {
           question: 'BIM 如何发现供应商涨价？',
           answer:
             '每当您上传或扫描供应商发票时，BIM 都会将每项商品的单价与您店铺的历史采购价格进行比对。如果供应商上调了单价，BIM 会立即标记涨价提醒，方便您及时核对并调整零售价格，避免利润受损。',
+        },
+        {
+          id: 'price-hike-accuracy',
+          question: '如果因包装规格、促销折扣或热敏小票模糊导致涨价提醒不准确怎么办？',
+          answer:
+            'BIM 在比对单价时会自动识别包装规格和商品名称，并支持随时核对与编辑识别明细。如果提醒是由临时促销降价、包装规格变化（例如单瓶与 24 瓶整箱）或热敏小票字迹模糊引起，只需修改数量或单价，BIM 便会立即更新基准价格，确保后续比对准确无误。',
+        },
+        {
+          id: 'reorder-accuracy',
+          question: 'BIM 如何计算补货提醒？怎样保持提醒时间准确？',
+          answer:
+            'BIM 根据您对各供应商及商品的历史采购周期来估算补货时间，而非依赖实时收银 POS 销售数据。为保持提醒准确，请确保每张发票的「发票日期」与实际到货日期一致（批量补录旧账单时尤为重要），并完整记录该供应商的每次进货。',
         },
         {
           id: 'cancel-export',
