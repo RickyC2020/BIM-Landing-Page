@@ -198,48 +198,72 @@ export function Navbar({
 
           {/* Desktop Auth / Portal Controls */}
           <div className="hidden shrink-0 items-center gap-2 sm:flex">
-            {isPortalView ? (
-              <span className="relative inline-flex shrink-0 overflow-hidden rounded-full p-[1.5px] shadow-sm">
-                <span
-                  aria-hidden="true"
-                  className="portal-pill-ring pointer-events-none absolute inset-[-1000%] animate-[spin_4s_linear_infinite] motion-reduce:animate-none"
-                />
-                <button
-                  type="button"
-                  onClick={onOpenProfileModal}
-                  aria-label={storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')}
-                  title={storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')}
-                  className="relative z-10 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#1E4872] transition-colors hover:bg-sky-50 cursor-pointer"
-                >
-                  <User className="h-4 w-4" />
-                </button>
-              </span>
-            ) : isAuthenticated ? (
-              !storeName && profileLoading ? (
+            {isPortalView || isAuthenticated ? (
+              !isPortalView && !storeName && profileLoading ? (
                 <span
                   aria-label={lang === 'zh' ? '正在加载门店信息' : 'Loading store profile'}
-                  className="inline-block h-[30px] min-w-[116px] animate-pulse rounded-full border border-[#BAE6FD]/60 bg-[#E0F2FE]/70"
+                  className="inline-block h-[39px] min-w-[116px] animate-pulse rounded-full border border-[#BAE6FD]/60 bg-[#E0F2FE]/70"
                 />
               ) : (
-                <span className="relative inline-flex max-w-[220px] overflow-hidden rounded-full p-[1.5px] shadow-sm">
+                <span
+                  className={`relative inline-flex shrink-0 overflow-hidden rounded-full p-[1.5px] shadow-sm transition-[max-width] duration-[350ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                    isPortalView ? 'max-w-[40px]' : 'max-w-[224px]'
+                  }`}
+                >
                   <span
                     aria-hidden="true"
                     className="portal-pill-ring pointer-events-none absolute inset-[-1000%] animate-[spin_4s_linear_infinite] motion-reduce:animate-none"
                   />
                   <button
                     type="button"
-                    onClick={onOpenDashboard}
-                    title={lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
-                    className="relative z-10 inline-flex min-w-[108px] max-w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-sky-50 px-3.5 py-1.5 text-xs font-semibold text-[#1E4872] transition-colors hover:bg-blue-100/90 cursor-pointer"
+                    onClick={isPortalView ? onOpenProfileModal : onOpenDashboard}
+                    aria-label={
+                      isPortalView
+                        ? storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')
+                        : lang === 'zh'
+                          ? '打开网页端'
+                          : 'Open Web Portal'
+                    }
+                    title={
+                      isPortalView
+                        ? storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')
+                        : lang === 'zh'
+                          ? '打开网页端'
+                          : 'Open Web Portal'
+                    }
+                    className={`relative z-10 inline-flex h-9 min-w-[36px] items-center justify-center overflow-hidden whitespace-nowrap rounded-full text-xs font-semibold text-[#1E4872] transition-[padding,background-color] duration-[350ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none cursor-pointer ${
+                      isPortalView
+                        ? 'bg-white px-0 hover:bg-sky-50'
+                        : 'bg-sky-50 px-3.5 hover:bg-blue-100/90'
+                    }`}
                   >
                     <span
-                      aria-hidden="true"
-                      className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 ring-2 ring-emerald-500/25"
-                    />
-                    <span className="truncate">
-                      {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
+                      aria-hidden={isPortalView}
+                      className={`inline-flex items-center overflow-hidden transition-[max-width,opacity,gap] duration-[350ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                        isPortalView
+                          ? 'pointer-events-none max-w-0 gap-0 opacity-0'
+                          : 'max-w-[190px] gap-2 opacity-100'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 ring-2 ring-emerald-500/25"
+                      />
+                      <span className="truncate">
+                        {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
+                      </span>
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#1E4872]/80" />
                     </span>
-                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#1E4872]/80" />
+                    <span
+                      aria-hidden={!isPortalView}
+                      className={`inline-flex items-center justify-center overflow-hidden transition-[width,opacity,transform] duration-[350ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                        isPortalView
+                          ? 'w-9 scale-100 opacity-100'
+                          : 'pointer-events-none w-0 scale-75 opacity-0'
+                      }`}
+                    >
+                      <User className="h-4 w-4 shrink-0" />
+                    </span>
                   </button>
                 </span>
               )
