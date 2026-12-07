@@ -596,7 +596,87 @@ export function App() {
     return () => window.removeEventListener('hashchange', triggerBillingIfHashed);
   }, [authLoading, authUser, handleManageBilling]);
 
-  if (isComingSoonActive && !activeLegalRoute) {
+  if (isComingSoonActive) {
+    if (activeLegalRoute) {
+      return (
+        <div className="min-h-dvh bg-white text-[#0F172A]">
+          <header className="sticky top-0 z-40 border-b border-[#E2E8F0]/80 bg-white/95 backdrop-blur-sm">
+            <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:h-[68px] sm:px-6 lg:px-8">
+              <a
+                href="/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateHome();
+                }}
+                aria-label={`${t.meta.brandName} — ${t.meta.brandFull}`}
+                className="flex items-center cursor-pointer"
+              >
+                <img
+                  src="/bim-ledger-logo.jpg"
+                  alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
+                  className="h-8 w-auto shrink-0 object-contain sm:h-9"
+                />
+              </a>
+
+              <div
+                role="group"
+                aria-label="Language switcher"
+                className="relative inline-grid shrink-0 grid-cols-2 items-center rounded-full border border-slate-200/80 bg-slate-100 p-0.5"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                    lang === 'zh' ? 'translate-x-full' : 'translate-x-0'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => handleToggleLang('en')}
+                  className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${
+                    lang === 'en'
+                      ? 'font-semibold text-slate-900'
+                      : 'font-medium text-slate-500 hover:text-slate-700'
+                  }`}
+                  aria-pressed={lang === 'en'}
+                >
+                  EN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleLang('zh')}
+                  className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${
+                    lang === 'zh'
+                      ? 'font-semibold text-slate-900'
+                      : 'font-medium text-slate-500 hover:text-slate-700'
+                  }`}
+                  aria-pressed={lang === 'zh'}
+                >
+                  中文
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main
+            className={`overflow-x-clip transition-opacity duration-150 motion-reduce:transition-none ${
+              isLangFading ? 'opacity-40' : 'opacity-100'
+            }`}
+          >
+            {activeLegalRoute === 'refund-policy' ? (
+              <RefundPolicyPage lang={lang} onBackHome={navigateHome} />
+            ) : (
+              <LegalDocumentPage
+                type={activeLegalRoute}
+                t={t}
+                lang={lang}
+                onBackHome={navigateHome}
+              />
+            )}
+          </main>
+        </div>
+      );
+    }
+
     return (
       <ComingSoonPage
         lang={lang}
