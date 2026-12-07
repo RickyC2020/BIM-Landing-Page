@@ -31,6 +31,7 @@ import { RefundPolicyPage } from './components/RefundPolicyPage';
 import { ComingSoonPage } from './components/ComingSoonPage';
 import { InvoiceComparisonSlider } from './components/InvoiceComparisonSlider';
 import { SupportFaqSection } from './components/SupportFaqSection';
+import { ScrollToTopButton } from './components/ScrollToTopButton';
 import { SupportContactForm } from './components/SupportContactForm';
 import type { AuthMode } from './components/EarlyAccessModal';
 const EarlyAccessModal = lazy(() =>
@@ -879,19 +880,6 @@ export function App() {
                         : 'iOS & Android Apps — Coming Soon'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748B]">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        authUser
-                          ? openPortalSafely()
-                          : handleOpenEarlyAccess('signin')
-                      }
-                      className="font-semibold text-[#1C608C] transition-colors hover:underline cursor-pointer"
-                    >
-                      {lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
-                    </button>
-                  </div>
                 </div>
               </div>
 
@@ -988,6 +976,9 @@ export function App() {
           </div>
         </footer>
       )}
+
+      {/* Public Landing Page Scroll-to-Top Button */}
+      {!(authUser && showDashboard) && !activeLegalRoute && <ScrollToTopButton />}
 
       <Suspense fallback={null}>
         <EarlyAccessModal
