@@ -7,8 +7,10 @@ import {
   CheckCircle2,
   Clock,
   Cloud,
+  FileText,
   Globe2,
   MessageCircle,
+  Monitor,
   Smartphone,
   Tablet,
   TrendingUp,
@@ -25,6 +27,11 @@ type BillFilter = 'all' | 'paid' | 'due' | 'overdue';
 
 const bentoCopy = {
   en: {
+    scanCard: {
+      fileName: 'INV-2026-412.pdf',
+      badge: 'Auto Scan',
+      summary: '12 line items extracted · Tax & totals verified',
+    },
     priceCard: {
       item: 'Sparkling Spring Water 500ml (24pk)',
       prevLabel: 'Last Invoice',
@@ -82,11 +89,16 @@ const bentoCopy = {
       devices: [
         { label: 'iPhone', sub: 'Admin · Full Access' },
         { label: 'iPad', sub: 'Staff Code · Scan Only' },
-        { label: 'Android', sub: 'Staff Code · Scan Only' },
+        { label: 'Web Portal', sub: 'Admin · Ledger & Exports' },
       ],
     },
   },
   zh: {
+    scanCard: {
+      fileName: 'INV-2026-412.pdf',
+      badge: '自动扫描',
+      summary: '已识别 12 项商品明细 · 税额与总额已核验',
+    },
     priceCard: {
       item: '气泡山泉水 500ml (24瓶装)',
       prevLabel: '上次进货价',
@@ -144,7 +156,7 @@ const bentoCopy = {
       devices: [
         { label: 'iPhone', sub: '管理员 · 完整权限' },
         { label: 'iPad', sub: '邀请码 · 仅限录单' },
-        { label: 'Android', sub: '邀请码 · 仅限录单' },
+        { label: '网页端门户', sub: '管理员 · 账本与导出' },
       ],
     },
   },
@@ -196,6 +208,24 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
                   <p className="mt-2 text-sm leading-relaxed text-[#64748B]">
                     {scanItem.description}
                   </p>
+
+                  <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <FileText className="h-4 w-4 shrink-0 text-[#3B6E9C]" />
+                        <span className="truncate font-mono text-xs font-bold text-[#0F172A]">
+                          {c.scanCard.fileName}
+                        </span>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                        <CheckCircle2 className="h-2.5 w-2.5" />
+                        {c.scanCard.badge}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-xs font-medium text-[#475569]">
+                      {c.scanCard.summary}
+                    </p>
+                  </div>
                 </div>
                 <ul className="mt-5 flex flex-wrap gap-2 border-t border-[#E2E8F0] pt-4">
                   {scanItem.highlights.map((h) => (
@@ -463,7 +493,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
 
                   <div className="grid grid-cols-3 gap-2">
                     {c.syncCard.devices.map((device, i) => {
-                      const Icon = i === 1 ? Tablet : Smartphone;
+                      const Icon = i === 1 ? Tablet : i === 2 ? Monitor : Smartphone;
                       return (
                         <div
                           key={device.label}

@@ -449,7 +449,7 @@ export const translations: Record<Language, TranslationContent> = {
           id: 'scanning',
           title: 'Scan on Mobile or Upload Images & PDFs on Web',
           description:
-            'Snap a paper receipt on mobile or drag and drop image and PDF utility receipts into the Web Portal. Auto Scan reads supplier names, line items, prices, and taxes—or choose manual entry anytime.',
+            'Drag and drop image and PDF supplier invoices into the Web Portal—or snap paper receipts with our upcoming mobile apps. Auto Scan reads supplier names, line items, prices, and taxes, or choose manual entry anytime.',
           highlights: ['Mobile & Web drag-and-drop', 'Image & PDF receipts', 'Auto Scan or manual entry'],
         },
         {
@@ -1010,7 +1010,7 @@ export const translations: Record<Language, TranslationContent> = {
           id: 'scanning',
           title: '手机拍照或网页端上传图片与 PDF',
           description:
-            '在手机端随手拍摄纸质单据，或在管理员网页端直接拖放图片及 PDF 水电账单。自动扫描即可提取供应商、商品明细、单价与税额，也可随时选择手动录入。',
+            '将图片或 PDF 供应商发票直接拖放至网页端门户，或使用即将上线的手机应用拍摄纸质单据。自动扫描即可识别供应商名称、商品明细、单价与税额，也可随时选择手动录入。',
           highlights: ['手机端 + 网页端拖放', '支持图片与 PDF 账单', '自动扫描或手动录入'],
         },
         {
