@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Check, CreditCard, Loader2 } from 'lucide-react';
 import type { Language, TranslationContent } from '../i18n/translations';
-import type { PlanTier } from '../services/portalService';
+import { getScanUsageBarTheme, type PlanTier } from '../services/portalService';
 import { useScrollReveal } from '../hooks/useScrollReveal';
 
 export type BillingCycle = 'monthly' | 'yearly';
@@ -163,21 +163,12 @@ export function PricingSection({
               scanLimit !== null &&
               scanLimit !== undefined;
             const used = hasQuota ? Math.max(0, Math.floor(scansUsed)) : 0;
-            const limit = hasQuota ? Math.max(1, Math.floor(scanLimit)) : 1;
+            const limit = hasQuota ? Math.max(0, Math.floor(scanLimit)) : 0;
             const remaining = Math.max(0, limit - used);
-            const pct = Math.min(100, Math.round((used / limit) * 100));
-            const quotaPillStyle =
-              remaining === 0
-                ? 'border-rose-200 bg-rose-50 text-rose-700'
-                : remaining <= 3
-                  ? 'border-amber-200 bg-amber-50 text-amber-800'
-                  : 'border-emerald-200 bg-emerald-50/80 text-emerald-800';
-            const quotaBarStyle =
-              remaining === 0
-                ? 'bg-rose-500'
-                : remaining <= 3
-                  ? 'bg-amber-500'
-                  : 'bg-emerald-500';
+            const { pct, barColorClass, pillClass } = getScanUsageBarTheme(
+              used,
+              limit,
+            );
 
             return (
               <div className="mx-auto mt-5 flex flex-col items-center">
@@ -220,7 +211,7 @@ export function PricingSection({
                 {hasQuota && (
                   <div className="mt-2 flex flex-col items-center gap-1.5">
                     <span
-                      className={`inline-flex items-center rounded-full border px-3 py-0.5 text-[11.5px] font-semibold tabular-nums ${quotaPillStyle}`}
+                      className={`inline-flex items-center rounded-full border px-3 py-0.5 text-[11.5px] font-semibold tabular-nums ${pillClass}`}
                     >
                       {t.pricing.autoScanQuotaStatus
                         .replace('{used}', String(used))
@@ -235,7 +226,7 @@ export function PricingSection({
                       aria-valuemax={limit}
                     >
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${quotaBarStyle}`}
+                        className={`h-full rounded-full transition-all duration-300 ${barColorClass}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>

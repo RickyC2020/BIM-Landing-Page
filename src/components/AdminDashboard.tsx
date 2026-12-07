@@ -53,6 +53,7 @@ import {
   fetchStoreReceiptsCountFallback,
   getDuplicateInvoiceIds,
   getMaxStaffCodesForTier,
+  getScanUsageBarTheme,
   getStoredStaffSession,
   isInvoiceDeleted,
   isInvoiceDeletedLocally,
@@ -2254,9 +2255,11 @@ export function AdminDashboard({
         ),
     [data?.staffCodes, cachedStaffCodes, maxStaffCodesForActiveTier],
   );
-  const scanPct = data
-    ? Math.min(100, Math.round((data.scanCount / Math.max(1, activeLimits.scanLimit)) * 100))
-    : 0;
+  const scanBarTheme = useMemo(
+    () => getScanUsageBarTheme(data?.scanCount ?? 0, activeLimits.scanLimit),
+    [data?.scanCount, activeLimits.scanLimit],
+  );
+  const scanPct = scanBarTheme.pct;
 
   const showUnlinkedAppleEmptyBanner = (() => {
     if (dismissedAppleLinkBanner || loading || data === null) return false;
@@ -3412,13 +3415,13 @@ export function AdminDashboard({
                         <span className="font-semibold text-[#475569]">
                           {c.scansThisMonth}
                         </span>
-                        <span className="font-mono font-bold text-[#0F172A] tabular-nums">
+                        <span className={`font-mono font-bold tabular-nums ${scanBarTheme.textColorClass}`}>
                           {data?.scanCount ?? 0} / {activeLimits.scanLimit}
                         </span>
                       </div>
                       <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
                         <div
-                          className="h-full rounded-full bg-[#3B6E9C] transition-[width] duration-300"
+                          className={`h-full rounded-full transition-all duration-300 ${scanBarTheme.barColorClass}`}
                           style={{ width: `${scanPct}%` }}
                         />
                       </div>

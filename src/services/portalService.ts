@@ -239,6 +239,45 @@ export const TIER_LIMITS: Record<
   wholesale: { scanLimit: 1000, maxTotalDevices: 10, maxStaffCodes: 9 },
 };
 
+export interface ScanQuotaBarTheme {
+  pct: number;
+  barColorClass: string;
+  pillClass: string;
+  textColorClass: string;
+}
+
+export function getScanUsageBarTheme(
+  used: number,
+  limit: number,
+): ScanQuotaBarTheme {
+  const safeUsed = Math.max(0, Number(used) || 0);
+  const safeLimit = Math.max(0, Number(limit) || 0);
+  const pct =
+    safeLimit > 0 ? Math.min(100, Math.round((safeUsed / safeLimit) * 100)) : 0;
+  if (pct >= 90) {
+    return {
+      pct,
+      barColorClass: 'bg-[#DC2626]',
+      pillClass: 'border-rose-200 bg-rose-50 text-[#DC2626]',
+      textColorClass: 'text-[#DC2626]',
+    };
+  }
+  if (pct >= 70) {
+    return {
+      pct,
+      barColorClass: 'bg-[#D97706]',
+      pillClass: 'border-amber-200 bg-amber-50 text-[#D97706]',
+      textColorClass: 'text-[#D97706]',
+    };
+  }
+  return {
+    pct,
+    barColorClass: 'bg-[#3B6E9C]',
+    pillClass: 'border-[#BAE6FD] bg-[#F0F9FF] text-[#3B6E9C]',
+    textColorClass: 'text-[#0F172A]',
+  };
+}
+
 export function normalizeStaffCodesForTier(
   codes: StaffCodeRecord[],
   maxStaffCodes: number,
