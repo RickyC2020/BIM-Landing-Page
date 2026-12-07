@@ -30,7 +30,6 @@ import { LegalDocumentPage } from './components/LegalDocumentPage';
 import { RefundPolicyPage } from './components/RefundPolicyPage';
 import { ComingSoonPage } from './components/ComingSoonPage';
 import { InvoiceComparisonSlider } from './components/InvoiceComparisonSlider';
-import { WorkflowStrip } from './components/WorkflowStrip';
 import { SupportFaqSection } from './components/SupportFaqSection';
 import type { AuthMode } from './components/EarlyAccessModal';
 const EarlyAccessModal = lazy(() =>
@@ -753,7 +752,6 @@ export function App() {
             </section>
 
             <InvoiceComparisonSlider lang={lang} />
-            <WorkflowStrip lang={lang} />
             <FeaturesSection t={t} lang={lang} />
             <PricingSection
               t={t}
