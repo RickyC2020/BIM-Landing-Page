@@ -596,7 +596,12 @@ export function BatchUploadModal({
   const handleStartBatchManualEntry = () => {
     if (phase === 'staging' && qualityConfirmed !== true) return;
     const updated = queueRef.current.map((it) =>
-      it.status === 'staged' ? { ...it, status: 'ready' as const } : it,
+      it.status === 'staged' ||
+      it.status === 'quota_paused' ||
+      it.status === 'queued' ||
+      it.status === 'failed'
+        ? { ...it, status: 'ready' as const, errorMsg: null }
+        : it,
     );
     queueRef.current = updated;
     setQueue(updated);
@@ -813,13 +818,14 @@ export function BatchUploadModal({
     if (!prep) {
       prep = await prepareReceiptImageFile(item.file).catch(() => null);
     }
-    setQueue((prev) =>
-      prev.map((it) =>
-        it.id === item.id
-          ? { ...it, status: 'ready', prepared: prep, errorMsg: null }
-          : it,
-      ),
+    const updated = queueRef.current.map((it) =>
+      it.id === item.id
+        ? { ...it, status: 'ready' as const, prepared: prep, errorMsg: null }
+        : it,
     );
+    queueRef.current = updated;
+    setQueue(updated);
+    setPhase('review');
     setSelectedId(item.id);
   };
 
@@ -1306,6 +1312,7 @@ export function BatchUploadModal({
               ).length;
               const isAutoDisabled =
                 queue.length === 0 ||
+                remainingScans <= 0 ||
                 isProcessingQueue ||
                 isSavingAll ||
                 (phase === 'staging' ? qualityConfirmed !== true : unscannedCount === 0);
