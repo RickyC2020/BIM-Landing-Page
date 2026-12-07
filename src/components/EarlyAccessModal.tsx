@@ -409,8 +409,12 @@ export function EarlyAccessModal({
         }
       }}
     >
-      <div className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
+      <div
+        className={`relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl ${
+          isRegistering && !registrationComplete ? 'max-w-md sm:max-w-lg' : 'max-w-md'
+        }`}
+      >
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
         <button
           type="button"
           onClick={registrationComplete ? handleContinueToPortal : handleResetAndClose}
@@ -478,7 +482,7 @@ export function EarlyAccessModal({
               />
             </div>
 
-            <h3 id="auth-modal-title" className="mt-4 text-xl font-bold text-[#0F172A]">
+            <h3 id="auth-modal-title" className="mt-3 text-xl font-bold text-[#0F172A]">
               {isRegistering ? m.registerTitle : m.signInTitle}
             </h3>
             <p className="mt-1 text-sm text-[#64748B]">
@@ -491,12 +495,12 @@ export function EarlyAccessModal({
                   : m.signInSubtitle}
             </p>
 
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => handleOAuthSignIn('google')}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-semibold text-[#0F172A] shadow-2xs transition hover:border-[#CBD5E1] hover:bg-[#F8FAFC] disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] shadow-2xs transition hover:border-[#CBD5E1] hover:bg-[#F8FAFC] disabled:opacity-60 cursor-pointer"
               >
                 <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -522,7 +526,7 @@ export function EarlyAccessModal({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => handleOAuthSignIn('apple')}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#0F172A] px-3 py-2.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#1E293B] disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#1E293B] disabled:opacity-60 cursor-pointer"
               >
                 <svg className="h-4 w-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43Zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45Z" />
@@ -531,7 +535,7 @@ export function EarlyAccessModal({
               </button>
             </div>
 
-            <div className="mt-4 flex items-center gap-3">
+            <div className="mt-3 flex items-center gap-3">
               <div className="h-px flex-1 bg-[#E2E8F0]" />
               <span className="text-[11px] font-medium text-[#94A3B8]">
                 {lang === 'zh' ? '或使用邮箱继续' : 'or continue with email'}
@@ -539,7 +543,7 @@ export function EarlyAccessModal({
               <div className="h-px flex-1 bg-[#E2E8F0]" />
             </div>
 
-            <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+            <form onSubmit={handleSubmit} className="mt-3 space-y-3">
               {errorMsg && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
                   <p>{errorMsg}</p>
@@ -571,170 +575,168 @@ export function EarlyAccessModal({
                 </div>
               )}
 
-              <div
-                className={`overflow-hidden transition-all duration-250 ease-out ${
-                  isRegistering ? 'max-h-24 opacity-100' : 'max-h-0 opacity-0'
-                }`}
-              >
-                <label className="block text-xs font-medium text-[#1E293B]">
-                  {m.storeNameLabel}
-                </label>
-                <input
-                  type="text"
-                  required={isRegistering}
-                  disabled={isSubmitting || !isRegistering}
-                  value={storeName}
-                  onChange={(e) => setStoreName(e.target.value)}
-                  placeholder={m.storeNamePlaceholder}
-                  className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1E293B] focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[#1E293B]">
-                  {m.emailLabel}
-                </label>
-                <input
-                  type="email"
-                  required
-                  disabled={isSubmitting}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={m.emailPlaceholder}
-                  className={`mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
-                    isRegistering ? 'focus:border-[#1E293B]' : 'focus:border-[#3B6E9C]'
-                  }`}
-                />
-              </div>
-
-              {/* Confirm Email (Create Account mode only) */}
-              <div
-                className={`overflow-hidden transition-all duration-250 ease-out ${
-                  isRegistering ? 'max-h-28 opacity-100' : 'max-h-0 opacity-0'
-                }`}
-              >
-                <label className="block text-xs font-medium text-[#1E293B]">
-                  {m.confirmEmailLabel}
-                </label>
-                <input
-                  type="email"
-                  required={isRegistering}
-                  disabled={isSubmitting || !isRegistering}
-                  value={confirmEmail}
-                  onChange={(e) => setConfirmEmail(e.target.value)}
-                  placeholder={m.confirmEmailPlaceholder}
-                  className={`mt-1.5 w-full rounded-xl border bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
-                    hasEmailMismatch
-                      ? 'border-rose-400 focus:border-rose-500'
-                      : 'border-[#E2E8F0] focus:border-[#1E293B]'
-                  }`}
-                />
-                {hasEmailMismatch && (
-                  <p className="mt-1 text-xs font-medium text-rose-600">
-                    {m.emailMismatchError}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between">
+              {isRegistering && (
+                <div>
                   <label className="block text-xs font-medium text-[#1E293B]">
-                    {m.passwordLabel}
+                    {m.storeNameLabel}
                   </label>
-                  {!isRegistering && (
-                    <button
-                      type="button"
-                      disabled={isSubmitting}
-                      onClick={handleForgotPassword}
-                      className="text-xs font-semibold text-[#3B6E9C] transition-colors hover:text-[#2F5A82] cursor-pointer"
-                    >
-                      {m.forgotPassword}
-                    </button>
-                  )}
-                </div>
-                <div className="relative mt-1.5">
                   <input
-                    type={showPassword ? 'text' : 'password'}
+                    type="text"
                     required
                     disabled={isSubmitting}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={m.passwordPlaceholder}
-                    className={`w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
+                    value={storeName}
+                    onChange={(e) => setStoreName(e.target.value)}
+                    placeholder={m.storeNamePlaceholder}
+                    className="mt-1 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1E293B] focus:bg-white focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className={isRegistering ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
+                <div>
+                  <label className="block text-xs font-medium text-[#1E293B]">
+                    {m.emailLabel}
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    disabled={isSubmitting}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder={m.emailPlaceholder}
+                    className={`mt-1 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
                       isRegistering ? 'focus:border-[#1E293B]' : 'focus:border-[#3B6E9C]'
                     }`}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                  </button>
                 </div>
-                {isPasswordTooShort && (
-                  <p className="mt-1 text-xs font-medium text-amber-700">
-                    {m.passwordTooShortError}
-                  </p>
-                )}
-                {resetSent && !isRegistering && (
-                  <p className="mt-1.5 text-xs font-medium text-emerald-700">
-                    {lang === 'zh'
-                      ? `密码重置邮件已发送至 ${email.trim()}。`
-                      : `Password reset email sent to ${email.trim()}.`}
-                  </p>
+
+                {/* Confirm Email (Create Account mode only) */}
+                {isRegistering && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#1E293B]">
+                      {m.confirmEmailLabel}
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      disabled={isSubmitting}
+                      value={confirmEmail}
+                      onChange={(e) => setConfirmEmail(e.target.value)}
+                      placeholder={m.confirmEmailPlaceholder}
+                      className={`mt-1 w-full rounded-xl border bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
+                        hasEmailMismatch
+                          ? 'border-rose-400 focus:border-rose-500'
+                          : 'border-[#E2E8F0] focus:border-[#1E293B]'
+                      }`}
+                    />
+                    {hasEmailMismatch && (
+                      <p className="mt-1 text-xs font-medium text-rose-600">
+                        {m.emailMismatchError}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
 
-              {/* Confirm Password (Create Account mode only) */}
-              <div
-                className={`overflow-hidden transition-all duration-250 ease-out ${
-                  isRegistering ? 'max-h-28 opacity-100' : 'max-h-0 opacity-0'
-                }`}
-              >
-                <label className="block text-xs font-medium text-[#1E293B]">
-                  {m.confirmPasswordLabel}
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    required={isRegistering}
-                    disabled={isSubmitting || !isRegistering}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder={m.confirmPasswordPlaceholder}
-                    className={`w-full rounded-xl border bg-[#F8FAFC] px-3.5 py-2.5 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
-                      hasPasswordMismatch
-                        ? 'border-rose-400 focus:border-rose-500'
-                        : 'border-[#E2E8F0] focus:border-[#1E293B]'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-                    aria-label={
-                      showConfirmPassword
-                        ? 'Hide confirm password'
-                        : 'Show confirm password'
-                    }
-                  >
-                    {showConfirmPassword ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
+              <div className={isRegistering ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-medium text-[#1E293B]">
+                      {m.passwordLabel}
+                    </label>
+                    {!isRegistering && (
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={handleForgotPassword}
+                        className="text-xs font-semibold text-[#3B6E9C] transition-colors hover:text-[#2F5A82] cursor-pointer"
+                      >
+                        {m.forgotPassword}
+                      </button>
                     )}
-                  </button>
+                  </div>
+                  <div className="relative mt-1">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      disabled={isSubmitting}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={m.passwordPlaceholder}
+                      className={`w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
+                        isRegistering ? 'focus:border-[#1E293B]' : 'focus:border-[#3B6E9C]'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                  {isPasswordTooShort && (
+                    <p className="mt-1 text-xs font-medium text-amber-700">
+                      {m.passwordTooShortError}
+                    </p>
+                  )}
+                  {resetSent && !isRegistering && (
+                    <p className="mt-1.5 text-xs font-medium text-emerald-700">
+                      {lang === 'zh'
+                        ? `密码重置邮件已发送至 ${email.trim()}。`
+                        : `Password reset email sent to ${email.trim()}.`}
+                    </p>
+                  )}
                 </div>
-                {hasPasswordMismatch && (
-                  <p className="mt-1 text-xs font-medium text-rose-600">
-                    {m.passwordMismatchError}
-                  </p>
+
+                {/* Confirm Password (Create Account mode only) */}
+                {isRegistering && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#1E293B]">
+                      {m.confirmPasswordLabel}
+                    </label>
+                    <div className="relative mt-1">
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        required
+                        disabled={isSubmitting}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder={m.confirmPasswordPlaceholder}
+                        className={`w-full rounded-xl border bg-[#F8FAFC] px-3.5 py-2 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
+                          hasPasswordMismatch
+                            ? 'border-rose-400 focus:border-rose-500'
+                            : 'border-[#E2E8F0] focus:border-[#1E293B]'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((prev) => !prev)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                        aria-label={
+                          showConfirmPassword
+                            ? 'Hide confirm password'
+                            : 'Show confirm password'
+                        }
+                      >
+                        {showConfirmPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                    {hasPasswordMismatch && (
+                      <p className="mt-1 text-xs font-medium text-rose-600">
+                        {m.passwordMismatchError}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -742,7 +744,7 @@ export function EarlyAccessModal({
               <button
                 type="submit"
                 disabled={isSubmitting || registerSubmitBlocked}
-                className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
                   isRegistering
                     ? 'bg-[#1E293B] hover:bg-[#0F172A]'
                     : 'bg-[#3B6E9C] hover:bg-[#2F5A82]'
@@ -752,28 +754,18 @@ export function EarlyAccessModal({
                 <span>{isRegistering ? m.submitRegister : m.submitSignIn}</span>
               </button>
 
-              {/* Subtle Divider */}
-              <div className="flex items-center gap-3 py-0.5">
-                <div className="h-px flex-1 bg-[#E2E8F0]" />
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-                  {isRegistering ? m.haveAccountPrefix : m.needAccountPrefix}
-                </span>
-                <div className="h-px flex-1 bg-[#E2E8F0]" />
-              </div>
-
-              {/* Secondary Stacked Mode Switch Button */}
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={() => handleSwitchMode(isRegistering ? 'signin' : 'register')}
-                className={`w-full rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors duration-200 cursor-pointer ${
-                  isRegistering
-                    ? 'border-[#E2E8F0] bg-[#F8FAFC] text-[#3B6E9C] hover:border-[#3B6E9C] hover:bg-[#F0F9FF]'
-                    : 'border-[#CBD5E1] bg-[#F1F5F9] text-[#1E293B] hover:bg-[#E2E8F0]'
-                }`}
-              >
-                {isRegistering ? m.switchToSignInLink : m.switchToRegisterLink}
-              </button>
+              {/* Inline Mode Switch Link */}
+              <p className="pt-0.5 text-center text-xs text-[#64748B]">
+                {isRegistering ? m.haveAccountPrefix : m.needAccountPrefix}{' '}
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => handleSwitchMode(isRegistering ? 'signin' : 'register')}
+                  className="font-semibold text-[#3B6E9C] transition-colors hover:text-[#2F5A82] hover:underline cursor-pointer"
+                >
+                  {isRegistering ? m.switchToSignInLink : m.switchToRegisterLink}
+                </button>
+              </p>
             </form>
           </>
         )}
