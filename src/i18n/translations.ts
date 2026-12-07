@@ -756,11 +756,11 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '5. Availability & Limitation of Liability',
-            body: 'We strive for high availability and reliable cloud sync, but services are provided on an "as is" and "as available" basis. To the maximum extent permitted by law, Business Invoice Manager and Ricardo Campbell shall not be liable for indirect, incidental, or consequential damages, including lost profits or missed supplier discounts.',
+            body: 'We strive for high availability and reliable cloud sync, but services are provided on an "as is" and "as available" basis. To the maximum extent permitted by law, Business Invoice Manager and its operator shall not be liable for indirect, incidental, or consequential damages, including lost profits or missed supplier discounts.',
           },
           {
             heading: '6. Updates & Operator Contact',
-            body: 'We may update these Terms from time to time and will reflect the revised Last Updated date on this page. Business Invoice Manager is operated by Ricardo Campbell (St. James, Jamaica). Support and legal inquiries may be directed to support@biminvoice.com or WhatsApp 1-876-370-5242.',
+            body: 'We may update these Terms from time to time and will reflect the revised Last Updated date on this page. Business Invoice Manager is operated from St. James, Jamaica. Support and legal inquiries may be directed to support@biminvoice.com.',
           },
         ],
       },
@@ -1376,11 +1376,11 @@ export const translations: Record<Language, TranslationContent> = {
           },
           {
             heading: '5. 服务可用性与责任限制',
-            body: '我们致力于提供高可用性与稳定的云端同步服务，但服务按“现状”及“可用”基础提供。在法律允许的最大范围内，Business Invoice Manager 及 Ricardo Campbell 不对任何间接、附带或后果性损害（包括利润损失或错失供应商折扣）承担责任。',
+            body: '我们致力于提供高可用性与稳定的云端同步服务，但服务按“现状”及“可用”基础提供。在法律允许的最大范围内，Business Invoice Manager 及其运营方不对任何间接、附带或后果性损害（包括利润损失或错失供应商折扣）承担责任。',
           },
           {
             heading: '6. 条款更新与运营方联系方式',
-            body: '我们可能会不时更新本条款，并在本页面更新最后更新日期。Business Invoice Manager 由 Ricardo Campbell（St. James, Jamaica）运营。如有客服或法律相关疑问，请联系 support@biminvoice.com 或 WhatsApp 1-876-370-5242。',
+            body: '我们可能会不时更新本条款，并在本页面更新最后更新日期。Business Invoice Manager 于牙买加圣詹姆斯（St. James, Jamaica）运营。如有客服或法律相关疑问，请联系 support@biminvoice.com。',
           },
         ],
       },
