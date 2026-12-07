@@ -26,7 +26,6 @@ const copy = {
     sendingBtn: 'Sending…',
     successTitle: "Message sent! We'll reply to {email} within 1 business day.",
     sendAnother: 'Send Another Message',
-    fallbackPrompt: 'Prefer your own email app? Email',
     errorRequired: 'Please complete all fields with a valid email address.',
     errorFailed: 'Could not send your message right now. Please email support@biminvoice.com directly.',
   },
@@ -44,7 +43,6 @@ const copy = {
     sendingBtn: '发送中…',
     successTitle: '消息已发送！我们将在 1 个工作日内回复至 {email}。',
     sendAnother: '再发一条消息',
-    fallbackPrompt: '也可以直接发送邮件至',
     errorRequired: '请填写所有必填项并输入有效的邮箱地址。',
     errorFailed: '暂时无法发送消息，请直接发邮件至 support@biminvoice.com。',
   },
@@ -254,16 +252,7 @@ export function SupportContactForm({
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        <p className="text-[11px] text-[#64748B]">
-          {c.fallbackPrompt}{' '}
-          <a
-            href="mailto:support@biminvoice.com"
-            className="font-semibold text-[#3B6E9C] hover:underline"
-          >
-            support@biminvoice.com
-          </a>
-        </p>
+      <div className="flex items-center justify-end pt-0.5">
         <button
           type="submit"
           disabled={submitting}
