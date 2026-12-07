@@ -794,8 +794,8 @@ export function App() {
                     <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#1C608C]" />
                     <span>
                       {lang === 'zh'
-                        ? 'iOS 版已上线 · Android 版即将推出'
-                        : 'Available on iOS · Android Coming Soon'}
+                        ? 'iOS 与 Android 应用 — 即将推出'
+                        : 'iOS & Android Apps — Coming Soon'}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748B]">
