@@ -563,24 +563,21 @@ export function EarlyAccessModal({
             <h3
               key={`title-${authMode}`}
               id="auth-modal-title"
-              className="mt-3 text-xl font-bold text-[#0F172A] transition-all duration-200 animate-auth-mode"
+              className={`mt-3 text-xl font-bold text-[#0F172A] transition-all duration-200 animate-auth-mode ${
+                pendingCheckoutLabel ? '' : 'mb-5'
+              }`}
             >
               {isRegistering ? m.registerTitle : m.signInTitle}
             </h3>
-            <p
-              key={`sub-${authMode}`}
-              className="mt-1 text-sm text-[#64748B] transition-all duration-200 animate-auth-mode"
-            >
-              {pendingCheckoutLabel
-                ? lang === 'zh'
+            {pendingCheckoutLabel && (
+              <p className="mt-1 mb-4 text-sm text-[#64748B]">
+                {lang === 'zh'
                   ? `请先登录或注册商店账号，然后继续订阅 ${pendingCheckoutLabel}`
-                  : `Sign in or register your store account to continue to ${pendingCheckoutLabel} checkout.`
-                : isRegistering
-                  ? m.registerSubtitle
-                  : m.signInSubtitle}
-            </p>
+                  : `Sign in or register your store account to continue to ${pendingCheckoutLabel} checkout.`}
+              </p>
+            )}
 
-            <div className="mt-3 grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 disabled={isSubmitting}
