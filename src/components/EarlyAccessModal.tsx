@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { User } from 'firebase/auth';
+import { fetchSignInMethodsForEmail, type User } from 'firebase/auth';
 import { CheckCircle2, Eye, EyeOff, Loader2, Smartphone, X } from 'lucide-react';
+import { auth } from '../firebase';
 import type { Language, TranslationContent } from '../i18n/translations';
 import {
   linkAppleToCurrentUser,
@@ -80,10 +81,10 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
       code.includes('wrong-password') ||
       code.includes('user-not-found')
     ) {
-      return '邮箱或密码错误，请重试。';
+      return '邮箱或密码不正确。如果您之前使用 Google 或 Apple 注册，请点击上方对应按钮登录，或点击“忘记密码？”设置密码。';
     }
     if (code.includes('email-already-in-use')) {
-      return '该邮箱已注册，请直接登录。';
+      return '该邮箱已注册账号，请直接使用 Google、Apple 或密码登录。';
     }
     if (code.includes('weak-password')) {
       return '密码长度至少需要 6 位字符。';
@@ -118,10 +119,10 @@ function getFriendlyAuthError(err: unknown, lang: Language): string {
     code.includes('wrong-password') ||
     code.includes('user-not-found')
   ) {
-    return 'Incorrect email or password. Please try again.';
+    return 'Incorrect email or password. If you signed up with Google or Apple, tap Google or Apple above—or click Forgot Password? to set a password.';
   }
   if (code.includes('email-already-in-use')) {
-    return 'An account with this email already exists. Try signing in.';
+    return 'An account with this email already exists. Log in with Google, Apple, or your password instead.';
   }
   if (code.includes('weak-password')) {
     return 'Password must be at least 6 characters.';
@@ -359,7 +360,30 @@ export function EarlyAccessModal({
         if (isRegistering && code.includes('email-already-in-use')) {
           setEmailAlreadyInUse(true);
         }
-        setErrorMsg(getFriendlyAuthError(err, lang));
+        let friendlyMsg = '';
+        if (
+          !isRegistering &&
+          (code.includes('invalid-credential') || code.includes('wrong-password'))
+        ) {
+          try {
+            const methods = await fetchSignInMethodsForEmail(auth, email.trim());
+            const hasPassword = methods.includes('password');
+            if (!hasPassword && methods.includes('google.com')) {
+              friendlyMsg =
+                lang === 'zh'
+                  ? '此账号通过 Google 创建。请点击上方的 Google 登录，或点击“忘记密码？”设置登录密码。'
+                  : 'This account was created with Google. Tap Google above to sign in, or click Forgot Password? to set a password.';
+            } else if (!hasPassword && methods.includes('apple.com')) {
+              friendlyMsg =
+                lang === 'zh'
+                  ? '此账号通过 Apple 创建。请点击上方的 Apple 登录，或点击“忘记密码？”设置登录密码。'
+                  : 'This account was created with Apple. Tap Apple above to sign in, or click Forgot Password? to set a password.';
+            }
+          } catch {
+            // Fall back to generic OAuth-helpful message when Email Enumeration Protection hides methods
+          }
+        }
+        setErrorMsg(friendlyMsg || getFriendlyAuthError(err, lang));
       }
     } finally {
       setIsSubmitting(false);
