@@ -3565,14 +3565,8 @@ export function AdminDashboard({
                     <span>{lang === 'zh' ? '绑定 Apple ID' : 'Link Apple ID'}</span>
                   </button>
                 )}
-                {appleLinkFeedback && (
-                  <span
-                    className={`text-xs font-semibold ${
-                      appleLinkFeedback.type === 'success'
-                        ? 'text-emerald-700'
-                        : 'text-rose-700'
-                    }`}
-                  >
+                {appleLinkFeedback && appleLinkFeedback.type === 'error' && (
+                  <span className="text-xs font-semibold text-rose-700">
                     {appleLinkFeedback.message}
                   </span>
                 )}
