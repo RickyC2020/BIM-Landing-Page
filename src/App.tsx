@@ -993,15 +993,10 @@ export function App() {
             className="w-full max-w-lg rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] pb-4">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#3B6E9C]">
-                  {t.support.eyebrow}
-                </p>
-                <h3 className="mt-1 text-lg font-bold text-[#0F172A]">
-                  {t.support.contactTitle}
-                </h3>
-              </div>
+            <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+              <h3 className="text-lg font-bold text-[#0F172A]">
+                {t.support.contactTitle}
+              </h3>
               <button
                 type="button"
                 onClick={() => setSupportModalOpen(false)}
