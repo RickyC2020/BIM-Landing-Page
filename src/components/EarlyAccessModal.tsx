@@ -138,6 +138,7 @@ export function EarlyAccessModal({
 }: EarlyAccessModalProps) {
   const [storeName, setStoreName] = useState('');
   const [email, setEmail] = useState('');
+  const [confirmEmail, setConfirmEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -145,14 +146,17 @@ export function EarlyAccessModal({
   const [authMode, setAuthMode] = useState<AuthMode>(defaultAuthMode);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [emailAlreadyInUse, setEmailAlreadyInUse] = useState(false);
   const [pendingAppleLink, setPendingAppleLink] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [registrationComplete, setRegistrationComplete] = useState(false);
 
   useEffect(() => {
     setAuthMode(defaultAuthMode);
+    setConfirmEmail('');
     setConfirmPassword('');
     setErrorMsg('');
+    setEmailAlreadyInUse(false);
     setPendingAppleLink(false);
     setResetSent(false);
     setRegistrationComplete(false);
@@ -160,11 +164,13 @@ export function EarlyAccessModal({
 
   const handleResetAndClose = useCallback(() => {
     setErrorMsg('');
+    setEmailAlreadyInUse(false);
     setPendingAppleLink(false);
     setResetSent(false);
     setRegistrationComplete(false);
     setStoreName('');
     setEmail('');
+    setConfirmEmail('');
     setPassword('');
     setConfirmPassword('');
     onClose();
@@ -204,20 +210,24 @@ export function EarlyAccessModal({
       if (e.key !== 'Escape' || isSubmitting) return;
       if (registrationComplete) {
         setErrorMsg('');
+        setEmailAlreadyInUse(false);
         setResetSent(false);
         setRegistrationComplete(false);
         setStoreName('');
         setEmail('');
+        setConfirmEmail('');
         setPassword('');
         setConfirmPassword('');
         onClose();
         onAuthSuccess?.();
       } else {
         setErrorMsg('');
+        setEmailAlreadyInUse(false);
         setResetSent(false);
         setRegistrationComplete(false);
         setStoreName('');
         setEmail('');
+        setConfirmEmail('');
         setPassword('');
         setConfirmPassword('');
         onClose();
@@ -230,6 +240,10 @@ export function EarlyAccessModal({
   if (!isOpen) return null;
 
   const isRegistering = authMode === 'register';
+  const hasEmailMismatch =
+    isRegistering &&
+    confirmEmail.trim().length > 0 &&
+    confirmEmail.trim().toLowerCase() !== email.trim().toLowerCase();
   const hasPasswordMismatch =
     isRegistering && confirmPassword.length > 0 && confirmPassword !== password;
   const isPasswordTooShort =
@@ -237,9 +251,11 @@ export function EarlyAccessModal({
 
   const handleSwitchMode = (nextMode: AuthMode) => {
     setAuthMode(nextMode);
+    setConfirmEmail('');
     setConfirmPassword('');
     setShowConfirmPassword(false);
     setErrorMsg('');
+    setEmailAlreadyInUse(false);
     setPendingAppleLink(false);
     setResetSent(false);
   };
@@ -248,9 +264,14 @@ export function EarlyAccessModal({
     e.preventDefault();
     if (isSubmitting) return;
     setErrorMsg('');
+    setEmailAlreadyInUse(false);
     if (!email.trim() || !password.trim()) return;
     if (isRegistering) {
       if (!storeName.trim()) return;
+      if (email.trim().toLowerCase() !== confirmEmail.trim().toLowerCase()) {
+        setErrorMsg(t.modal.emailMismatchError);
+        return;
+      }
       if (password.length < 6) {
         setErrorMsg(t.modal.passwordTooShortError);
         return;
@@ -277,6 +298,13 @@ export function EarlyAccessModal({
         onAuthSuccess?.();
       }
     } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      if (isRegistering && code.includes('email-already-in-use')) {
+        setEmailAlreadyInUse(true);
+      }
       setErrorMsg(getFriendlyAuthError(err, lang));
     } finally {
       setIsSubmitting(false);
@@ -362,7 +390,8 @@ export function EarlyAccessModal({
 
   const m = t.modal;
   const registerSubmitBlocked =
-    isRegistering && (hasPasswordMismatch || isPasswordTooShort);
+    isRegistering &&
+    (hasEmailMismatch || hasPasswordMismatch || isPasswordTooShort);
 
   return (
     <div
@@ -514,6 +543,16 @@ export function EarlyAccessModal({
               {errorMsg && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
                   <p>{errorMsg}</p>
+                  {emailAlreadyInUse && isRegistering && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => handleSwitchMode('signin')}
+                      className="mt-2 inline-flex items-center justify-center rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-700 shadow-2xs transition hover:bg-rose-50 cursor-pointer"
+                    >
+                      {m.signInTitle} ({email.trim()})
+                    </button>
+                  )}
                   {pendingAppleLink && (
                     <button
                       type="button"
@@ -566,6 +605,35 @@ export function EarlyAccessModal({
                     isRegistering ? 'focus:border-[#1E293B]' : 'focus:border-[#3B6E9C]'
                   }`}
                 />
+              </div>
+
+              {/* Confirm Email (Create Account mode only) */}
+              <div
+                className={`overflow-hidden transition-all duration-250 ease-out ${
+                  isRegistering ? 'max-h-28 opacity-100' : 'max-h-0 opacity-0'
+                }`}
+              >
+                <label className="block text-xs font-medium text-[#1E293B]">
+                  {m.confirmEmailLabel}
+                </label>
+                <input
+                  type="email"
+                  required={isRegistering}
+                  disabled={isSubmitting || !isRegistering}
+                  value={confirmEmail}
+                  onChange={(e) => setConfirmEmail(e.target.value)}
+                  placeholder={m.confirmEmailPlaceholder}
+                  className={`mt-1.5 w-full rounded-xl border bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:outline-none ${
+                    hasEmailMismatch
+                      ? 'border-rose-400 focus:border-rose-500'
+                      : 'border-[#E2E8F0] focus:border-[#1E293B]'
+                  }`}
+                />
+                {hasEmailMismatch && (
+                  <p className="mt-1 text-xs font-medium text-rose-600">
+                    {m.emailMismatchError}
+                  </p>
+                )}
               </div>
 
               <div>

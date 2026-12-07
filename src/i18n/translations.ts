@@ -171,6 +171,9 @@ export interface TranslationContent {
     storeNamePlaceholder: string;
     emailLabel: string;
     emailPlaceholder: string;
+    confirmEmailLabel: string;
+    confirmEmailPlaceholder: string;
+    emailMismatchError: string;
     passwordLabel: string;
     passwordPlaceholder: string;
     confirmPasswordLabel: string;
@@ -712,6 +715,9 @@ export const translations: Record<Language, TranslationContent> = {
       storeNamePlaceholder: 'e.g. Tropical Star Mart',
       emailLabel: 'Email',
       emailPlaceholder: 'you@yourstore.com',
+      confirmEmailLabel: 'Confirm Email',
+      confirmEmailPlaceholder: 'Re-enter your email',
+      emailMismatchError: 'Email addresses do not match.',
       passwordLabel: 'Password',
       passwordPlaceholder: 'Enter your password',
       confirmPasswordLabel: 'Confirm Password',
@@ -1258,6 +1264,9 @@ export const translations: Record<Language, TranslationContent> = {
       storeNamePlaceholder: '例如：热带之星超市',
       emailLabel: '邮箱',
       emailPlaceholder: 'name@yourstore.com',
+      confirmEmailLabel: '确认邮箱',
+      confirmEmailPlaceholder: '再次输入邮箱',
+      emailMismatchError: '两次输入的邮箱地址不一致。',
       passwordLabel: '密码',
       passwordPlaceholder: '输入您的密码',
       confirmPasswordLabel: '确认密码',

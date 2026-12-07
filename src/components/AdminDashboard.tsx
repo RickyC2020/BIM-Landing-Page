@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
+import { sendEmailVerification, type User } from 'firebase/auth';
+import { auth } from '../firebase';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   AlertTriangle,
@@ -12,6 +13,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Mail,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -413,7 +415,11 @@ export function AdminDashboard({
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
   const [deleteAccountNeedsReauth, setDeleteAccountNeedsReauth] = useState(false);
-  const [deleteAccountReauthPassword, setDeleteAccountReauthPassword] = useState('');
+  const [emailVerifiedOverride, setEmailVerifiedOverride] = useState<boolean | null>(null);
+  const [resendingVerifyEmail, setResendingVerifyEmail] = useState(false);
+  const [refreshingVerifyStatus, setRefreshingVerifyStatus] = useState(false);
+  const [verifyEmailFeedback, setVerifyEmailFeedback] = useState<string | null>(null);
+  const [verifyResendCooldownUntil, setVerifyResendCooldownUntil] = useState(0);
   const [linkingApple, setLinkingApple] = useState(false);
   const [appleLinked, setAppleLinked] = useState(false);
   const [dismissedAppleLinkBanner, setDismissedAppleLinkBanner] = useState(false);
@@ -796,9 +802,9 @@ export function AdminDashboard({
         setData((prev) =>
           prev
             ? {
-                ...prev,
-                suppliers,
-              }
+              ...prev,
+              suppliers,
+            }
             : prev,
         );
       },
@@ -810,10 +816,10 @@ export function AdminDashboard({
         setData((prev) =>
           prev
             ? {
-                ...prev,
-                deletedSuppliers,
-                deletedSupplierMeta,
-              }
+              ...prev,
+              deletedSuppliers,
+              deletedSupplierMeta,
+            }
             : prev,
         );
       },
@@ -1039,6 +1045,71 @@ export function AdminDashboard({
   ]);
 
   const isOwnerAdmin = !user?.isAnonymous && !getStoredStaffSession();
+  const activeAuthUser = auth.currentUser ?? user;
+  const isPasswordAccount = Boolean(
+    activeAuthUser?.providerData?.some((p) => p?.providerId === 'password'),
+  );
+  const isEmailVerified =
+    emailVerifiedOverride ?? Boolean(activeAuthUser?.emailVerified);
+  const showEmailVerificationBanner =
+    isOwnerAdmin && isPasswordAccount && !isEmailVerified;
+
+  const handleResendVerificationEmail = async () => {
+    const targetUser = auth.currentUser;
+    if (
+      !targetUser ||
+      resendingVerifyEmail ||
+      Date.now() < verifyResendCooldownUntil
+    ) {
+      return;
+    }
+    setResendingVerifyEmail(true);
+    setVerifyEmailFeedback(null);
+    try {
+      await sendEmailVerification(targetUser);
+      setVerifyResendCooldownUntil(Date.now() + 60_000);
+      setVerifyEmailFeedback(
+        lang === 'zh'
+          ? '验证邮件已发送，请检查您的收件箱。'
+          : 'Verification link sent. Please check your inbox.',
+      );
+    } catch {
+      setVerifyEmailFeedback(
+        lang === 'zh'
+          ? '发送验证邮件失败，请稍后重试。'
+          : 'Unable to send verification link. Please try again later.',
+      );
+    } finally {
+      setResendingVerifyEmail(false);
+    }
+  };
+
+  const handleRefreshVerificationStatus = async () => {
+    const targetUser = auth.currentUser;
+    if (!targetUser || refreshingVerifyStatus) return;
+    setRefreshingVerifyStatus(true);
+    setVerifyEmailFeedback(null);
+    try {
+      await targetUser.reload();
+      const verified = Boolean(auth.currentUser?.emailVerified);
+      setEmailVerifiedOverride(verified);
+      if (!verified) {
+        setVerifyEmailFeedback(
+          lang === 'zh'
+            ? '邮箱尚未完成验证，请点击邮件中的验证链接后再刷新。'
+            : 'Email is still unverified. Click the link in your inbox, then refresh.',
+        );
+      }
+    } catch {
+      setVerifyEmailFeedback(
+        lang === 'zh'
+          ? '刷新状态失败，请重试。'
+          : 'Unable to refresh verification status. Please try again.',
+      );
+    } finally {
+      setRefreshingVerifyStatus(false);
+    }
+  };
 
   const handleConfirmDeleteAccount = async () => {
     if (
@@ -1052,13 +1123,8 @@ export function AdminDashboard({
     setDeleteAccountError(null);
     setDeleteAccountNeedsReauth(false);
     try {
-      await deleteStoreAccountAndData(
-        deleteAccountReauthPassword
-          ? { password: deleteAccountReauthPassword }
-          : undefined,
-      );
+      await deleteStoreAccountAndData();
       setDeleteAccountModalOpen(false);
-      setDeleteAccountReauthPassword('');
       onCloseProfileModal();
       onBackToLanding();
     } catch (err) {
@@ -1069,28 +1135,20 @@ export function AdminDashboard({
       const msg = err instanceof Error && err.message ? err.message : '';
       if (
         code.includes('requires-recent-login') ||
-        msg.toLowerCase().includes('sign out and sign back in') ||
-        msg.toLowerCase().includes('verify your sign-in')
+        msg.toLowerCase().includes('sign out and sign back in')
       ) {
         setDeleteAccountNeedsReauth(true);
-        const hasPasswordProvider = Boolean(
-          user?.providerData?.some((p) => p?.providerId === 'password'),
-        );
         setDeleteAccountError(
-          hasPasswordProvider
-            ? lang === 'zh'
-              ? '出于安全原因，请输入您的登录密码以重新验证身份，或退出后重新登录。'
-              : 'For your security, enter your account password below to verify your identity, or sign out and sign back in.'
-            : lang === 'zh'
-              ? '出于安全原因，请重新验证您的登录身份（Google 或 Apple），或退出后重新登录。'
-              : 'For your security, please verify your sign-in (with Google or Apple) or sign out and sign back in before deleting your account.',
+          lang === 'zh'
+            ? '出于安全原因，请先退出登录并重新登录（使用 Google、Apple 或密码），然后再删除您的账户。'
+            : 'For your security, please sign out and sign back in (with Google, Apple, or Password) before deleting your account.',
         );
       } else {
         setDeleteAccountError(
           msg ||
-            (lang === 'zh'
-              ? '无法删除账户与数据，请重试。'
-              : 'Unable to delete account and data. Please try again.'),
+          (lang === 'zh'
+            ? '无法删除账户与数据，请重试。'
+            : 'Unable to delete account and data. Please try again.'),
         );
       }
     } finally {
@@ -1334,10 +1392,10 @@ export function AdminDashboard({
     return (data?.invoices ?? [])
       .filter((inv) => !isInvoiceDeletedLocally(inv.id))
       .map((inv) => ({
-      ...inv,
-      scannedByActor: resolveInvoiceScannedByDisplay(inv, staffCodeLabels),
-      status: resolveEffectiveInvoiceStatus(inv, supplierTermsByKey, todayStartMs),
-    }));
+        ...inv,
+        scannedByActor: resolveInvoiceScannedByDisplay(inv, staffCodeLabels),
+        status: resolveEffectiveInvoiceStatus(inv, supplierTermsByKey, todayStartMs),
+      }));
   }, [data?.invoices, supplierTermsByKey, staffCodeLabels]);
 
   const duplicateInvoiceIds = useMemo(
@@ -1373,9 +1431,9 @@ export function AdminDashboard({
     setData((prev) =>
       prev
         ? {
-            ...prev,
-            invoices: prev.invoices.filter((item) => item.id !== targetId),
-          }
+          ...prev,
+          invoices: prev.invoices.filter((item) => item.id !== targetId),
+        }
         : prev,
     );
     setSelectedInvoice((prev) => (prev?.id === targetId ? null : prev));
@@ -1386,7 +1444,7 @@ export function AdminDashboard({
         .then((updated) => {
           if (!isPortalSigningOut()) setStoreStats(updated);
         })
-        .catch(() => {});
+        .catch(() => { });
     } catch {
       setLedgerError(l.statusUpdateError);
     } finally {
@@ -1410,9 +1468,9 @@ export function AdminDashboard({
         setData((prev) =>
           prev
             ? {
-                ...prev,
-                invoices: prev.invoices.filter((item) => item.id !== inv.id),
-              }
+              ...prev,
+              invoices: prev.invoices.filter((item) => item.id !== inv.id),
+            }
             : prev,
         );
         setSelectedInvoice((prev) => (prev?.id === inv.id ? null : prev));
@@ -1421,7 +1479,7 @@ export function AdminDashboard({
           .then((updated) => {
             if (!isPortalSigningOut()) setStoreStats(updated);
           })
-          .catch(() => {});
+          .catch(() => { });
       } catch {
         setLedgerError(l.statusUpdateError);
       } finally {
@@ -1734,11 +1792,11 @@ export function AdminDashboard({
       setData((prev) =>
         prev
           ? {
-              ...prev,
-              invoices: prev.invoices.map((item) =>
-                item.id === inv.id ? { ...item, ...patch } : item,
-              ),
-            }
+            ...prev,
+            invoices: prev.invoices.map((item) =>
+              item.id === inv.id ? { ...item, ...patch } : item,
+            ),
+          }
           : prev,
       );
       setAllAlertInvoices((prev) =>
@@ -2332,17 +2390,17 @@ export function AdminDashboard({
                       setData((prev) =>
                         prev
                           ? {
-                              ...prev,
-                              invoices: prev.invoices.map((inv) =>
-                                updatedSet.has(inv.id)
-                                  ? {
-                                      ...inv,
-                                      supplierId: targetSupplier.id,
-                                      supplier: targetSupplier.name,
-                                    }
-                                  : inv,
-                              ),
-                            }
+                            ...prev,
+                            invoices: prev.invoices.map((inv) =>
+                              updatedSet.has(inv.id)
+                                ? {
+                                  ...inv,
+                                  supplierId: targetSupplier.id,
+                                  supplier: targetSupplier.name,
+                                }
+                                : inv,
+                            ),
+                          }
                           : prev,
                       );
                     }}
@@ -2358,13 +2416,13 @@ export function AdminDashboard({
                         const u = updateMap.get(inv.id);
                         return u
                           ? {
-                              ...inv,
-                              supplier: u.supplier,
-                              supplierId: u.supplierId,
-                              mergedFromSupplierId: null,
-                              mergedFromSupplierName: null,
-                              mergedFromSupplierKey: null,
-                            }
+                            ...inv,
+                            supplier: u.supplier,
+                            supplierId: u.supplierId,
+                            mergedFromSupplierId: null,
+                            mergedFromSupplierName: null,
+                            mergedFromSupplierKey: null,
+                          }
                           : inv;
                       };
                       if (updateMap.size > 0) {
@@ -2395,13 +2453,13 @@ export function AdminDashboard({
                             ...sup,
                             aliases: Array.isArray(sup.aliases)
                               ? sup.aliases.filter(
-                                  (a) =>
-                                    String(a || '')
-                                      .trim()
-                                      .toLowerCase()
-                                      .replace(/[^a-z0-9]/g, '') !== normClean &&
-                                    a !== cleanKey,
-                                )
+                                (a) =>
+                                  String(a || '')
+                                    .trim()
+                                    .toLowerCase()
+                                    .replace(/[^a-z0-9]/g, '') !== normClean &&
+                                  a !== cleanKey,
+                              )
                               : sup.aliases,
                           }));
                         if (
@@ -2796,10 +2854,10 @@ export function AdminDashboard({
                                     ? '核对单价'
                                     : 'Check Price Alerts'
                                   : c.filters[
-                                      (['all', 'overdue', 'due', 'paid'] as const).indexOf(
-                                        statusFilter,
-                                      )
-                                    ];
+                                  (['all', 'overdue', 'due', 'paid'] as const).indexOf(
+                                    statusFilter,
+                                  )
+                                  ];
                             return lang === 'zh'
                               ? `状态：${filterLabel}${searchQuery.trim() ? ` · 搜索：“${searchQuery.trim()}”` : ''}`
                               : `Filter: ${filterLabel}${searchQuery.trim() ? ` · Search: "${searchQuery.trim()}"` : ''}`;
@@ -3094,6 +3152,59 @@ export function AdminDashboard({
                     )}
                   </div>
 
+                  {showEmailVerificationBanner && (
+                    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3.5">
+                      <div className="flex items-start gap-2.5">
+                        <Mail className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold leading-relaxed text-amber-900">
+                            {lang === 'zh'
+                              ? '请验证您的邮箱地址，以确保密码找回功能安全可用。'
+                              : 'Please verify your email address to secure password recovery.'}
+                          </p>
+                          {verifyEmailFeedback && (
+                            <p className="mt-1 text-[11px] font-medium text-amber-800">
+                              {verifyEmailFeedback}
+                            </p>
+                          )}
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={
+                                resendingVerifyEmail ||
+                                Date.now() < verifyResendCooldownUntil
+                              }
+                              onClick={() => void handleResendVerificationEmail()}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-amber-900 shadow-2xs transition hover:bg-amber-100/70 disabled:opacity-60 cursor-pointer"
+                            >
+                              {resendingVerifyEmail && (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              )}
+                              <span>
+                                {lang === 'zh' ? '重新发送链接' : 'Resend Link'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={refreshingVerifyStatus}
+                              onClick={() => void handleRefreshVerificationStatus()}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-100/70 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
+                            >
+                              {refreshingVerifyStatus ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <RefreshCw className="h-3 w-3" />
+                              )}
+                              <span>
+                                {lang === 'zh' ? '刷新状态' : 'Refresh Status'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="mt-5 grid gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-semibold text-[#475569]">
@@ -3296,7 +3407,7 @@ export function AdminDashboard({
                           : 19.99;
                     const amount =
                       typeof sub.planAmount === 'number' &&
-                      Number.isFinite(sub.planAmount)
+                        Number.isFinite(sub.planAmount)
                         ? sub.planAmount
                         : fallbackAmount;
                     const currencyPrefix =
@@ -3313,9 +3424,9 @@ export function AdminDashboard({
                     const formattedDate =
                       parsedNextDate && !Number.isNaN(parsedNextDate.getTime())
                         ? parsedNextDate.toLocaleDateString(
-                            lang === 'zh' ? 'zh-CN' : 'en-US',
-                            { month: 'short', day: 'numeric', year: 'numeric' },
-                          )
+                          lang === 'zh' ? 'zh-CN' : 'en-US',
+                          { month: 'short', day: 'numeric', year: 'numeric' },
+                        )
                         : null;
                     const billingSummary = sub.cancelAtPeriodEnd
                       ? formattedDate
@@ -3519,7 +3630,6 @@ export function AdminDashboard({
                         setDeleteAccountConfirmText('');
                         setDeleteAccountError(null);
                         setDeleteAccountNeedsReauth(false);
-                        setDeleteAccountReauthPassword('');
                         setDeleteAccountModalOpen(true);
                       }}
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-rose-700 cursor-pointer"
@@ -3659,30 +3769,6 @@ export function AdminDashboard({
                 className="mt-1.5 h-10 w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 font-mono text-sm font-bold text-[#0F172A] focus:border-rose-500 focus:bg-white focus:outline-none"
               />
             </div>
-
-            {deleteAccountNeedsReauth &&
-              Boolean(
-                user?.providerData?.some((p) => p?.providerId === 'password'),
-              ) && (
-                <div className="mt-3">
-                  <label className="block text-xs font-semibold text-[#475569]">
-                    {lang === 'zh'
-                      ? '输入当前密码以重新验证：'
-                      : 'Enter current password to re-authenticate:'}
-                  </label>
-                  <input
-                    type="password"
-                    autoComplete="current-password"
-                    disabled={deletingAccount}
-                    value={deleteAccountReauthPassword}
-                    onChange={(e) =>
-                      setDeleteAccountReauthPassword(e.target.value)
-                    }
-                    placeholder="••••••••"
-                    className="mt-1.5 h-10 w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-sm text-[#0F172A] focus:border-rose-500 focus:bg-white focus:outline-none"
-                  />
-                </div>
-              )}
 
             {deleteAccountError && (
               <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
@@ -4132,12 +4218,12 @@ export function AdminDashboard({
           invoice={
             selectedInvoice
               ? {
-                  ...selectedInvoice,
-                  scannedByActor: resolveInvoiceScannedByDisplay(
-                    selectedInvoice,
-                    staffCodeLabels,
-                  ),
-                }
+                ...selectedInvoice,
+                scannedByActor: resolveInvoiceScannedByDisplay(
+                  selectedInvoice,
+                  staffCodeLabels,
+                ),
+              }
               : null
           }
           allInvoices={resolvedInvoices}

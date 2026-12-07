@@ -7,6 +7,7 @@ import {
   linkWithPopup,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -377,6 +378,12 @@ export async function registerAdmin(
   const cleanStore = storeName.trim() || 'My BIM Store';
   const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
   const uid = cred.user.uid;
+
+  try {
+    await sendEmailVerification(cred.user);
+  } catch (verifyErr) {
+    console.warn('[Auth] Non-blocking email verification send warning:', verifyErr);
+  }
 
   void Promise.all([
     setDoc(
