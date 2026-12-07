@@ -1244,8 +1244,8 @@ export function AdminDashboard({
           type: 'error',
           message:
             lang === 'zh'
-              ? '此 Google 账号已绑定到另一个账号。'
-              : 'This Google account is already linked to a different account.',
+              ? '此 Google 账号已绑定到独立的 BIM 登录账号。请先登录该 Google 账号并在“店铺资料”中删除空白账号，然后再返回此处关联。'
+              : "This Google account already has its own BIM login. Sign into that Google login and delete it in Store Profile if it's empty, then return here to link.",
         });
       } else if (
         code.includes('popup-closed-by-user') ||
@@ -1299,8 +1299,8 @@ export function AdminDashboard({
           type: 'error',
           message:
             lang === 'zh'
-              ? '此 Apple ID 已绑定到另一个账号。'
-              : 'This Apple ID is already linked to a different account.',
+              ? '此 Apple ID 已绑定到独立的 BIM 登录账号。请先登录该 Apple 账号并在“店铺资料”中删除空白账号，然后再返回此处关联。'
+              : "This Apple ID already has its own BIM login. Sign into that Apple login and delete it in Store Profile if it's empty, then return here to link.",
         });
       } else if (
         code.includes('popup-closed-by-user') ||
@@ -3822,7 +3822,7 @@ export function AdminDashboard({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-white px-6 py-4">
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
                 <span className="text-xs font-semibold text-[#64748B]">
                   {lang === 'zh' ? '登录方式：' : 'Sign-in Methods:'}
                 </span>
@@ -3890,15 +3890,15 @@ export function AdminDashboard({
                   </button>
                 )}
                 {appleLinkFeedback && appleLinkFeedback.type === 'error' && (
-                  <span className="text-xs font-semibold text-rose-700">
+                  <p className="w-full text-xs font-semibold leading-snug text-rose-700">
                     {appleLinkFeedback.message}
-                  </span>
+                  </p>
                 )}
               </div>
               <button
                 type="button"
                 onClick={onSignOut}
-                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 <span>{c.signOutBtn}</span>
