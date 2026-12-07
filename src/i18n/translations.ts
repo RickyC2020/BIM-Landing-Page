@@ -109,6 +109,7 @@ export interface TranslationContent {
     billingMonthly: string;
     billingYearly: string;
     billingSavingsPill: string;
+    autoScanQuotaStatus: string;
     tiers: PricingTier[];
     trustNote: string;
   };
@@ -535,6 +536,7 @@ export const translations: Record<Language, TranslationContent> = {
       billingMonthly: 'Monthly',
       billingYearly: 'Yearly',
       billingSavingsPill: 'Save ~17%',
+      autoScanQuotaStatus: 'Auto-Scans: {used} / {limit} used ({remaining} remaining)',
       tiers: [
         {
           id: 'starter',
@@ -1154,6 +1156,7 @@ export const translations: Record<Language, TranslationContent> = {
       billingMonthly: '按月付费',
       billingYearly: '按年付费',
       billingSavingsPill: '省 ~17%',
+      autoScanQuotaStatus: '本月自动扫描：已用 {used} / {limit} 次（剩余 {remaining} 次）',
       tiers: [
         {
           id: 'starter',

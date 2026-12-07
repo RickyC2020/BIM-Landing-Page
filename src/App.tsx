@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { ArrowRight, Clock3, FileText, Globe, Mail, MessageCircle, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { auth, db } from './firebase';
 import {
@@ -130,6 +130,7 @@ export function App() {
   const [portalRefreshKey, setPortalRefreshKey] = useState(0);
   const [portalRefreshing, setPortalRefreshing] = useState(false);
   const [billingProfile, setBillingProfile] = useState<UserBillingProfile | null>(null);
+  const [monthlyScansUsed, setMonthlyScansUsed] = useState<number | null>(null);
   const [pendingCheckout, setPendingCheckout] = useState<{
     tier: PlanTier;
     billingCycle: BillingCycle;
@@ -351,11 +352,26 @@ export function App() {
   useEffect(() => {
     if (!authUser) {
       setBillingProfile(null);
+      setMonthlyScansUsed(null);
       return;
     }
-    return subscribeToUserBillingProfile(authUser.uid, (profile) => {
+    const unsubBilling = subscribeToUserBillingProfile(authUser.uid, (profile) => {
       setBillingProfile(profile);
     });
+    const now = new Date();
+    const periodKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const unsubUsage = onSnapshot(
+      doc(db, 'users', authUser.uid, 'usage', periodKey),
+      (snap) => {
+        const count = snap.exists() ? Number(snap.data()?.scanCount || 0) : 0;
+        setMonthlyScansUsed(Number.isFinite(count) ? Math.max(0, count) : 0);
+      },
+      () => {},
+    );
+    return () => {
+      unsubBilling();
+      unsubUsage();
+    };
   }, [authUser]);
 
   useEffect(() => {
@@ -761,6 +777,8 @@ export function App() {
               currentTier={billingProfile?.tier || 'starter'}
               subscriptionStatus={billingProfile?.subscriptionStatus || ''}
               hasPaddleCustomer={Boolean(billingProfile?.hasPaddleCustomer)}
+              scansUsed={monthlyScansUsed}
+              scanLimit={billingProfile?.limits?.scanLimit ?? null}
               checkoutLoadingTier={checkoutLoadingTier}
               portalLoading={portalLoading}
               billingError={billingError}

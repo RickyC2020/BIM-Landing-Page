@@ -19,6 +19,8 @@ interface PricingSectionProps {
   currentTier?: PlanTier;
   subscriptionStatus?: string;
   hasPaddleCustomer?: boolean;
+  scansUsed?: number | null;
+  scanLimit?: number | null;
   checkoutLoadingTier?: PlanTier | null;
   portalLoading?: boolean;
   billingError?: string | null;
@@ -33,6 +35,8 @@ export function PricingSection({
   currentTier = 'starter',
   subscriptionStatus = '',
   hasPaddleCustomer = false,
+  scansUsed = null,
+  scanLimit = null,
   checkoutLoadingTier = null,
   portalLoading = false,
   billingError = null,
@@ -153,40 +157,89 @@ export function PricingSection({
                           : 'Active';
             const isPastDue = normalizedStatus === 'past_due';
 
+            const hasQuota =
+              scansUsed !== null &&
+              scansUsed !== undefined &&
+              scanLimit !== null &&
+              scanLimit !== undefined;
+            const used = hasQuota ? Math.max(0, Math.floor(scansUsed)) : 0;
+            const limit = hasQuota ? Math.max(1, Math.floor(scanLimit)) : 1;
+            const remaining = Math.max(0, limit - used);
+            const pct = Math.min(100, Math.round((used / limit) * 100));
+            const quotaPillStyle =
+              remaining === 0
+                ? 'border-rose-200 bg-rose-50 text-rose-700'
+                : remaining <= 3
+                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                  : 'border-emerald-200 bg-emerald-50/80 text-emerald-800';
+            const quotaBarStyle =
+              remaining === 0
+                ? 'bg-rose-500'
+                : remaining <= 3
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-500';
+
             return (
-              <div className="mx-auto mt-5 flex w-fit flex-wrap items-center justify-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-1.5 text-xs shadow-2xs">
-                <span
-                  aria-hidden="true"
-                  className={`h-2 w-2 shrink-0 rounded-full ${
-                    isPastDue ? 'bg-amber-500' : 'bg-emerald-500'
-                  }`}
-                />
-                <span className="font-semibold text-[#475569]">
-                  {lang === 'zh' ? '当前方案：' : 'Active Plan:'}
-                </span>
-                <span
-                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-bold ${
-                    isPastDue
-                      ? 'border-amber-200 bg-amber-50 text-amber-800'
-                      : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  }`}
-                >
-                  {activeTierName} · {statusLabel}
-                </span>
-                {hasPaddleCustomer && onManageBilling && (
-                  <button
-                    type="button"
-                    disabled={portalLoading}
-                    onClick={onManageBilling}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E9C]/35 bg-white px-3 py-0.5 text-xs font-bold text-[#3B6E9C] transition hover:border-[#3B6E9C] hover:bg-[#3B6E9C] hover:text-white disabled:opacity-60 cursor-pointer"
+              <div className="mx-auto mt-5 flex flex-col items-center">
+                <div className="flex w-fit flex-wrap items-center justify-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-1.5 text-xs shadow-2xs">
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      isPastDue ? 'bg-amber-500' : 'bg-emerald-500'
+                    }`}
+                  />
+                  <span className="font-semibold text-[#475569]">
+                    {lang === 'zh' ? '当前方案：' : 'Active Plan:'}
+                  </span>
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-bold ${
+                      isPastDue
+                        ? 'border-amber-200 bg-amber-50 text-amber-800'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    }`}
                   >
-                    {portalLoading ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <CreditCard className="h-3 w-3" />
-                    )}
-                    <span>{lang === 'zh' ? '管理账单' : 'Manage Billing'}</span>
-                  </button>
+                    {activeTierName} · {statusLabel}
+                  </span>
+                  {hasPaddleCustomer && onManageBilling && (
+                    <button
+                      type="button"
+                      disabled={portalLoading}
+                      onClick={onManageBilling}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E9C]/35 bg-white px-3 py-0.5 text-xs font-bold text-[#3B6E9C] transition hover:border-[#3B6E9C] hover:bg-[#3B6E9C] hover:text-white disabled:opacity-60 cursor-pointer"
+                    >
+                      {portalLoading ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <CreditCard className="h-3 w-3" />
+                      )}
+                      <span>{lang === 'zh' ? '管理账单' : 'Manage Billing'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {hasQuota && (
+                  <div className="mt-2 flex flex-col items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center rounded-full border px-3 py-0.5 text-[11.5px] font-semibold tabular-nums ${quotaPillStyle}`}
+                    >
+                      {t.pricing.autoScanQuotaStatus
+                        .replace('{used}', String(used))
+                        .replace('{limit}', String(limit))
+                        .replace('{remaining}', String(remaining))}
+                    </span>
+                    <div
+                      className="h-1.5 w-48 overflow-hidden rounded-full bg-slate-200/80"
+                      role="progressbar"
+                      aria-valuenow={used}
+                      aria-valuemin={0}
+                      aria-valuemax={limit}
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${quotaBarStyle}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
                 )}
               </div>
             );
