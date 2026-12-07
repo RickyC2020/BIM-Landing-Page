@@ -217,8 +217,18 @@ export function BatchUploadModal({
 
   const [queue, setQueue] = useState<BatchQueueItem[]>([]);
   const [phase, setPhase] = useState<'staging' | 'review'>('staging');
+  const [uploadMethod, setUploadMethod] = useState<'auto' | 'manual' | null>(null);
   const [qualityConfirmed, setQualityConfirmed] = useState<boolean | null>(null);
   const [previewZoom, setPreviewZoom] = useState(1);
+  const [previewPan, setPreviewPan] = useState({ x: 0, y: 0 });
+  const [isPanningPreview, setIsPanningPreview] = useState(false);
+  const panDragStartRef = useRef<{
+    x: number;
+    y: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+  } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isProcessingQueue, setIsProcessingQueue] = useState(false);
   const [isSavingAll, setIsSavingAll] = useState(false);
@@ -545,8 +555,12 @@ export function BatchUploadModal({
     queueRef.current = initial;
     setQueue(initial);
     setPhase('staging');
+    setUploadMethod(null);
     setQualityConfirmed(null);
     setPreviewZoom(1);
+    setPreviewPan({ x: 0, y: 0 });
+    setIsPanningPreview(false);
+    panDragStartRef.current = null;
     setSelectedId(initial[0]?.id ?? null);
     setGlobalError(null);
     setBatchNotice(
@@ -560,31 +574,52 @@ export function BatchUploadModal({
 
   useEffect(() => {
     setPreviewZoom(1);
+    setPreviewPan({ x: 0, y: 0 });
+    setIsPanningPreview(false);
+    panDragStartRef.current = null;
   }, [selectedId]);
 
   const handleStartBatchAutoScan = () => {
-    if (qualityConfirmed !== true) return;
+    if (phase === 'staging' && qualityConfirmed !== true) return;
     const updated = queueRef.current.map((it) =>
-      it.status === 'staged' ? { ...it, status: 'queued' as const } : it,
+      !it.scanConsumed && it.status !== 'saved' && it.status !== 'scanning'
+        ? { ...it, status: 'queued' as const }
+        : it,
     );
     queueRef.current = updated;
     setQueue(updated);
+    setUploadMethod('auto');
     setPhase('review');
     void processQueuedItems();
   };
 
   const handleStartBatchManualEntry = () => {
-    if (qualityConfirmed !== true) return;
+    if (phase === 'staging' && qualityConfirmed !== true) return;
     const updated = queueRef.current.map((it) =>
       it.status === 'staged' ? { ...it, status: 'ready' as const } : it,
     );
     queueRef.current = updated;
     setQueue(updated);
+    setUploadMethod('manual');
     setPhase('review');
   };
 
+  const resetZoomAndPan = () => {
+    setPreviewZoom(1);
+    setPreviewPan({ x: 0, y: 0 });
+    setIsPanningPreview(false);
+    panDragStartRef.current = null;
+  };
+
   const handleZoomOut = () => {
-    setPreviewZoom((prev) => Math.max(1, +(prev - 0.25).toFixed(2)));
+    setPreviewZoom((prev) => {
+      const next = Math.max(1, +(prev - 0.25).toFixed(2));
+      if (next <= 1) {
+        setPreviewPan({ x: 0, y: 0 });
+        setIsPanningPreview(false);
+      }
+      return next;
+    });
   };
 
   const handleZoomIn = () => {
@@ -707,7 +742,7 @@ export function BatchUploadModal({
   const handleReplaceSelectedFile = async (nextFile: File) => {
     if (!selectedItem) return;
     const targetId = selectedItem.id;
-    setPreviewZoom(1);
+    resetZoomAndPan();
     if (phase === 'staging') {
       setQualityConfirmed(null);
     }
@@ -1265,9 +1300,21 @@ export function BatchUploadModal({
               <div className="flex h-full items-center justify-center text-sm text-[#64748B]">
                 {b.emptySelectPrompt}
               </div>
-            ) : phase === 'staging' ? (
-              <div className="space-y-4">
-                {/* Large Staged Receipt Preview */}
+            ) : (() => {
+              const unscannedCount = queue.filter(
+                (it) => !it.scanConsumed && it.status !== 'saved',
+              ).length;
+              const isAutoDisabled =
+                queue.length === 0 ||
+                isProcessingQueue ||
+                isSavingAll ||
+                (phase === 'staging' ? qualityConfirmed !== true : unscannedCount === 0);
+              const isManualDisabled =
+                queue.length === 0 ||
+                isSavingAll ||
+                (phase === 'staging' && qualityConfirmed !== true);
+
+              const fullWidthPreview = (
                 <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <span className="truncate font-mono text-xs font-bold text-[#0F172A]">
@@ -1286,7 +1333,7 @@ export function BatchUploadModal({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setPreviewZoom(1)}
+                          onClick={resetZoomAndPan}
                           title={lang === 'zh' ? '重置缩放' : 'Reset zoom'}
                           className="min-w-[42px] px-1 text-center font-mono text-[11px] font-semibold text-[#475569] hover:text-[#3B6E9C] cursor-pointer"
                         >
@@ -1312,12 +1359,13 @@ export function BatchUploadModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          setPreviewPan({ x: 0, y: 0 });
                           updateSelectedItem((it) => ({
                             ...it,
                             rotation: (it.rotation + 90) % 360,
-                          }))
-                        }
+                          }));
+                        }}
                         className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#475569] hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
                       >
                         <RotateCw className="h-3.5 w-3.5" />
@@ -1327,79 +1375,80 @@ export function BatchUploadModal({
                   </div>
                   <div
                     onWheel={handlePreviewWheel}
-                    onClick={() =>
-                      selectedItem.prepared?.previewUrl &&
-                      setPreviewZoom((prev) => (prev > 1 ? 1 : 1.75))
-                    }
-                    className={`flex h-56 items-center justify-center overflow-auto rounded-lg border border-[#E2E8F0] bg-white p-2 sm:h-64 ${
-                      previewZoom > 1 ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                    onMouseDown={(e) => {
+                      if (!selectedItem.prepared?.previewUrl || previewZoom <= 1) return;
+                      e.preventDefault();
+                      setIsPanningPreview(true);
+                      panDragStartRef.current = {
+                        x: e.clientX,
+                        y: e.clientY,
+                        originX: previewPan.x,
+                        originY: previewPan.y,
+                        moved: false,
+                      };
+                    }}
+                    onMouseMove={(e) => {
+                      if (!isPanningPreview || !panDragStartRef.current) return;
+                      const dx = e.clientX - panDragStartRef.current.x;
+                      const dy = e.clientY - panDragStartRef.current.y;
+                      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+                        panDragStartRef.current.moved = true;
+                      }
+                      setPreviewPan({
+                        x: panDragStartRef.current.originX + dx,
+                        y: panDragStartRef.current.originY + dy,
+                      });
+                    }}
+                    onMouseUp={() => {
+                      setIsPanningPreview(false);
+                    }}
+                    onMouseLeave={() => {
+                      setIsPanningPreview(false);
+                    }}
+                    onClick={() => {
+                      if (panDragStartRef.current?.moved) {
+                        panDragStartRef.current = null;
+                        return;
+                      }
+                      panDragStartRef.current = null;
+                      if (!selectedItem.prepared?.previewUrl) return;
+                      if (previewZoom > 1) {
+                        resetZoomAndPan();
+                      } else {
+                        setPreviewZoom(1.75);
+                      }
+                    }}
+                    className={`flex h-64 w-full select-none items-center justify-center overflow-hidden rounded-lg border border-[#E2E8F0] bg-white p-2 sm:h-72 ${
+                      previewZoom > 1
+                        ? isPanningPreview
+                          ? 'cursor-grabbing'
+                          : 'cursor-grab'
+                        : selectedItem.prepared?.previewUrl
+                          ? 'cursor-zoom-in'
+                          : ''
                     }`}
                   >
                     {selectedItem.prepared?.previewUrl ? (
                       <img
                         src={selectedItem.prepared.previewUrl}
                         alt={selectedItem.file.name}
+                        draggable={false}
                         style={{
-                          transform: `scale(${previewZoom}) rotate(${selectedItem.rotation}deg)`,
+                          transform: `translate(${previewPan.x}px, ${previewPan.y}px) scale(${previewZoom}) rotate(${selectedItem.rotation}deg)`,
                           transformOrigin: 'center center',
                         }}
-                        className="max-h-full max-w-full object-contain transition-transform duration-150"
+                        className={`max-h-full max-w-full object-contain ${
+                          isPanningPreview ? '' : 'transition-transform duration-150'
+                        }`}
                       />
                     ) : (
                       <Loader2 className="h-6 w-6 animate-spin text-[#3B6E9C]" />
                     )}
                   </div>
                 </div>
+              );
 
-                {/* Mandatory Yes / No Pre-Scan Quality Check Gate */}
-                <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/60 p-4">
-                  <span className="inline-flex rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-[#1C608C] border border-[#BAE6FD]">
-                    {b.qualityChecklistStep}
-                  </span>
-                  <h4 className="mt-2 text-sm font-bold text-[#0F172A]">
-                    {b.qualityChecklistTitle}
-                  </h4>
-                  <p className="mt-1 text-xs leading-relaxed text-[#475569]">
-                    {b.qualityChecklistDesc}
-                  </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setQualityConfirmed(true)}
-                      aria-pressed={qualityConfirmed === true}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
-                        qualityConfirmed === true
-                          ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs'
-                          : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:border-emerald-500 hover:text-emerald-700'
-                      }`}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>{b.qualityYesBtn}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQualityConfirmed(false)}
-                      aria-pressed={qualityConfirmed === false}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
-                        qualityConfirmed === false
-                          ? 'border-amber-600 bg-amber-600 text-white shadow-xs'
-                          : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:border-amber-500 hover:text-amber-700'
-                      }`}
-                    >
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      <span>{b.qualityNoBtn}</span>
-                    </button>
-                  </div>
-
-                  {qualityConfirmed === false && (
-                    <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                      <span>{b.qualityNoWarning}</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Explicit Upload Method Choice (Locked until Quality Confirmed = Yes) */}
+              const uploadMethodBar = (
                 <div>
                   <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#475569]">
                     {b.chooseMethodLabel}
@@ -1407,7 +1456,7 @@ export function BatchUploadModal({
                   <div className="grid gap-3 sm:grid-cols-2">
                     <button
                       type="button"
-                      disabled={queue.length === 0 || qualityConfirmed !== true}
+                      disabled={isAutoDisabled}
                       onClick={handleStartBatchAutoScan}
                       className="flex items-start gap-3 rounded-xl bg-[#3B6E9C] p-4 text-left text-white shadow-sm transition hover:bg-[#2F5A82] cursor-pointer disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -1418,7 +1467,10 @@ export function BatchUploadModal({
                         <p className="text-sm font-bold">{b.autoScanAll}</p>
                         <p className="mt-0.5 text-xs text-white/85">
                           {b.autoScanSub
-                            .replace('{needed}', String(queue.length))
+                            .replace(
+                              '{needed}',
+                              String(phase === 'staging' ? queue.length : unscannedCount),
+                            )
                             .replace('{remaining}', String(Math.max(0, remainingScans)))}
                         </p>
                       </div>
@@ -1426,9 +1478,13 @@ export function BatchUploadModal({
 
                     <button
                       type="button"
-                      disabled={queue.length === 0 || qualityConfirmed !== true}
+                      disabled={isManualDisabled}
                       onClick={handleStartBatchManualEntry}
-                      className="flex items-start gap-3 rounded-xl border border-[#CBD5E1] bg-white p-4 text-left text-[#0F172A] shadow-2xs transition hover:border-[#3B6E9C] hover:bg-[#F8FAFC] cursor-pointer disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
+                      className={`flex items-start gap-3 rounded-xl border p-4 text-left shadow-2xs transition cursor-pointer disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 ${
+                        phase === 'review' && uploadMethod === 'manual'
+                          ? 'border-[#3B6E9C] bg-[#F0F9FF] text-[#0F172A] ring-2 ring-[#3B6E9C]/20'
+                          : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:border-[#3B6E9C] hover:bg-[#F8FAFC]'
+                      }`}
                     >
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F1F5F9] text-[#334155]">
                         <FileEdit className="h-4 w-4" />
@@ -1442,109 +1498,69 @@ export function BatchUploadModal({
                     </button>
                   </div>
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {/* Review / Manual Entry Preview Strip with Zoom & Rotate */}
-                <div className="flex flex-col gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:flex-row sm:items-center">
-                  <div
-                    onWheel={handlePreviewWheel}
-                    onClick={() =>
-                      selectedItem.prepared?.previewUrl &&
-                      setPreviewZoom((prev) => (prev > 1 ? 1 : 1.75))
-                    }
-                    className={`flex h-40 w-full shrink-0 items-center justify-center overflow-auto rounded-lg border border-[#E2E8F0] bg-white sm:w-52 ${
-                      previewZoom > 1 ? 'cursor-zoom-out' : 'cursor-zoom-in'
-                    }`}
-                  >
-                    {selectedItem.prepared?.previewUrl ? (
-                      <img
-                        src={selectedItem.prepared.previewUrl}
-                        alt={selectedItem.file.name}
-                        style={{
-                          transform: `scale(${previewZoom}) rotate(${selectedItem.rotation}deg)`,
-                          transformOrigin: 'center center',
-                        }}
-                        className="max-h-full max-w-full object-contain transition-transform duration-150"
-                      />
-                    ) : (
-                      <Loader2 className="h-5 w-5 animate-spin text-[#3B6E9C]" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <p className="truncate font-mono text-xs font-bold text-[#0F172A]">
-                      {selectedItem.file.name}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="inline-flex h-7 items-center rounded-lg border border-[#E2E8F0] bg-white p-0.5">
+              );
+
+              if (phase === 'staging') {
+                return (
+                  <div className="space-y-4">
+                    {fullWidthPreview}
+
+                    {/* Mandatory Yes / No Pre-Scan Quality Check Gate */}
+                    <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/60 p-4">
+                      <span className="inline-flex rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-[#1C608C] border border-[#BAE6FD]">
+                        {b.qualityChecklistStep}
+                      </span>
+                      <h4 className="mt-2 text-sm font-bold text-[#0F172A]">
+                        {b.qualityChecklistTitle}
+                      </h4>
+                      <p className="mt-1 text-xs leading-relaxed text-[#475569]">
+                        {b.qualityChecklistDesc}
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center gap-2.5">
                         <button
                           type="button"
-                          disabled={previewZoom <= 1}
-                          onClick={handleZoomOut}
-                          aria-label={lang === 'zh' ? '缩小' : 'Zoom out'}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#475569] hover:bg-[#F1F5F9] hover:text-[#3B6E9C] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                          onClick={() => setQualityConfirmed(true)}
+                          aria-pressed={qualityConfirmed === true}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                            qualityConfirmed === true
+                              ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs'
+                              : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:border-emerald-500 hover:text-emerald-700'
+                          }`}
                         >
-                          <ZoomOut className="h-3.5 w-3.5" />
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>{b.qualityYesBtn}</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => setPreviewZoom(1)}
-                          title={lang === 'zh' ? '重置缩放' : 'Reset zoom'}
-                          className="min-w-[42px] px-1 text-center font-mono text-[11px] font-semibold text-[#475569] hover:text-[#3B6E9C] cursor-pointer"
+                          onClick={() => setQualityConfirmed(false)}
+                          aria-pressed={qualityConfirmed === false}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                            qualityConfirmed === false
+                              ? 'border-amber-600 bg-amber-600 text-white shadow-xs'
+                              : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:border-amber-500 hover:text-amber-700'
+                          }`}
                         >
-                          {Math.round(previewZoom * 100)}%
-                        </button>
-                        <button
-                          type="button"
-                          disabled={previewZoom >= 2.5}
-                          onClick={handleZoomIn}
-                          aria-label={lang === 'zh' ? '放大' : 'Zoom in'}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#475569] hover:bg-[#F1F5F9] hover:text-[#3B6E9C] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-                        >
-                          <ZoomIn className="h-3.5 w-3.5" />
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          <span>{b.qualityNoBtn}</span>
                         </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSelectedItem((it) => ({
-                            ...it,
-                            rotation: (it.rotation + 90) % 360,
-                          }))
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#475569] hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
-                      >
-                        <RotateCw className="h-3.5 w-3.5" />
-                        <span>{l.rotate}</span>
-                      </button>
-                      {selectedItem.status === 'ready' &&
-                        !selectedItem.scanConsumed &&
-                        scansRemainingRef.current > 0 && (
-                          <button
-                            type="button"
-                            disabled={isProcessingQueue || isSavingAll}
-                            onClick={() => {
-                              const targetId = selectedItem.id;
-                              setQueue((prev) => {
-                                const next = prev.map((it) =>
-                                  it.id === targetId
-                                    ? { ...it, status: 'queued' as const }
-                                    : it,
-                                );
-                                queueRef.current = next;
-                                return next;
-                              });
-                              void processQueuedItems(new Set([targetId]));
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#3B6E9C]/40 bg-[#F0F9FF] px-2.5 py-1 text-xs font-bold text-[#1C608C] hover:bg-[#3B6E9C] hover:text-white cursor-pointer disabled:opacity-50"
-                          >
-                            <ScanLine className="h-3.5 w-3.5" />
-                            <span>{b.autoScanSingleBtn}</span>
-                          </button>
-                        )}
+
+                      {qualityConfirmed === false && (
+                        <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                          <span>{b.qualityNoWarning}</span>
+                        </div>
+                      )}
                     </div>
+
+                    {uploadMethodBar}
                   </div>
-                </div>
+                );
+              }
+
+              return (
+                <div className="space-y-4">
+                  {fullWidthPreview}
 
                 {/* Editable Invoice Fields */}
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -1827,8 +1843,11 @@ export function BatchUploadModal({
                     />
                   </div>
                 </div>
+
+                {uploadMethodBar}
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
 
