@@ -6,7 +6,6 @@ import {
   Cloud,
   FileCheck2,
   FileWarning,
-  Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import type { Language } from '../i18n/translations';
@@ -20,16 +19,11 @@ const copy = {
   en: {
     eyebrow: 'Before vs. After BIM',
     title: 'Turn messy paper invoices into clean, searchable ledgers',
-    dragHint: 'Drag slider or tap a view',
-    watchAutoScan: '✨ Watch Auto-Scan',
+    dragHint: 'Drag slider to compare',
+    watchAutoScan: 'Watch Auto-Scan',
     scanningLabel: 'Scanning...',
     extractedLabel: '3 items extracted · Tax verified',
     hikeSummary: '1 price hike caught',
-    quickViews: {
-      paper: 'Paper Receipt',
-      split: '50/50 Split',
-      bim: 'With BIM',
-    },
     beforeTag: 'Before · Paper Receipt',
     afterTag: 'After · With BIM',
     supplier: 'Blue Mountain Wholesale Ltd.',
@@ -65,16 +59,11 @@ const copy = {
   zh: {
     eyebrow: '使用前后对比',
     title: '将杂乱的纸质进货单转化为清晰、可检索的数字账本',
-    dragHint: '拖动滑块或点击下方按钮对比',
-    watchAutoScan: '✨ 演示智能识别',
+    dragHint: '拖动滑块对比',
+    watchAutoScan: '演示智能识别',
     scanningLabel: '正在识别...',
     extractedLabel: '已提取 3 项商品 · 税额已核验',
     hikeSummary: '已捕捉 1 项涨价',
-    quickViews: {
-      paper: '纸质单据',
-      split: '对半对比',
-      bim: '使用 BIM 后',
-    },
     beforeTag: '转换前 · 纸质收据',
     afterTag: '转换后 · BIM 数字账本',
     supplier: '蓝山批发有限公司',
@@ -190,9 +179,6 @@ export function InvoiceComparisonSlider({ lang }: InvoiceComparisonSliderProps) 
     setIsDragging(false);
   };
 
-  const activePreset =
-    position >= 78 ? 'paper' : position <= 22 ? 'bim' : 'split';
-
   return (
     <section
       ref={revealRef}
@@ -203,7 +189,7 @@ export function InvoiceComparisonSlider({ lang }: InvoiceComparisonSliderProps) 
       }`}
     >
       <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
-        {/* Section Header + Quick-View Toggle Pills */}
+        {/* Section Header + Auto-Scan Demo Button */}
         <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-end">
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-[#3B6E9C]">
@@ -214,69 +200,17 @@ export function InvoiceComparisonSlider({ lang }: InvoiceComparisonSliderProps) 
             </h2>
           </div>
 
-          <div className="flex max-w-full flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={runAutoScanDemo}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-bold shadow-2xs transition cursor-pointer ${
-                isScanningDemo
-                  ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
-                  : 'border-[#3B6E9C]/35 bg-[#F0F9FF] text-[#1C608C] hover:border-[#3B6E9C] hover:bg-[#3B6E9C] hover:text-white'
-              }`}
-            >
-              <Sparkles className={`h-3.5 w-3.5 ${isScanningDemo ? 'animate-spin' : ''}`} />
-              <span>{isScanningDemo ? t.scanningLabel : t.watchAutoScan}</span>
-            </button>
-
-            <div
-              role="group"
-              aria-label={t.dragHint}
-              className="inline-flex max-w-full items-center overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white p-1 text-xs font-semibold shadow-2xs"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  stopScanDemo();
-                  setPosition(90);
-                }}
-                className={`whitespace-nowrap rounded-lg px-3 py-1.5 transition cursor-pointer ${
-                  activePreset === 'paper'
-                    ? 'bg-[#0F172A] text-white shadow-2xs'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                {t.quickViews.paper}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  stopScanDemo();
-                  setPosition(38);
-                }}
-                className={`whitespace-nowrap rounded-lg px-3 py-1.5 transition cursor-pointer ${
-                  activePreset === 'split'
-                    ? 'bg-[#3B6E9C] text-white shadow-2xs'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                {t.quickViews.split}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  stopScanDemo();
-                  setPosition(10);
-                }}
-                className={`whitespace-nowrap rounded-lg px-3 py-1.5 transition cursor-pointer ${
-                  activePreset === 'bim'
-                    ? 'bg-[#3B6E9C] text-white shadow-2xs'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                {t.quickViews.bim}
-              </button>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={runAutoScanDemo}
+            className={`inline-flex items-center whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-bold shadow-2xs transition cursor-pointer ${
+              isScanningDemo
+                ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                : 'border-[#3B6E9C]/35 bg-[#F0F9FF] text-[#1C608C] hover:border-[#3B6E9C] hover:bg-[#3B6E9C] hover:text-white'
+            }`}
+          >
+            <span>{isScanningDemo ? t.scanningLabel : t.watchAutoScan}</span>
+          </button>
         </div>
 
         {/* Interactive Split Comparison Container */}
