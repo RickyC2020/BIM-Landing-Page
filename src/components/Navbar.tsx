@@ -199,15 +199,21 @@ export function Navbar({
           {/* Desktop Auth / Portal Controls */}
           <div className="hidden shrink-0 items-center gap-2 sm:flex">
             {isPortalView ? (
-              <button
-                type="button"
-                onClick={onOpenProfileModal}
-                aria-label={storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')}
-                title={storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#1E293B] transition hover:border-[#3B6E9C] hover:bg-[#F0F9FF] hover:text-[#3B6E9C] cursor-pointer"
-              >
-                <User className="h-4 w-4" />
-              </button>
+              <span className="relative inline-flex shrink-0 overflow-hidden rounded-full p-[1.5px] shadow-sm">
+                <span
+                  aria-hidden="true"
+                  className="portal-pill-ring pointer-events-none absolute inset-[-1000%] animate-[spin_4s_linear_infinite] motion-reduce:animate-none"
+                />
+                <button
+                  type="button"
+                  onClick={onOpenProfileModal}
+                  aria-label={storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')}
+                  title={storeName || (lang === 'zh' ? '门店资料与设置' : 'Store Profile & Settings')}
+                  className="relative z-10 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#1E4872] transition-colors hover:bg-sky-50 cursor-pointer"
+                >
+                  <User className="h-4 w-4" />
+                </button>
+              </span>
             ) : isAuthenticated ? (
               !storeName && profileLoading ? (
                 <span
