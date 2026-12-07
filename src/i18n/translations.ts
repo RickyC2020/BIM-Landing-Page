@@ -603,7 +603,7 @@ export const translations: Record<Language, TranslationContent> = {
           id: 'sync',
           question: 'Can I scan on my phone and upload or manage invoices on the Web Portal?',
           answer:
-            'Yes! Everything you scan on mobile or upload in the Web Portal syncs instantly via the cloud. You can drag and drop receipt photos or PDF utility bills on the web, sort by Invoice Date or Date Added, edit or delete entries, and export PDF or CSV statements anytime.',
+            'Yes! Everything uploaded in the Web Portal syncs instantly via the cloud—and as the iOS and Android companion apps roll out, mobile scans will sync automatically to the same store account. You can drag and drop receipt photos or PDF utility bills on the web, sort by Invoice Date or Date Added, edit or delete entries, and export PDF or CSV statements anytime.',
         },
         {
           id: 'scan-quota',
@@ -634,6 +634,18 @@ export const translations: Record<Language, TranslationContent> = {
           question: 'Can my staff use English while I check the app in Chinese?',
           answer:
             'Yes! Anyone on your team can switch between English and Simplified Chinese (简体中文) with one tap—across both the mobile app and the Web Portal—without changing or duplicating any saved invoices.',
+        },
+        {
+          id: 'price-hikes',
+          question: 'How does BIM detect supplier price hikes?',
+          answer:
+            'Whenever you upload or scan a supplier invoice, BIM compares each line item\'s unit cost against your store\'s historical price for that product. If a supplier raises a unit cost, BIM flags the hike immediately so you can review the change and adjust your retail pricing before losing margin.',
+        },
+        {
+          id: 'cancel-export',
+          question: 'Can I cancel my subscription or export my data anytime?',
+          answer:
+            'Yes. There are no long-term contracts—you can upgrade, downgrade, or cancel your plan anytime from Store Profile & Account, and you can export your invoice statements and line-item records to PDF or CSV whenever you need.',
         },
       ],
     },
@@ -1152,7 +1164,7 @@ export const translations: Record<Language, TranslationContent> = {
           id: 'sync',
           question: '我可以用手机拍照录单，并在管理员网页端上传或管理发票吗？',
           answer:
-            '可以！您在手机端扫描或管理员网页端上传的每一张发票都会实时云端同步。网页端支持直接拖放发票照片或 PDF 账单，并可按发票日期或添加时间排序、编辑或删除记录，随时导出 PDF 或 CSV 报表。',
+            '可以！您在网页后台上传的所有发票都会实时云端同步；随着 iOS 与 Android 配套应用陆续上线，手机端扫描的发票也将自动同步到同一门店账户。您可以在网页端拖放发票照片或 PDF 账单，按发票日期或添加时间排序、编辑或删除记录，并随时导出 PDF 或 CSV 报表。',
         },
         {
           id: 'scan-quota',
@@ -1183,6 +1195,18 @@ export const translations: Record<Language, TranslationContent> = {
           question: '店员用英文界面、我自己用中文界面可以吗？',
           answer:
             '完全可以！店里的任何人都可以一键在英文和简体中文之间切换界面（手机端与网页端均支持），而且不会改动或重复任何已保存的发票记录。',
+        },
+        {
+          id: 'price-hikes',
+          question: 'BIM 如何发现供应商涨价？',
+          answer:
+            '每当您上传或扫描供应商发票时，BIM 都会将每项商品的单价与您店铺的历史采购价格进行比对。如果供应商上调了单价，BIM 会立即标记涨价提醒，方便您及时核对并调整零售价格，避免利润受损。',
+        },
+        {
+          id: 'cancel-export',
+          question: '我可以随时取消订阅或导出数据吗？',
+          answer:
+            '可以。BIM 没有长期合约限制，您可以随时在「店铺资料与账户」中升级、降级或取消套餐，也可以随时将发票账单和商品明细导出为 PDF 或 CSV 文件。',
         },
       ],
     },
