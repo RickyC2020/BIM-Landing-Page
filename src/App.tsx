@@ -601,7 +601,7 @@ export function App() {
       return (
         <div className="min-h-dvh bg-white text-[#0F172A]">
           <header className="sticky top-0 z-40 border-b border-[#E2E8F0]/80 bg-white/95 backdrop-blur-sm">
-            <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:h-[68px] sm:px-6 lg:px-8">
+            <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:h-[68px] sm:px-6">
               <a
                 href="/"
                 onClick={(e) => {
@@ -609,13 +609,16 @@ export function App() {
                   navigateHome();
                 }}
                 aria-label={`${t.meta.brandName} — ${t.meta.brandFull}`}
-                className="flex items-center cursor-pointer"
+                className="flex items-center gap-3 cursor-pointer"
               >
                 <img
                   src="/bim-ledger-logo.jpg"
                   alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
                   className="h-8 w-auto shrink-0 object-contain sm:h-9"
                 />
+                <span className="hidden text-xs font-semibold text-[#64748B] sm:inline">
+                  {lang === 'zh' ? '商业发票管家' : 'Business Invoice Manager'}
+                </span>
               </a>
 
               <div

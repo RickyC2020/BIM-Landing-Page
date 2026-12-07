@@ -50,13 +50,13 @@ export function ComingSoonPage({
       />
 
       {/* Top Bar */}
-      <header className="relative z-10 border-b border-[#E2E8F0]/80 bg-white/90 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+      <header className="sticky top-0 z-40 border-b border-[#E2E8F0]/80 bg-white/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:h-[68px] sm:px-6">
           <div className="flex items-center gap-3">
             <img
               src="/bim-ledger-logo.jpg"
               alt="BIM — Business Invoice Manager"
-              className="h-8 w-auto object-contain sm:h-9"
+              className="h-8 w-auto shrink-0 object-contain sm:h-9"
             />
             <span className="hidden text-xs font-semibold text-[#64748B] sm:inline">
               {isZh ? '商业发票管家' : 'Business Invoice Manager'}
@@ -64,29 +64,37 @@ export function ComingSoonPage({
           </div>
 
           <div
-            className="inline-flex items-center rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] p-1"
             role="group"
             aria-label={isZh ? '语言切换' : 'Language switcher'}
+            className="relative inline-grid shrink-0 grid-cols-2 items-center rounded-full border border-slate-200/80 bg-slate-100 p-0.5"
           >
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                isZh ? 'translate-x-full' : 'translate-x-0'
+              }`}
+            />
             <button
               type="button"
               onClick={() => onToggleLang('en')}
-              className={`rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+              className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${
                 !isZh
-                  ? 'bg-[#1C608C] text-white shadow-2xs'
-                  : 'text-[#64748B] hover:text-[#0F172A]'
+                  ? 'font-semibold text-slate-900'
+                  : 'font-medium text-slate-500 hover:text-slate-700'
               }`}
+              aria-pressed={!isZh}
             >
               EN
             </button>
             <button
               type="button"
               onClick={() => onToggleLang('zh')}
-              className={`rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+              className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${
                 isZh
-                  ? 'bg-[#1C608C] text-white shadow-2xs'
-                  : 'text-[#64748B] hover:text-[#0F172A]'
+                  ? 'font-semibold text-slate-900'
+                  : 'font-medium text-slate-500 hover:text-slate-700'
               }`}
+              aria-pressed={isZh}
             >
               中文
             </button>
