@@ -100,7 +100,6 @@ export interface TranslationContent {
   features: {
     eyebrow: string;
     title: string;
-    subtitle: string;
     items: FeatureItem[];
   };
   pricing: {
@@ -440,8 +439,6 @@ export const translations: Record<Language, TranslationContent> = {
     features: {
       eyebrow: 'Why Store Owners Love BIM',
       title: 'Simple tools for your counter and back office',
-      subtitle:
-        'Built for busy supermarkets, mini-marts, hardware stores, pharmacies, and wholesale shops.',
       items: [
         {
           id: 'scanning',
@@ -997,8 +994,6 @@ export const translations: Record<Language, TranslationContent> = {
     features: {
       eyebrow: '店主为什么选择 BIM',
       title: '收银台与后台管账的得力助手',
-      subtitle:
-        '专为忙碌的超市、便利店、五金店、药房和批发门店打造。',
       items: [
         {
           id: 'scanning',

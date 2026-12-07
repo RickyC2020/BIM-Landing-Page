@@ -185,13 +185,10 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
           <h2 className="mt-2.5 text-3xl font-bold tracking-tight text-[#0F172A] sm:text-4xl">
             {t.features.title}
           </h2>
-          <p className="mt-3.5 text-base leading-relaxed text-[#64748B]">
-            {t.features.subtitle}
-          </p>
         </div>
 
         {/* 6-Card Benefit + Interactive Bento Grid */}
-        <div ref={ref} className="mt-12 grid gap-6 md:grid-cols-2">
+        <div ref={ref} className="mt-10 grid gap-6 md:grid-cols-2">
           {/* CARD 1: Snap & Save Invoices in Seconds */}
           {scanItem && (
             <div
