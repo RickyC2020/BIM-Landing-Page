@@ -891,16 +891,6 @@ export function App() {
                     >
                       {lang === 'zh' ? '打开网页端' : 'Open Web Portal'}
                     </button>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {lang === 'zh' ? '需要上手协助？' : 'Need onboarding help? '}
-                      <a
-                        href="mailto:support@biminvoice.com"
-                        className="font-medium text-[#475569] transition-colors hover:text-[#1C608C] hover:underline"
-                      >
-                        support@biminvoice.com
-                      </a>
-                    </span>
                   </div>
                 </div>
               </div>
