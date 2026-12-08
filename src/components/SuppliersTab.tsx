@@ -24,6 +24,7 @@ import {
   convertCurrency,
   DEFAULT_USD_RATES,
 } from '../services/currencyService';
+import { getDuplicateInvoiceIds, toTimestamp } from '@bim/ledger-core';
 import {
   computeReorderForecast,
   type ReorderForecastResult,
@@ -91,6 +92,7 @@ interface SuppliersTabProps {
 }
 
 interface ItemPriceEntry {
+  receiptId?: string;
   invoiceId: string;
   invoiceNumber: string;
   date: string;
@@ -155,18 +157,7 @@ const normalizeMatchKey = (value: string) =>
     .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
 
 const parseInvoiceMs = (raw: string) => {
-  if (!raw || raw === '—') return 0;
-  const trimmed = String(raw).trim();
-  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T|\s)/.exec(trimmed);
-  if (isoMatch) {
-    return new Date(
-      Number(isoMatch[1]),
-      Number(isoMatch[2]) - 1,
-      Number(isoMatch[3]),
-    ).getTime();
-  }
-  const ms = Date.parse(trimmed);
-  return Number.isNaN(ms) ? 0 : ms;
+  return toTimestamp(raw);
 };
 
 function inferTermsFromInvoice(inv: InvoiceRecord): string {
@@ -284,6 +275,7 @@ export function SuppliersTab({
       upperName: string;
       entry: MergedSupplier;
     }> = [];
+    const duplicateInvoiceIds = getDuplicateInvoiceIds(invoices);
     const deletedSet = new Set(
       deletedSuppliers.map((k) => normalizeSupplierKey(k)).filter(Boolean),
     );
@@ -349,10 +341,14 @@ export function SuppliersTab({
       let entry = matchedById || matchedByName || matchedByAlias;
       if (!entry && deletedSet.has(key)) return;
       if (!entry) {
-        const upperPrefix = `${displayName.toUpperCase()} `;
+        const rawUpper = displayName.toUpperCase();
+        const upperPrefix = `${rawUpper} `;
         const wordPrefixMatches = savedEntries.filter(
           (se) =>
-            se.upperName.startsWith(upperPrefix) && !deletedSet.has(se.key),
+            !deletedSet.has(se.key) &&
+            (se.upperName.startsWith(upperPrefix) ||
+              (se.upperName.length >= 4 &&
+                rawUpper.startsWith(`${se.upperName} `))),
         );
         if (wordPrefixMatches.length === 1) {
           entry = wordPrefixMatches[0].entry;
@@ -425,7 +421,7 @@ export function SuppliersTab({
       const seenInvKeys = new Set<string>();
       const seenAmtKeys = new Set<string>();
       for (const inv of entry.invoices) {
-        if (!inv || inv.isDuplicate === true) continue;
+        if (!inv || inv.isDuplicate === true || duplicateInvoiceIds.has(inv.id)) continue;
         const invNo = String(inv.invoiceNumber || '')
           .trim()
           .toUpperCase()
@@ -650,6 +646,7 @@ export function SuppliersTab({
           group.totalSpent += totalPrice;
           if (unitPrice > 0 && totalPrice > 0) {
             group.history.push({
+              receiptId: inv.id,
               invoiceId: inv.id,
               invoiceNumber: inv.invoiceNumber,
               date: typeof invDateRaw === 'string' ? invDateRaw : inv.date,

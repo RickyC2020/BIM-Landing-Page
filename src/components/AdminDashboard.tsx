@@ -2543,7 +2543,11 @@ export function AdminDashboard({
                     currency={settingsForm.currency}
                     usdRates={usdRates}
                     lang={lang}
-                    invoices={resolvedInvoices}
+                    invoices={
+                      allInvoicesForAlerts.length > 0
+                        ? allInvoicesForAlerts
+                        : resolvedInvoices
+                    }
                     savedSuppliers={data?.suppliers ?? []}
                     deletedSuppliers={data?.deletedSuppliers ?? []}
                     deletedSupplierMeta={data?.deletedSupplierMeta ?? {}}
