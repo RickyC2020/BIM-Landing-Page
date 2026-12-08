@@ -41,6 +41,8 @@ export function SupplierLogoBox({
         <img
           src={logoUrl}
           alt={name || 'Supplier Logo'}
+          loading="lazy"
+          decoding="async"
           className="h-full w-full bg-white object-contain p-0.5"
         />
       ) : (

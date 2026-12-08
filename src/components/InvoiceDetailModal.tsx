@@ -590,6 +590,8 @@ export function InvoiceDetailModal({
                 <img
                   src={imageUrl}
                   alt={`${invoice.supplier} ${invoice.invoiceNumber}`}
+                  loading="lazy"
+                  decoding="async"
                   draggable={false}
                   onLoad={handleImgLoad}
                   onError={handleImgError}

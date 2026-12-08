@@ -24,16 +24,53 @@ import {
 import { translations, type Language } from './i18n/translations';
 import { Navbar } from './components/Navbar';
 import { HeroPreviewCard } from './components/HeroPreviewCard';
-import { FeaturesSection } from './components/FeaturesSection';
-import { PricingSection, type BillingCycle } from './components/PricingSection';
-import { LegalDocumentPage } from './components/LegalDocumentPage';
-import { RefundPolicyPage } from './components/RefundPolicyPage';
-import { ComingSoonPage } from './components/ComingSoonPage';
-import { InvoiceComparisonSlider } from './components/InvoiceComparisonSlider';
-import { SupportFaqSection } from './components/SupportFaqSection';
-import { ScrollToTopButton } from './components/ScrollToTopButton';
-import { SupportContactForm } from './components/SupportContactForm';
+import type { BillingCycle } from './components/PricingSection';
 import type { AuthMode } from './components/EarlyAccessModal';
+const FeaturesSection = lazy(() =>
+  import('./components/FeaturesSection').then((m) => ({
+    default: m.FeaturesSection,
+  })),
+);
+const PricingSection = lazy(() =>
+  import('./components/PricingSection').then((m) => ({
+    default: m.PricingSection,
+  })),
+);
+const LegalDocumentPage = lazy(() =>
+  import('./components/LegalDocumentPage').then((m) => ({
+    default: m.LegalDocumentPage,
+  })),
+);
+const RefundPolicyPage = lazy(() =>
+  import('./components/RefundPolicyPage').then((m) => ({
+    default: m.RefundPolicyPage,
+  })),
+);
+const ComingSoonPage = lazy(() =>
+  import('./components/ComingSoonPage').then((m) => ({
+    default: m.ComingSoonPage,
+  })),
+);
+const InvoiceComparisonSlider = lazy(() =>
+  import('./components/InvoiceComparisonSlider').then((m) => ({
+    default: m.InvoiceComparisonSlider,
+  })),
+);
+const SupportFaqSection = lazy(() =>
+  import('./components/SupportFaqSection').then((m) => ({
+    default: m.SupportFaqSection,
+  })),
+);
+const ScrollToTopButton = lazy(() =>
+  import('./components/ScrollToTopButton').then((m) => ({
+    default: m.ScrollToTopButton,
+  })),
+);
+const SupportContactForm = lazy(() =>
+  import('./components/SupportContactForm').then((m) => ({
+    default: m.SupportContactForm,
+  })),
+);
 const EarlyAccessModal = lazy(() =>
   import('./components/EarlyAccessModal').then((m) => ({
     default: m.EarlyAccessModal,
@@ -665,27 +702,31 @@ export function App() {
               isLangFading ? 'opacity-40' : 'opacity-100'
             }`}
           >
-            {activeLegalRoute === 'refund-policy' ? (
-              <RefundPolicyPage lang={lang} onBackHome={navigateHome} />
-            ) : (
-              <LegalDocumentPage
-                type={activeLegalRoute}
-                t={t}
-                lang={lang}
-                onBackHome={navigateHome}
-              />
-            )}
+            <Suspense fallback={null}>
+              {activeLegalRoute === 'refund-policy' ? (
+                <RefundPolicyPage lang={lang} onBackHome={navigateHome} />
+              ) : (
+                <LegalDocumentPage
+                  type={activeLegalRoute}
+                  t={t}
+                  lang={lang}
+                  onBackHome={navigateHome}
+                />
+              )}
+            </Suspense>
           </main>
         </div>
       );
     }
 
     return (
-      <ComingSoonPage
-        lang={lang}
-        onToggleLang={handleToggleLang}
-        onNavigateLegal={navigateToLegalRoute}
-      />
+      <Suspense fallback={null}>
+        <ComingSoonPage
+          lang={lang}
+          onToggleLang={handleToggleLang}
+          onNavigateLegal={navigateToLegalRoute}
+        />
+      </Suspense>
     );
   }
 
@@ -827,14 +868,18 @@ export function App() {
             </footer>
           </Suspense>
         ) : activeLegalRoute === 'refund-policy' ? (
-          <RefundPolicyPage lang={lang} onBackHome={navigateHome} />
+          <Suspense fallback={null}>
+            <RefundPolicyPage lang={lang} onBackHome={navigateHome} />
+          </Suspense>
         ) : activeLegalRoute === 'privacy' || activeLegalRoute === 'terms' ? (
-          <LegalDocumentPage
-            type={activeLegalRoute}
-            t={t}
-            lang={lang}
-            onBackHome={navigateHome}
-          />
+          <Suspense fallback={null}>
+            <LegalDocumentPage
+              type={activeLegalRoute}
+              t={t}
+              lang={lang}
+              onBackHome={navigateHome}
+            />
+          </Suspense>
         ) : (
           <>
             {/* Hero Section */}
@@ -906,29 +951,31 @@ export function App() {
               </div>
             </section>
 
-            <InvoiceComparisonSlider lang={lang} />
-            <FeaturesSection t={t} lang={lang} />
-            <PricingSection
-              t={t}
-              lang={lang}
-              isAuthenticated={Boolean(authUser)}
-              currentTier={billingProfile?.tier || 'starter'}
-              subscriptionStatus={billingProfile?.subscriptionStatus || ''}
-              hasPaddleCustomer={Boolean(billingProfile?.hasPaddleCustomer)}
-              scansUsed={monthlyScansUsed}
-              scanLimit={billingProfile?.limits?.scanLimit ?? null}
-              checkoutLoadingTier={checkoutLoadingTier}
-              portalLoading={portalLoading}
-              billingError={billingError}
-              onSelectPlan={handleSelectPricingPlan}
-              onManageBilling={handleManageBilling}
-            />
-            <SupportFaqSection
-              t={t}
-              lang={lang}
-              storeName={storeName || authUser?.displayName || ''}
-              userEmail={authUser?.email || ''}
-            />
+            <Suspense fallback={null}>
+              <InvoiceComparisonSlider lang={lang} />
+              <FeaturesSection t={t} lang={lang} />
+              <PricingSection
+                t={t}
+                lang={lang}
+                isAuthenticated={Boolean(authUser)}
+                currentTier={billingProfile?.tier || 'starter'}
+                subscriptionStatus={billingProfile?.subscriptionStatus || ''}
+                hasPaddleCustomer={Boolean(billingProfile?.hasPaddleCustomer)}
+                scansUsed={monthlyScansUsed}
+                scanLimit={billingProfile?.limits?.scanLimit ?? null}
+                checkoutLoadingTier={checkoutLoadingTier}
+                portalLoading={portalLoading}
+                billingError={billingError}
+                onSelectPlan={handleSelectPricingPlan}
+                onManageBilling={handleManageBilling}
+              />
+              <SupportFaqSection
+                t={t}
+                lang={lang}
+                storeName={storeName || authUser?.displayName || ''}
+                userEmail={authUser?.email || ''}
+              />
+            </Suspense>
           </>
         )}
       </main>
@@ -943,6 +990,8 @@ export function App() {
                   <img
                     src="/bim-ledger-logo.jpg"
                     alt={`${t.meta.brandName} — ${t.meta.brandFull}`}
+                    loading="lazy"
+                    decoding="async"
                     className="h-9 w-auto shrink-0 object-contain"
                   />
                 </div>
@@ -1056,7 +1105,11 @@ export function App() {
       )}
 
       {/* Public Landing Page Scroll-to-Top Button */}
-      {!(authUser && showDashboard) && !activeLegalRoute && <ScrollToTopButton />}
+      {!(authUser && showDashboard) && !activeLegalRoute && (
+        <Suspense fallback={null}>
+          <ScrollToTopButton />
+        </Suspense>
+      )}
 
       <Suspense fallback={null}>
         <EarlyAccessModal
@@ -1147,12 +1200,14 @@ export function App() {
                 </div>
               </div>
 
-              <SupportContactForm
-                lang={lang}
-                defaultName={storeName || authUser?.displayName || ''}
-                defaultEmail={authUser?.email || ''}
-                compact
-              />
+              <Suspense fallback={null}>
+                <SupportContactForm
+                  lang={lang}
+                  defaultName={storeName || authUser?.displayName || ''}
+                  defaultEmail={authUser?.email || ''}
+                  compact
+                />
+              </Suspense>
             </div>
 
             <div className="mt-5 flex justify-end">
