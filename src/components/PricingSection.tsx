@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Check, CreditCard, Loader2 } from 'lucide-react';
+import { Check, CreditCard, Globe, Loader2, Smartphone } from 'lucide-react';
 import type { Language, TranslationContent } from '../i18n/translations';
 import { getScanUsageBarTheme, type PlanTier } from '../services/portalService';
 import { useScrollReveal } from '../hooks/useScrollReveal';
@@ -379,6 +379,48 @@ export function PricingSection({
         <div className="mx-auto mt-10 flex max-w-3xl items-start justify-center gap-2.5 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5 text-left text-xs font-medium text-[#475569] sm:items-center sm:text-center sm:text-sm">
           <CreditCard className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 sm:mt-0" />
           <span>{t.pricing.trustNote}</span>
+        </div>
+
+        {/* System Requirements */}
+        <div className="mx-auto mt-4 max-w-5xl rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-5">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#3B6E9C]">
+            {lang === 'zh' ? '系统要求' : 'System Requirements'}
+          </p>
+          <div className="mt-3 grid gap-4 sm:grid-cols-3">
+            <div className="min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-3.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#0F172A]">
+                <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#3B6E9C]" />
+                <span>{lang === 'zh' ? 'iOS / iPadOS 应用' : 'iOS / iPadOS App'}</span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#475569]">
+                {lang === 'zh'
+                  ? '需要 iOS 16.4 或更高版本（支持 iPhone 8、iPhone X、iPhone SE 第 2 代及更新机型；iPad 第 5 代及更新机型）。'
+                  : 'Requires iOS 16.4 or later (iPhone 8, iPhone X, iPhone SE 2nd gen and newer; iPad 5th gen and newer).'}
+              </p>
+            </div>
+            <div className="min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-3.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#0F172A]">
+                <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#3B6E9C]" />
+                <span>{lang === 'zh' ? 'Android 应用' : 'Android App'}</span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#475569]">
+                {lang === 'zh'
+                  ? '需要 Android 7.0（Nougat，API 24）或更高版本。'
+                  : 'Requires Android 7.0 (Nougat, API 24) or later.'}
+              </p>
+            </div>
+            <div className="min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-3.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#0F172A]">
+                <Globe className="h-3.5 w-3.5 shrink-0 text-[#3B6E9C]" />
+                <span>{lang === 'zh' ? '网页端门户' : 'Web Portal'}</span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#475569]">
+                {lang === 'zh'
+                  ? '支持新版 Safari（15+）、Google Chrome、Microsoft Edge 或 Firefox（iPhone 7 / iOS 15.8 等较旧设备仍可通过浏览器访问网页端）。'
+                  : 'Modern versions of Safari (15+), Google Chrome, Microsoft Edge, or Firefox (older devices such as iPhone 7 on iOS 15.8 can still use the Web Portal via browser).'}
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     </section>
