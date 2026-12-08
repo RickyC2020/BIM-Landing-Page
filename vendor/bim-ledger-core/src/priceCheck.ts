@@ -1,3 +1,4 @@
+import { getDuplicateInvoiceIds } from './duplicates';
 import { LEDGER_RULES } from './rules';
 import type {
   ActiveCheckPriceItemAlert,
@@ -744,9 +745,14 @@ export function buildAllInvoicesPriceAlertMap(
   const result = new Map<string, InvoicePriceAlertSummary>();
   if (!Array.isArray(allInvoices) || allInvoices.length === 0) return result;
 
+  const activeInvoices = allInvoices.filter(
+    (inv) => inv && !inv.deleted && !inv.isDeleted && !inv.deletedAt,
+  );
+  if (activeInvoices.length === 0) return result;
+  const duplicateIds = getDuplicateInvoiceIds(activeInvoices);
+
   const bySupplier = new Map<string, LedgerInvoiceRecord[]>();
-  for (const inv of allInvoices) {
-    if (!inv || inv.deleted || inv.isDeleted || inv.deletedAt) continue;
+  for (const inv of activeInvoices) {
     const supKey = normKey(getInvSupplier(inv));
     if (!supKey) continue;
     const list = bySupplier.get(supKey);
@@ -781,6 +787,9 @@ export function buildAllInvoicesPriceAlertMap(
 
     for (const inv of supInvoices) {
       const invId = String(inv.id || '').trim();
+      if (invId && duplicateIds.has(invId) && inv.duplicateDismissed !== true) {
+        continue;
+      }
       const rawDate = getInvDate(inv);
       const ts = parseDateMs(rawDate || inv.createdAt);
       const createdAtMs = getCreatedAtMs(inv);
@@ -826,6 +835,7 @@ export function buildAllInvoicesPriceAlertMap(
       const invId = String(inv.id || '').trim();
       if (
         !invId ||
+        (duplicateIds.has(invId) && inv.duplicateDismissed !== true) ||
         (inv.priceHikeDismissed && inv.priceCheckDismissed) ||
         !Array.isArray(inv.items) ||
         inv.items.length === 0
