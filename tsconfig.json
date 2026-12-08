@@ -14,7 +14,11 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "paths": {
+      "@bim/ledger-core": ["./vendor/bim-ledger-core/src/index.ts"]
+    }
   },
   "include": ["src"]
 }

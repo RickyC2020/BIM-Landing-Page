@@ -1,9 +1,15 @@
+import path from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      '@bim/ledger-core': path.resolve(import.meta.dirname, './vendor/bim-ledger-core/src/index.ts'),
+    },
+  },
   build: {
     rolldownOptions: {
       output: {

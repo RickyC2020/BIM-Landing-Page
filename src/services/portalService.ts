@@ -13,6 +13,7 @@ import {
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
+import { getDuplicateInvoiceIds as coreGetDuplicateInvoiceIds } from '@bim/ledger-core';
 import {
   extractPackSizeToken,
   tokenizeProductName,
@@ -695,66 +696,7 @@ export function formatDisplayDate(raw: unknown): string {
 }
 
 export function getDuplicateInvoiceIds(invoices: InvoiceRecord[]): Set<string> {
-  const duplicateIds = new Set<string>();
-  if (!Array.isArray(invoices) || invoices.length === 0) return duplicateIds;
-
-  const DUP_SUPPLIER_SUFFIX_RE =
-    /\b(limited|ltd|incorporated|inc|corporation|corp|company|co|llc|plc|group|jamaica|ja)\b/gi;
-  const normSup = (v: string) => {
-    const raw = String(v || '')
-      .trim()
-      .toLowerCase()
-      .replace(/&/g, ' and ')
-      .replace(/[^a-z0-9\u4e00-\u9fff\s]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!raw) return '';
-    const stripped = raw
-      .replace(DUP_SUPPLIER_SUFFIX_RE, ' ')
-      .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
-    return stripped || raw.replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
-  };
-  const PLACEHOLDER_INVOICE_VALUES = new Set([
-    '',
-    '-',
-    '—',
-    'none',
-    'n/a',
-    'na',
-    'null',
-    'undefined',
-  ]);
-  const normInvNo = (v: string) => {
-    const raw = String(v || '').trim().toLowerCase();
-    if (PLACEHOLDER_INVOICE_VALUES.has(raw)) return '';
-    return raw.replace(/[^a-z0-9]/g, '');
-  };
-
-  const ordered = [...invoices].sort((a, b) => {
-    const aMs = a.createdAtMs || parseLocalCalendarDateMs(a.date) || 0;
-    const bMs = b.createdAtMs || parseLocalCalendarDateMs(b.date) || 0;
-    if (aMs !== bMs) return aMs - bMs;
-    return a.id.localeCompare(b.id);
-  });
-
-  const seen = new Set<string>();
-  for (const inv of ordered) {
-    if (inv.isDuplicate === true && inv.duplicateDismissed !== true) {
-      duplicateIds.add(inv.id);
-    }
-    const supKey = normSup(inv.supplier);
-    const invKey = normInvNo(inv.invoiceNumber);
-    if (!supKey || !invKey) continue;
-    const composite = `${supKey}::${invKey}`;
-    if (seen.has(composite)) {
-      if (inv.duplicateDismissed !== true) {
-        duplicateIds.add(inv.id);
-      }
-    } else {
-      seen.add(composite);
-    }
-  }
-  return duplicateIds;
+  return coreGetDuplicateInvoiceIds(invoices);
 }
 
 export function isExcludedReceiptRecord(

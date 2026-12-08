@@ -1,0 +1,1183 @@
+import { LEDGER_RULES } from './rules';
+import type {
+  ActiveCheckPriceItemAlert,
+  ActivePriceHikeItemAlert,
+  InvoicePriceAlertSummary,
+  ItemPriceHistoryEntry,
+  LedgerInvoiceRecord,
+  LedgerLanguage,
+  LedgerLineItem,
+  LineItemCheckDetails,
+  PreSavePriceCheckIssue,
+  PreSavePriceCheckResult,
+  ResolvedItemHistoryMatch,
+} from './types';
+
+const NON_PRODUCT_LINE_PATTERNS: RegExp[] = [
+  /^\s*\$?\s*\d+(?:,\d{3})*(?:\.\d{1,2})?\s*$/,
+  /\bcoins?\s*(\(s\))?\b/i,
+  /\b(cash|change\s+due|tendered)\b/i,
+  /\b(bottle|crate|pallet|container)?\s*deposit\b/i,
+  /\b(delivery|freight|shipping|handling|transport|cartage|haulage)\s*(fee|charge|cost)?\b/i,
+  /\b(discount|rebate|allowance|promo(?:tion)?)\b/i,
+  /\b(credit\s*note|credit\s*memo|empties|returned\s*goods?)\b/i,
+];
+
+const SKU_PLACEHOLDER_RE = /^(n\/?a|null|undefined|none|-+|—)$/i;
+
+function parseNum(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v === 'string') {
+    const cleaned = v.replace(/[$,\s]/g, '');
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+function getInvSupplier(inv: LedgerInvoiceRecord): string {
+  return String(
+    inv.companyName ?? inv.storeName ?? inv.supplierName ?? inv.supplier ?? '',
+  ).trim();
+}
+
+function getInvDate(inv: LedgerInvoiceRecord): string {
+  return String(inv.invoiceDate ?? inv.date ?? '').trim();
+}
+
+function parseDateMs(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw < 1e11 ? raw * 1000 : raw;
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as { toDate?: () => Date; seconds?: number; _seconds?: number };
+    if (typeof obj.toDate === 'function') {
+      const d = obj.toDate();
+      if (d instanceof Date && Number.isFinite(d.getTime())) return d.getTime();
+    }
+    const secs = typeof obj.seconds === 'number' ? obj.seconds : obj._seconds;
+    if (typeof secs === 'number' && Number.isFinite(secs) && secs > 0) {
+      return secs * 1000;
+    }
+  }
+  const s = String(raw || '').trim();
+  if (!s || s === '—') return 0;
+  const parsed = Date.parse(s);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function resolveLineValues(
+  item: LedgerLineItem | null | undefined,
+  options?: { preserveExplicitUnitPrice?: boolean },
+): { qty: number; unitPrice: number; totalPrice: number } {
+  if (!item) return { qty: 0, unitPrice: 0, totalPrice: 0 };
+  const qty = parseNum(item.quantity ?? item.qty);
+  const explicitUnit = parseNum(item.unitPrice);
+  const rawTotal = parseNum(item.totalPrice ?? item.price);
+  let unitPrice = explicitUnit;
+  let totalPrice = rawTotal;
+
+  if (options?.preserveExplicitUnitPrice) {
+    if (unitPrice <= 0 && totalPrice > 0 && qty > 0) {
+      unitPrice = totalPrice / qty;
+    }
+    if (totalPrice <= 0 && unitPrice > 0 && qty > 0) {
+      totalPrice = unitPrice * qty;
+    }
+  } else {
+    if (unitPrice <= 0 && totalPrice > 0 && qty > 0) {
+      unitPrice = totalPrice / qty;
+    }
+    if (totalPrice <= 0 && unitPrice > 0 && qty > 0) {
+      totalPrice = unitPrice * qty;
+    }
+  }
+
+  return {
+    qty: Number.isFinite(qty) ? qty : 0,
+    unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
+    totalPrice: Number.isFinite(totalPrice) ? totalPrice : 0,
+  };
+}
+
+export function extractPackSizeToken(raw: string | undefined | null): string {
+  const m = /\b(\d+\s*[xX×]\s*\d+(?:\.\d+)?\s*(?:ml|l|g|kg|oz|lb|pk|ct|pcs)?)\b/i.exec(
+    String(raw || ''),
+  );
+  if (!m) return '';
+  return m[1].toUpperCase().replace(/×/g, 'X').replace(/\s+/g, '');
+}
+
+export function tokenizeProductName(raw: string | undefined | null): string[] {
+  const cleaned = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\bQUAVA\b/g, 'GUAVA')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:LITERS?|LITRES?|LTRS?|LT)\b/g, '$1L')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:MILLILITERS?|MILLILITRES?)\b/g, '$1ML')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:KILOGRAMS?|KILOS?|KGS?)\b/g, '$1KG')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:GRAMS?|GMS?)\b/g, '$1G')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  return Array.from(new Set(cleaned.split(/\s+/).filter(Boolean)));
+}
+
+export function computeNameTokenSimilarity(
+  nameA: string | undefined | null,
+  nameB: string | undefined | null,
+): number {
+  const packA = extractPackSizeToken(nameA);
+  const packB = extractPackSizeToken(nameB);
+  if (packA && packB && packA !== packB) return 0;
+  const tokA = tokenizeProductName(nameA);
+  const tokB = tokenizeProductName(nameB);
+  if (tokA.length === 0 || tokB.length === 0) return 0;
+  const setB = new Set(tokB);
+  let overlap = 0;
+  for (const t of tokA) {
+    if (setB.has(t)) overlap += 1;
+  }
+  return (2 * overlap) / (tokA.length + tokB.length);
+}
+
+export function areDescriptionsCompatible(
+  descA?: string | null,
+  descB?: string | null,
+): boolean {
+  const cleanA = String(descA || '').trim();
+  const cleanB = String(descB || '').trim();
+  if (!cleanA || !cleanB) return true;
+
+  const packA = extractPackSizeToken(cleanA);
+  const packB = extractPackSizeToken(cleanB);
+  if (packA && packB && packA !== packB) return false;
+
+  const tokA = tokenizeProductName(cleanA).filter((t) => t.length >= 2);
+  const tokB = tokenizeProductName(cleanB).filter((t) => t.length >= 2);
+  if (tokA.length === 0 || tokB.length === 0) return true;
+
+  const setA = new Set(tokA);
+  const setB = new Set(tokB);
+  let overlap = 0;
+  for (const t of setA) {
+    if (setB.has(t)) overlap += 1;
+  }
+  const unionSize = setA.size + setB.size - overlap;
+  const jaccard = unionSize > 0 ? overlap / unionSize : 0;
+  const shorterContainment = overlap / Math.min(setA.size, setB.size);
+  return jaccard >= 0.35 || shorterContainment >= 0.5;
+}
+
+export function isNonProductLine(
+  item: Pick<LedgerLineItem, 'nameEn' | 'nameZh' | 'name' | 'description' | 'itemName'>,
+): boolean {
+  const names = [item?.nameEn, item?.nameZh, item?.name, item?.description, item?.itemName]
+    .map((n) => String(n || '').trim())
+    .filter(Boolean);
+  if (names.length === 0) return true;
+  return names.some((n) => NON_PRODUCT_LINE_PATTERNS.some((re) => re.test(n)));
+}
+
+function getRawItemSku(item: LedgerLineItem): string {
+  return String(
+    item?.sku || item?.skuCode || item?.itemCode || item?.item_code || item?.code || '',
+  ).trim();
+}
+
+function getRawItemName(item: LedgerLineItem): string {
+  return String(
+    item?.nameEn || item?.name || item?.description || item?.itemName || item?.nameZh || '',
+  ).trim();
+}
+
+function normSkuKey(item: LedgerLineItem): string {
+  const raw = getRawItemSku(item);
+  if (!raw || SKU_PLACEHOLDER_RE.test(raw)) return '';
+  const cleaned = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return cleaned ? `sku:${cleaned}` : '';
+}
+
+function normalizeOcrProductName(raw: string | undefined | null): string {
+  let s = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\bQUAVA\b/g, 'GUAVA')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:LITERS?|LITRES?|LTRS?|LT)\b/g, '$1L')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:MILLILITERS?|MILLILITRES?)\b/g, '$1ML')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:KILOGRAMS?|KILOS?|KGS?)\b/g, '$1KG')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:GRAMS?|GMS?)\b/g, '$1G');
+  s = s.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+  return s ? `name:${s}` : '';
+}
+
+function normKey(v: string | undefined | null): string {
+  return String(v || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+}
+
+function fmtMoney(n: number): string {
+  return n.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function currencyPrefix(currency: string | null | undefined): string {
+  const clean = String(currency || '').trim().toUpperCase();
+  return `${clean || 'JMD'} `;
+}
+
+function isMathMismatchedHistoryLine(item: LedgerLineItem): boolean {
+  const { qty, unitPrice: up, totalPrice: tp } = resolveLineValues(item);
+  if (qty <= 1 || up <= 0 || tp <= 0) return false;
+  return Math.abs(qty * up - tp) / tp > LEDGER_RULES.HISTORY_MISMATCH_EXCLUDE_REL;
+}
+
+export function buildSupplierItemHistoryMap(
+  invoice: LedgerInvoiceRecord,
+  allInvoices?: LedgerInvoiceRecord[],
+): Map<string, ItemPriceHistoryEntry> {
+  const map = new Map<string, ItemPriceHistoryEntry>();
+  if (!invoice || !Array.isArray(allInvoices)) return map;
+
+  const targetSup = normKey(getInvSupplier(invoice));
+  if (!targetSup) return map;
+
+  const currentTs = parseDateMs(getInvDate(invoice) || invoice.createdAt);
+
+  const entriesByItem = new Map<
+    string,
+    Array<{
+      price: number;
+      date: string;
+      ts: number;
+      rawSku: string;
+      rawName: string;
+    }>
+  >();
+
+  allInvoices.forEach((inv) => {
+    if (!inv || inv.deleted || inv.isDeleted || inv.deletedAt) return;
+    if (invoice.id && inv.id === invoice.id) return;
+    if (normKey(getInvSupplier(inv)) !== targetSup) return;
+    const rawDate = getInvDate(inv);
+    const ts = parseDateMs(rawDate || inv.createdAt);
+    if (currentTs > 0 && ts > 0 && ts >= currentTs) return;
+    const invItems = Array.isArray(inv.items) ? inv.items : [];
+    invItems.forEach((it) => {
+      if (isNonProductLine(it) || isMathMismatchedHistoryLine(it)) return;
+      const { qty: q, unitPrice: up, totalPrice: tp } = resolveLineValues(it);
+      if (q <= 0 || up <= 0 || tp <= 0) return;
+      const skuKey = normSkuKey(it);
+      const rawSku = getRawItemSku(it);
+      const rawName = getRawItemName(it);
+      const nameKey = normalizeOcrProductName(rawName);
+      const entry = {
+        price: up,
+        date: rawDate && rawDate !== '—' ? rawDate : '',
+        ts,
+        rawSku: SKU_PLACEHOLDER_RE.test(rawSku) ? '' : rawSku,
+        rawName,
+      };
+      if (skuKey) {
+        const arr = entriesByItem.get(skuKey) || [];
+        arr.push(entry);
+        entriesByItem.set(skuKey, arr);
+      }
+      if (nameKey) {
+        const arr = entriesByItem.get(nameKey) || [];
+        arr.push(entry);
+        entriesByItem.set(nameKey, arr);
+      }
+    });
+  });
+
+  entriesByItem.forEach((arr, key) => {
+    const sortedPrices = arr.map((e) => e.price).sort((a, b) => a - b);
+    const mid = Math.floor(sortedPrices.length / 2);
+    const median =
+      sortedPrices.length % 2 === 0
+        ? (sortedPrices[mid - 1] + sortedPrices[mid]) / 2
+        : sortedPrices[mid];
+
+    const byDateDesc = [...arr].sort((a, b) => b.ts - a.ts);
+    const latest = byDateDesc[0];
+    const latestSku = byDateDesc.find((e) => e.rawSku)?.rawSku || '';
+    const latestName = byDateDesc.find((e) => e.rawName)?.rawName || '';
+    map.set(key, {
+      median,
+      prevPrice: latest?.price ?? median,
+      prevDate: latest?.date ?? '',
+      canonicalSku: latestSku,
+      nameNorm: latestName,
+      packSize: extractPackSizeToken(latestName),
+      tokens: tokenizeProductName(latestName),
+    });
+  });
+
+  return map;
+}
+
+export function getLineItemCheckDetails({
+  item,
+  currency,
+  historyEntry,
+  lang,
+}: {
+  item: LedgerLineItem;
+  currency: string | null | undefined;
+  historyEntry?: ItemPriceHistoryEntry;
+  lang: LedgerLanguage;
+}): LineItemCheckDetails {
+  const { qty, unitPrice, totalPrice: lineTotal } = resolveLineValues(item);
+  if (isNonProductLine(item) || qty <= 0 || unitPrice <= 0 || lineTotal <= 0) {
+    return {
+      flagged: false,
+      mathMismatch: false,
+      priceVariance: false,
+      reasons: [],
+    };
+  }
+  const curr = currencyPrefix(currency);
+  const reasons: string[] = [];
+
+  const expectedTotal = qty * unitPrice;
+  const diff = lineTotal - expectedTotal;
+  const mathMismatch =
+    qty > 0 &&
+    unitPrice > 0 &&
+    lineTotal > 0 &&
+    Math.abs(diff) >
+      Math.max(
+        LEDGER_RULES.LINE_MATH_CHECK_MIN_TOLERANCE,
+        lineTotal * LEDGER_RULES.LINE_MATH_CHECK_REL_TOLERANCE,
+      );
+
+  if (mathMismatch) {
+    const diffSign = diff >= 0 ? '+' : '-';
+    const absDiff = Math.abs(diff);
+    if (lang === 'zh') {
+      reasons.push(
+        `金额核对：${qty} × ${curr}${fmtMoney(unitPrice)} = ${curr}${fmtMoney(expectedTotal)}（发票显示 ${curr}${fmtMoney(lineTotal)}，差额 ${diffSign}${curr}${fmtMoney(absDiff)}）`,
+      );
+    } else {
+      reasons.push(
+        `Math check: ${qty} × ${curr}${fmtMoney(unitPrice)} = ${curr}${fmtMoney(expectedTotal)} (invoice shows ${curr}${fmtMoney(lineTotal)}, diff ${diffSign}${curr}${fmtMoney(absDiff)})`,
+      );
+    }
+  }
+
+  const histMedian = historyEntry?.median ?? 0;
+  const prevPrice = historyEntry?.prevPrice ?? histMedian;
+  const prevDate = historyEntry?.prevDate ?? '';
+
+  const rawPctChange =
+    prevPrice > 0 && unitPrice > 0
+      ? ((unitPrice - prevPrice) / prevPrice) * 100
+      : 0;
+  const hasMaterialPriceDelta =
+    prevPrice > 0 &&
+    unitPrice > 0 &&
+    Math.abs(unitPrice - prevPrice) >= 0.01 &&
+    Math.round(rawPctChange) !== 0;
+
+  const lowPriceAnomaly =
+    hasMaterialPriceDelta && histMedian > 0 && unitPrice < histMedian * 0.6;
+  const highOutlier =
+    hasMaterialPriceDelta &&
+    qty === 1 &&
+    histMedian > 0 &&
+    unitPrice >= histMedian * 2.5;
+  const extremeIncrease =
+    hasMaterialPriceDelta && (unitPrice - prevPrice) / prevPrice >= 0.5;
+  const significantDrop =
+    hasMaterialPriceDelta && (prevPrice - unitPrice) / prevPrice >= 0.25;
+  const qtyMultipliedUnitError =
+    hasMaterialPriceDelta &&
+    qty > 1 &&
+    Math.abs(unitPrice - prevPrice * qty) <= Math.max(1.0, prevPrice * qty * 0.08);
+
+  const priceVariance =
+    lowPriceAnomaly ||
+    highOutlier ||
+    extremeIncrease ||
+    significantDrop ||
+    qtyMultipliedUnitError;
+
+  if (priceVariance && prevPrice > 0) {
+    const pct = Math.round(((unitPrice - prevPrice) / prevPrice) * 100);
+    const pctStr = pct >= 0 ? `+${pct}%` : `${pct}%`;
+    if (lang === 'zh') {
+      reasons.push(
+        `单价变动：${curr}${fmtMoney(prevPrice)} → ${curr}${fmtMoney(unitPrice)}（${pctStr}${prevDate ? `，对比 ${prevDate}` : ''}）`,
+      );
+    } else {
+      reasons.push(
+        `Price change: ${curr}${fmtMoney(prevPrice)} → ${curr}${fmtMoney(unitPrice)} (${pctStr}${prevDate ? ` vs. ${prevDate}` : ''})`,
+      );
+    }
+  }
+
+  return {
+    flagged: mathMismatch || priceVariance,
+    mathMismatch,
+    priceVariance,
+    reasons,
+  };
+}
+
+export function getItemNormKey(item: LedgerLineItem): string {
+  return normSkuKey(item) || normalizeOcrProductName(getRawItemName(item));
+}
+
+export function resolveItemHistoryMatch(
+  item: LedgerLineItem,
+  historyMap: Map<string, ItemPriceHistoryEntry>,
+  supplierSkuAliases?: Record<string, string> | null,
+): ResolvedItemHistoryMatch | undefined {
+  const skuKey = normSkuKey(item);
+  const rawSkuClean = skuKey.replace(/^sku:/, '');
+  const rawSku = getRawItemSku(item);
+  const rawName = getRawItemName(item);
+  const rawPackSize = extractPackSizeToken(rawName);
+
+  // Tier 1: Exact SKU or supplier.skuAliases[rawSku] match
+  if (rawSkuClean && supplierSkuAliases) {
+    const aliased =
+      supplierSkuAliases[rawSkuClean] || supplierSkuAliases[rawSku] || '';
+    const aliasedClean = String(aliased)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    if (aliasedClean && historyMap.has(`sku:${aliasedClean}`)) {
+      const entry = historyMap.get(`sku:${aliasedClean}`)!;
+      if (areDescriptionsCompatible(rawName, entry.nameNorm)) {
+        const canonicalSku = entry.canonicalSku || aliased;
+        return {
+          entry,
+          tier: 1,
+          confidence: 1.0,
+          canonicalSku,
+          autoLinkedSku: null,
+        };
+      }
+    }
+  }
+  if (skuKey && historyMap.has(skuKey)) {
+    const entry = historyMap.get(skuKey)!;
+    if (areDescriptionsCompatible(rawName, entry.nameNorm)) {
+      return {
+        entry,
+        tier: 1,
+        confidence: 1.0,
+        canonicalSku: entry.canonicalSku || rawSku,
+        autoLinkedSku: null,
+      };
+    }
+  }
+
+  // Tier 2: Partial prefix/suffix SKU (len >= 4) + name & pack-size similarity >= 0.80
+  if (rawSkuClean.length >= 4 && rawName) {
+    let bestMatch: { entry: ItemPriceHistoryEntry; sim: number; sku: string } | null =
+      null;
+    historyMap.forEach((entry, mapKey) => {
+      if (!mapKey.startsWith('sku:')) return;
+      const candSkuClean = mapKey.replace(/^sku:/, '');
+      if (candSkuClean.length < 4) return;
+      const isPartial =
+        candSkuClean.startsWith(rawSkuClean) ||
+        candSkuClean.endsWith(rawSkuClean) ||
+        rawSkuClean.startsWith(candSkuClean) ||
+        rawSkuClean.endsWith(candSkuClean);
+      if (!isPartial) return;
+      const candPack = entry.packSize || extractPackSizeToken(entry.nameNorm || '');
+      if (rawPackSize && candPack && rawPackSize !== candPack) return;
+      const sim = computeNameTokenSimilarity(rawName, entry.nameNorm || '');
+      if (sim >= 0.8 && (!bestMatch || sim > bestMatch.sim)) {
+        bestMatch = {
+          entry,
+          sim,
+          sku: entry.canonicalSku || candSkuClean,
+        };
+      }
+    });
+    if (bestMatch) {
+      const m = bestMatch as {
+        entry: ItemPriceHistoryEntry;
+        sim: number;
+        sku: string;
+      };
+      return {
+        entry: m.entry,
+        tier: 2,
+        confidence: m.sim,
+        canonicalSku: m.sku,
+        autoLinkedSku: m.sim >= 0.9 && m.sku ? m.sku : null,
+      };
+    }
+  }
+
+  // Tier 3: Fallback normalizedItemName + packSize similarity >= 0.88
+  const nameKey = normalizeOcrProductName(rawName);
+  if (nameKey && historyMap.has(nameKey)) {
+    const entry = historyMap.get(nameKey)!;
+    const candPack = entry.packSize || extractPackSizeToken(entry.nameNorm || '');
+    if (!(rawPackSize && candPack && rawPackSize !== candPack)) {
+      const canonicalSku = entry.canonicalSku || '';
+      return {
+        entry,
+        tier: 3,
+        confidence: 1.0,
+        canonicalSku,
+        autoLinkedSku: !rawSkuClean && canonicalSku ? canonicalSku : null,
+      };
+    }
+  }
+  if (rawName) {
+    let bestNameMatch: { entry: ItemPriceHistoryEntry; sim: number } | null =
+      null;
+    historyMap.forEach((entry, mapKey) => {
+      if (!mapKey.startsWith('name:')) return;
+      const candPack = entry.packSize || extractPackSizeToken(entry.nameNorm || '');
+      if (rawPackSize && candPack && rawPackSize !== candPack) return;
+      const sim = computeNameTokenSimilarity(rawName, entry.nameNorm || '');
+      if (sim >= 0.88 && (!bestNameMatch || sim > bestNameMatch.sim)) {
+        bestNameMatch = { entry, sim };
+      }
+    });
+    if (bestNameMatch) {
+      const m = bestNameMatch as { entry: ItemPriceHistoryEntry; sim: number };
+      const canonicalSku = m.entry.canonicalSku || '';
+      return {
+        entry: m.entry,
+        tier: 3,
+        confidence: m.sim,
+        canonicalSku,
+        autoLinkedSku: m.sim >= 0.9 && canonicalSku ? canonicalSku : null,
+      };
+    }
+  }
+
+  return undefined;
+}
+
+export function lookupItemPriceHistory(
+  item: LedgerLineItem,
+  historyMap: Map<string, ItemPriceHistoryEntry>,
+  supplierSkuAliases?: Record<string, string> | null,
+): ItemPriceHistoryEntry | undefined {
+  return resolveItemHistoryMatch(item, historyMap, supplierSkuAliases)?.entry;
+}
+
+export function isItemAlertDismissed(
+  invoice: LedgerInvoiceRecord,
+  item: LedgerLineItem,
+  alertType: 'priceHike' | 'priceCheck',
+): boolean {
+  if (!invoice) return false;
+  if (alertType === 'priceHike' && invoice.priceHikeDismissed) return true;
+  if (alertType === 'priceCheck' && invoice.priceCheckDismissed) return true;
+  const skuKey = normSkuKey(item);
+  const nameKey = normalizeOcrProductName(getRawItemName(item));
+  const candidateKeys = [skuKey, nameKey].filter(Boolean);
+  if (candidateKeys.length === 0) return false;
+
+  const flatKeys = Array.isArray(invoice.dismissedAlertKeys)
+    ? invoice.dismissedAlertKeys
+    : [];
+  for (const ck of candidateKeys) {
+    if (flatKeys.includes(`${alertType}:${ck}`) || flatKeys.includes(ck)) {
+      return true;
+    }
+  }
+
+  const mapObj = invoice.dismissedPriceAlerts || invoice.dismissedAlerts;
+  if (mapObj && typeof mapObj === 'object') {
+    const typedBucket = mapObj[alertType];
+    if (typedBucket && typeof typedBucket === 'object') {
+      for (const ck of candidateKeys) {
+        if (typedBucket[ck]) return true;
+      }
+    }
+    for (const ck of candidateKeys) {
+      const entry = mapObj[ck];
+      if (entry && typeof entry === 'object' && entry[alertType]) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function getItemPriceHikePercent(
+  item: LedgerLineItem,
+  historyEntry?: ItemPriceHistoryEntry,
+): number {
+  const { qty, unitPrice } = resolveLineValues(item);
+  const prevPrice = Number(historyEntry?.prevPrice) || 0;
+  if (
+    isNonProductLine(item) ||
+    !Number.isFinite(qty) ||
+    !Number.isFinite(unitPrice) ||
+    !Number.isFinite(prevPrice) ||
+    qty <= 0 ||
+    unitPrice <= 0 ||
+    prevPrice <= 0 ||
+    unitPrice <= prevPrice ||
+    Math.abs(unitPrice - prevPrice) < 0.01
+  ) {
+    return 0;
+  }
+  const rawPct = ((unitPrice - prevPrice) / prevPrice) * 100;
+  const rounded = Math.round(rawPct);
+  if (
+    rounded === 0 ||
+    rawPct <= LEDGER_RULES.LEDGER_PRICE_HIKE_MIN_PCT ||
+    rawPct >= LEDGER_RULES.LEDGER_PRICE_HIKE_MAX_PCT
+  ) {
+    return 0;
+  }
+  return rounded;
+}
+
+export function getInvoicePriceAlertSummary(
+  invoice: LedgerInvoiceRecord,
+  allInvoices: LedgerInvoiceRecord[] | undefined,
+  lang: LedgerLanguage,
+): InvoicePriceAlertSummary {
+  const activePriceHikes: ActivePriceHikeItemAlert[] = [];
+  const activeCheckPrices: ActiveCheckPriceItemAlert[] = [];
+  const activePriceHikeByIndex = new Map<number, ActivePriceHikeItemAlert>();
+  const activeCheckPriceByIndex = new Map<number, ActiveCheckPriceItemAlert>();
+  if (!invoice || !Array.isArray(invoice.items) || invoice.items.length === 0) {
+    return {
+      priceCheckCount: 0,
+      priceHikeCount: 0,
+      maxHikePercent: 0,
+      activePriceHikes,
+      activeCheckPrices,
+      activePriceHikeByIndex,
+      activeCheckPriceByIndex,
+    };
+  }
+  const historyMap = buildSupplierItemHistoryMap(invoice, allInvoices);
+  let maxHikePercent = 0;
+
+  for (let idx = 0; idx < invoice.items.length; idx += 1) {
+    const item = invoice.items[idx];
+    const skuKey = normSkuKey(item);
+    const nameKey = normalizeOcrProductName(getRawItemName(item));
+    const historyEntry = lookupItemPriceHistory(item, historyMap);
+    if (!isItemAlertDismissed(invoice, item, 'priceCheck')) {
+      const checkDetails = getLineItemCheckDetails({
+        item,
+        currency: invoice.currency,
+        historyEntry,
+        lang,
+      });
+      if (checkDetails.flagged) {
+        const entry: ActiveCheckPriceItemAlert = {
+          itemIndex: idx,
+          skuKey,
+          nameKey,
+          reasons: checkDetails.reasons,
+        };
+        activeCheckPrices.push(entry);
+        activeCheckPriceByIndex.set(idx, entry);
+      }
+    }
+    if (!isItemAlertDismissed(invoice, item, 'priceHike')) {
+      const hikePct = getItemPriceHikePercent(item, historyEntry);
+      const { unitPrice: currPrice } = resolveLineValues(item);
+      const prevPrice = Number(historyEntry?.prevPrice) || 0;
+      const prevDate = String(historyEntry?.prevDate || '').trim();
+      if (
+        hikePct > 0 &&
+        Number.isFinite(currPrice) &&
+        currPrice > 0 &&
+        Number.isFinite(prevPrice) &&
+        prevPrice > 0
+      ) {
+        const entry: ActivePriceHikeItemAlert = {
+          itemIndex: idx,
+          skuKey,
+          nameKey,
+          percent: hikePct,
+          prevPrice,
+          currPrice,
+          prevDate,
+        };
+        activePriceHikes.push(entry);
+        activePriceHikeByIndex.set(idx, entry);
+        if (hikePct > maxHikePercent) maxHikePercent = hikePct;
+      }
+    }
+  }
+
+  return {
+    priceCheckCount: activeCheckPrices.length,
+    priceHikeCount: activePriceHikes.length,
+    maxHikePercent,
+    activePriceHikes,
+    activeCheckPrices,
+    activePriceHikeByIndex,
+    activeCheckPriceByIndex,
+  };
+}
+
+export function buildAllInvoicesPriceAlertMap(
+  allInvoices: LedgerInvoiceRecord[] | undefined,
+  lang: LedgerLanguage,
+  skuAliasesBySupplier?: Map<string, Record<string, string>>,
+): Map<string, InvoicePriceAlertSummary> {
+  const result = new Map<string, InvoicePriceAlertSummary>();
+  if (!Array.isArray(allInvoices) || allInvoices.length === 0) return result;
+
+  const bySupplier = new Map<string, LedgerInvoiceRecord[]>();
+  for (const inv of allInvoices) {
+    if (!inv || inv.deleted || inv.isDeleted || inv.deletedAt) continue;
+    const supKey = normKey(getInvSupplier(inv));
+    if (!supKey) continue;
+    const list = bySupplier.get(supKey);
+    if (list) list.push(inv);
+    else bySupplier.set(supKey, [inv]);
+  }
+
+  bySupplier.forEach((supInvoices, supKey) => {
+    const supSkuAliases = skuAliasesBySupplier?.get(supKey);
+    supInvoices.sort((a, b) => {
+      const tsA = parseDateMs(getInvDate(a) || a.createdAt);
+      const tsB = parseDateMs(getInvDate(b) || b.createdAt);
+      if (tsA !== tsB) return tsA - tsB;
+      return (Number(a.createdAtMs) || 0) - (Number(b.createdAtMs) || 0);
+    });
+
+    const entriesByItem = new Map<
+      string,
+      Array<{
+        invoiceId: string;
+        price: number;
+        date: string;
+        ts: number;
+        createdAtMs: number;
+        skuKey: string;
+        rawName: string;
+      }>
+    >();
+
+    for (const inv of supInvoices) {
+      const invId = String(inv.id || '').trim();
+      const rawDate = getInvDate(inv);
+      const ts = parseDateMs(rawDate || inv.createdAt);
+      const createdAtMs = Number(inv.createdAtMs) || 0;
+      const cleanDate = rawDate && rawDate !== '—' ? rawDate : '';
+      const invItems = Array.isArray(inv.items) ? inv.items : [];
+      for (const it of invItems) {
+        if (isNonProductLine(it) || isMathMismatchedHistoryLine(it)) continue;
+        const { qty: q, unitPrice: up, totalPrice: tp } = resolveLineValues(it);
+        if (q <= 0 || up <= 0 || tp <= 0) continue;
+        const skuKey = normSkuKey(it);
+        const rawName = getRawItemName(it);
+        const nameKey = normalizeOcrProductName(rawName);
+        const entry = {
+          invoiceId: invId,
+          price: up,
+          date: cleanDate,
+          ts,
+          createdAtMs,
+          skuKey,
+          rawName,
+        };
+        if (skuKey) {
+          const arr = entriesByItem.get(skuKey);
+          if (arr) arr.push(entry);
+          else entriesByItem.set(skuKey, [entry]);
+        }
+        if (nameKey) {
+          const arr = entriesByItem.get(nameKey);
+          if (arr) arr.push(entry);
+          else entriesByItem.set(nameKey, [entry]);
+        }
+      }
+    }
+
+    entriesByItem.forEach((arr) => {
+      arr.sort((a, b) => {
+        if (b.ts !== a.ts) return b.ts - a.ts;
+        return b.createdAtMs - a.createdAtMs;
+      });
+    });
+
+    for (const inv of supInvoices) {
+      const invId = String(inv.id || '').trim();
+      if (
+        !invId ||
+        (inv.priceHikeDismissed && inv.priceCheckDismissed) ||
+        !Array.isArray(inv.items) ||
+        inv.items.length === 0
+      ) {
+        continue;
+      }
+
+      const activePriceHikes: ActivePriceHikeItemAlert[] = [];
+      const activeCheckPrices: ActiveCheckPriceItemAlert[] = [];
+      const activePriceHikeByIndex = new Map<number, ActivePriceHikeItemAlert>();
+      const activeCheckPriceByIndex = new Map<number, ActiveCheckPriceItemAlert>();
+      let maxHikePercent = 0;
+
+      for (let idx = 0; idx < inv.items.length; idx += 1) {
+        const item = inv.items[idx];
+        if (isNonProductLine(item)) continue;
+        const rawSkuClean = normSkuKey(item).replace(/^sku:/, '');
+        const rawSkuText = getRawItemSku(item);
+        const aliasedRaw =
+          rawSkuClean && supSkuAliases
+            ? supSkuAliases[rawSkuClean] || supSkuAliases[rawSkuText] || ''
+            : '';
+        const aliasedClean = String(aliasedRaw)
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+        const skuKey = aliasedClean
+          ? `sku:${aliasedClean}`
+          : rawSkuClean
+            ? `sku:${rawSkuClean}`
+            : '';
+        const currName = getRawItemName(item);
+        const nameKey = normalizeOcrProductName(currName);
+        const skuEntries = skuKey ? entriesByItem.get(skuKey) : undefined;
+        const invTs = parseDateMs(getInvDate(inv) || inv.createdAt);
+        const invCreatedAtMs = Number(inv.createdAtMs) || 0;
+
+        const isPriorEntry = (e: {
+          invoiceId: string;
+          ts: number;
+          createdAtMs: number;
+        }) => {
+          if (e.invoiceId === invId) return false;
+          if (invTs > 0 && e.ts > 0) {
+            if (e.ts < invTs) return true;
+            if (e.ts > invTs) return false;
+            return (
+              e.createdAtMs > 0 &&
+              invCreatedAtMs > 0 &&
+              e.createdAtMs < invCreatedAtMs
+            );
+          }
+          return true;
+        };
+
+        const hasPriorSkuEntry = Boolean(
+          skuEntries?.some(
+            (e) =>
+              isPriorEntry(e) &&
+              areDescriptionsCompatible(currName, e.rawName),
+          ),
+        );
+        const allEntries = hasPriorSkuEntry
+          ? skuEntries
+          : nameKey
+            ? entriesByItem.get(nameKey)
+            : undefined;
+        let historyEntry: ItemPriceHistoryEntry | undefined;
+
+        if (allEntries && allEntries.length > 0) {
+          const otherPrices: number[] = [];
+          let latestOther: { price: number; date: string } | undefined;
+          for (const e of allEntries) {
+            if (!isPriorEntry(e)) continue;
+            if (skuKey && e.skuKey && e.skuKey !== skuKey) continue;
+            if (!areDescriptionsCompatible(currName, e.rawName)) continue;
+            if (!latestOther) latestOther = { price: e.price, date: e.date };
+            otherPrices.push(e.price);
+          }
+          if (otherPrices.length > 0) {
+            otherPrices.sort((a, b) => a - b);
+            const mid = Math.floor(otherPrices.length / 2);
+            const median =
+              otherPrices.length % 2 === 0
+                ? (otherPrices[mid - 1] + otherPrices[mid]) / 2
+                : otherPrices[mid];
+            historyEntry = {
+              median,
+              prevPrice: latestOther?.price ?? median,
+              prevDate: latestOther?.date ?? '',
+            };
+          }
+        }
+
+        if (!isItemAlertDismissed(inv, item, 'priceCheck')) {
+          const checkDetails = getLineItemCheckDetails({
+            item,
+            currency: inv.currency,
+            historyEntry,
+            lang,
+          });
+          if (checkDetails.flagged) {
+            const entry: ActiveCheckPriceItemAlert = {
+              itemIndex: idx,
+              skuKey,
+              nameKey,
+              reasons: checkDetails.reasons,
+            };
+            activeCheckPrices.push(entry);
+            activeCheckPriceByIndex.set(idx, entry);
+          }
+        }
+        if (!isItemAlertDismissed(inv, item, 'priceHike')) {
+          const hikePct = getItemPriceHikePercent(item, historyEntry);
+          const { unitPrice: currPrice } = resolveLineValues(item);
+          const prevPrice = Number(historyEntry?.prevPrice) || 0;
+          const prevDate = String(historyEntry?.prevDate || '').trim();
+          if (
+            hikePct > 0 &&
+            Number.isFinite(currPrice) &&
+            currPrice > 0 &&
+            Number.isFinite(prevPrice) &&
+            prevPrice > 0
+          ) {
+            const entry: ActivePriceHikeItemAlert = {
+              itemIndex: idx,
+              skuKey,
+              nameKey,
+              percent: hikePct,
+              prevPrice,
+              currPrice,
+              prevDate,
+            };
+            activePriceHikes.push(entry);
+            activePriceHikeByIndex.set(idx, entry);
+            if (hikePct > maxHikePercent) maxHikePercent = hikePct;
+          }
+        }
+      }
+
+      if (activeCheckPrices.length > 0 || activePriceHikes.length > 0) {
+        result.set(invId, {
+          priceCheckCount: activeCheckPrices.length,
+          priceHikeCount: activePriceHikes.length,
+          maxHikePercent,
+          activePriceHikes,
+          activeCheckPrices,
+          activePriceHikeByIndex,
+          activeCheckPriceByIndex,
+        });
+      }
+    }
+  });
+
+  return result;
+}
+
+export function evaluatePreSavePriceChecks({
+  supplier,
+  currency = 'JMD',
+  items,
+  subtotal = 0,
+  invoiceTotal = 0,
+  taxAmount = 0,
+  discountAmount = 0,
+  existingInvoices,
+  existingReceipts,
+  supplierSkuAliases,
+  lang = 'en',
+}: {
+  supplier: string;
+  currency?: string;
+  items: LedgerLineItem[];
+  subtotal?: number;
+  invoiceTotal?: number;
+  taxAmount?: number;
+  discountAmount?: number;
+  existingInvoices?: LedgerInvoiceRecord[];
+  existingReceipts?: LedgerInvoiceRecord[];
+  supplierSkuAliases?: Record<string, string> | null;
+  lang?: LedgerLanguage;
+}): PreSavePriceCheckResult {
+  const issues: PreSavePriceCheckIssue[] = [];
+  const safeItems = Array.isArray(items) ? items : [];
+  const curr = currencyPrefix(currency);
+  const historySource = existingInvoices ?? existingReceipts ?? [];
+
+  const syntheticInvoice: LedgerInvoiceRecord = {
+    id: '__presave__',
+    supplier: String(supplier || '').trim(),
+    invoiceNumber: '',
+    date: '',
+    currency,
+    total: Number(invoiceTotal) || 0,
+    taxAmount: Number(taxAmount) || 0,
+    items: safeItems,
+  };
+  const historyMap = buildSupplierItemHistoryMap(syntheticInvoice, historySource);
+
+  let itemsSum = 0;
+  for (let idx = 0; idx < safeItems.length; idx += 1) {
+    const it = safeItems[idx];
+    const { qty, unitPrice, totalPrice: lineTotal } = resolveLineValues(it, {
+      preserveExplicitUnitPrice: true,
+    });
+    itemsSum += lineTotal;
+
+    if (isNonProductLine(it) || qty <= 0) continue;
+
+    const reasons: string[] = [];
+    const rawName = getRawItemName(it);
+    const resolvedMatch = resolveItemHistoryMatch(
+      it,
+      historyMap,
+      supplierSkuAliases,
+    );
+    const historyEntry = resolvedMatch?.entry;
+    const prevPrice = historyEntry?.prevPrice ?? historyEntry?.median ?? 0;
+
+    const lineTotalAsUnitPrice =
+      !it?.mathResolved &&
+      qty > 1 &&
+      unitPrice > 0 &&
+      ((lineTotal > 0 && Math.abs(unitPrice - lineTotal) < 0.01) ||
+        (invoiceTotal > 0 &&
+          qty * unitPrice > invoiceTotal * 1.15 &&
+          unitPrice <= invoiceTotal * 1.05));
+
+    if (lineTotalAsUnitPrice) {
+      reasons.push(
+        lang === 'zh'
+          ? `单价可能误填为行总价：数量 ${qty}，单价 ${curr}${fmtMoney(unitPrice)} 与总价相近`
+          : `Line total may be recorded as unit price (qty ${qty}, unit ${curr}${fmtMoney(unitPrice)})`,
+      );
+    }
+
+    const mathMismatch =
+      !it?.mathResolved &&
+      qty > 0 &&
+      unitPrice > 0 &&
+      lineTotal > 0 &&
+      Math.abs(qty * unitPrice - lineTotal) >
+        LEDGER_RULES.PRE_SAVE_MATH_TOLERANCE;
+
+    if (mathMismatch) {
+      reasons.push(
+        lang === 'zh'
+          ? `金额不符：${qty} × ${curr}${fmtMoney(unitPrice)} = ${curr}${fmtMoney(qty * unitPrice)}（行总价 ${curr}${fmtMoney(lineTotal)}）`
+          : `Math mismatch: ${qty} × ${curr}${fmtMoney(unitPrice)} = ${curr}${fmtMoney(qty * unitPrice)} (line shows ${curr}${fmtMoney(lineTotal)})`,
+      );
+    }
+
+    const rawSpikePct =
+      prevPrice > 0 && unitPrice > 0
+        ? ((unitPrice - prevPrice) / prevPrice) * 100
+        : 0;
+    const priceSpike =
+      prevPrice > 0 &&
+      unitPrice > 0 &&
+      Math.abs(unitPrice - prevPrice) >= 0.01 &&
+      ((unitPrice - prevPrice) / prevPrice >=
+        LEDGER_RULES.PRE_SAVE_PRICE_SPIKE_MIN_PCT ||
+        unitPrice >= prevPrice * 2);
+
+    if (priceSpike) {
+      const pct = Math.round(rawSpikePct);
+      reasons.push(
+        lang === 'zh'
+          ? `单价大幅上涨 +${pct}%：上次 ${curr}${fmtMoney(prevPrice)} → 本次 ${curr}${fmtMoney(unitPrice)}`
+          : `Supplier price spike (+${pct}%): prev ${curr}${fmtMoney(prevPrice)} → ${curr}${fmtMoney(unitPrice)}`,
+      );
+    }
+
+    if (reasons.length > 0) {
+      const canDivideByQty =
+        qty > 1 &&
+        (lineTotalAsUnitPrice ||
+          mathMismatch ||
+          (priceSpike && unitPrice > prevPrice * 1.5));
+      const baseForDivide = lineTotal > 0 ? lineTotal : unitPrice;
+      const suggestedUnitPrice = canDivideByQty
+        ? Math.round((baseForDivide / qty) * 100) / 100
+        : null;
+      const suggestedTotalPrice = mathMismatch
+        ? Math.round(qty * unitPrice * 100) / 100
+        : null;
+
+      const currentItemSku = getRawItemSku(it);
+      const matchedCanonicalSku = String(
+        resolvedMatch?.canonicalSku || '',
+      ).trim();
+      const userLinkedSku = Boolean(it?.skuLinked);
+      const isSkuAlreadyMatched = Boolean(
+        userLinkedSku ||
+          (matchedCanonicalSku &&
+            currentItemSku.toUpperCase() === matchedCanonicalSku.toUpperCase()),
+      );
+
+      issues.push({
+        itemIndex: idx,
+        itemName: String(rawName || `Item #${idx + 1}`).trim(),
+        quantity: qty,
+        unitPrice,
+        totalPrice: lineTotal,
+        lineTotalAsUnitPrice,
+        mathMismatch,
+        priceSpike,
+        spikePercent: priceSpike ? Math.round(rawSpikePct) : 0,
+        prevPrice,
+        suggestedUnitPrice,
+        suggestedTotalPrice,
+        matchedTier: resolvedMatch?.tier,
+        confidence: resolvedMatch?.confidence,
+        canonicalSku:
+          matchedCanonicalSku && !isSkuAlreadyMatched
+            ? matchedCanonicalSku
+            : undefined,
+        skuLinked: userLinkedSku,
+        linkedSku: userLinkedSku
+          ? currentItemSku || matchedCanonicalSku || undefined
+          : undefined,
+        autoLinkedSku: resolvedMatch?.autoLinkedSku || null,
+        reasons,
+      });
+    }
+  }
+
+  let subtotalWarning: string | null = null;
+  if (safeItems.length > 0 && invoiceTotal > 0 && itemsSum > 0) {
+    const cleanTax = Number(taxAmount) || 0;
+    const cleanDiscount = Number(discountAmount) || 0;
+    const cleanSubtotal = Number(subtotal) || 0;
+    const matchesWithTax =
+      Math.abs(itemsSum + cleanTax - cleanDiscount - invoiceTotal) <=
+      Math.max(
+        LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
+        invoiceTotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
+      );
+    const matchesExplicitSubtotal =
+      cleanSubtotal > 0 &&
+      Math.abs(itemsSum - cleanSubtotal) <=
+        Math.max(
+          LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
+          cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
+        );
+    const matchesTotalDirect =
+      Math.abs(itemsSum - invoiceTotal) <=
+      Math.max(
+        LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
+        invoiceTotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
+      );
+    if (!matchesWithTax && !matchesExplicitSubtotal && !matchesTotalDirect) {
+      subtotalWarning =
+        lang === 'zh'
+          ? `明细合计（${curr}${fmtMoney(itemsSum)}）与发票小计/总额（${curr}${fmtMoney(invoiceTotal)}）不一致`
+          : `Sum of line items (${curr}${fmtMoney(itemsSum)}) differs from invoice total (${curr}${fmtMoney(invoiceTotal)})`;
+    }
+  }
+
+  return {
+    hasIssues: issues.length > 0 || Boolean(subtotalWarning),
+    issues,
+    subtotalWarning,
+  };
+}
