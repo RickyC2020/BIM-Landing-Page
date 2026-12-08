@@ -113,6 +113,40 @@
   animation: auth-mode-fade 200ms ease-out forwards;
 }
 
+@keyframes heroLineReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes phraseSwapIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-hero-line-1 {
+  animation: heroLineReveal 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-hero-line-2 {
+  animation: heroLineReveal 480ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.animate-phrase-swap {
+  animation: phraseSwapIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @keyframes hero-float-ipad {
   0%,
   100% {
@@ -150,7 +184,10 @@
   .animate-sync-slide-in,
   .animate-radar-once,
   .animate-lang-fade,
-  .animate-auth-mode {
+  .animate-auth-mode,
+  .animate-hero-line-1,
+  .animate-hero-line-2,
+  .animate-phrase-swap {
     animation: none !important;
   }
 }

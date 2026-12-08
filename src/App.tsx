@@ -87,6 +87,18 @@ const StandaloneImageViewer = lazy(() =>
   })),
 );
 
+const HERO_PHRASES_EN = [
+  'Bills & Price Changes.',
+  'Supplier Price Hikes.',
+  'Due Dates & Restocks.',
+] as const;
+
+const HERO_PHRASES_ZH = [
+  '账单与价格波动。',
+  '供应商暗中涨价。',
+  '到期日与补货计划。',
+] as const;
+
 export function App() {
   const searchParams =
     typeof window !== 'undefined'
@@ -162,6 +174,7 @@ export function App() {
     () => !readCachedStoreProfile()?.storeName,
   );
   const [showDashboard, setShowDashboard] = useState(false);
+  const [phraseIndex, setPhraseIndex] = useState(0);
   const pendingPortalVisibilityCleanupRef = useRef<(() => void) | null>(null);
 
   const openPortalSafely = useCallback(() => {
@@ -458,6 +471,37 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
   return () => window.removeEventListener('keydown', onKeyDown);
   }, [supportModalOpen, legalModalType]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (motionQuery.matches) return;
+
+    let timerId: number | null = null;
+    const startTimer = () => {
+      if (timerId !== null || document.visibilityState !== 'visible') return;
+      timerId = window.setInterval(() => {
+        setPhraseIndex((prev) => (prev + 1) % HERO_PHRASES_EN.length);
+      }, 3500);
+    };
+    const stopTimer = () => {
+      if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') startTimer();
+      else stopTimer();
+    };
+
+    startTimer();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      stopTimer();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
@@ -894,8 +938,38 @@ export function App() {
                 <div className="grid items-start gap-12 lg:grid-cols-12 lg:gap-8">
                   {/* Left Copy */}
                   <div className="lg:col-span-5">
-                    <h1 className="mt-2 text-4xl font-extrabold tracking-tight text-[#0F172A] sm:text-5xl lg:leading-[1.12]">
-                      {t.hero.title}
+                    <h1 className="mt-2 text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-[54px] lg:leading-[1.12]">
+                      <span className="block animate-hero-line-1">
+                        {lang === 'zh'
+                          ? '轻松拍下供应商发票。'
+                          : 'Snap Your Supplier Invoices.'}
+                      </span>
+                      <span className="block animate-hero-line-2">
+                        <span>
+                          {lang === 'zh' ? '全面掌控 ' : 'Stay on Top of '}
+                        </span>
+                        <span className="inline-grid align-bottom">
+                          {(lang === 'zh' ? HERO_PHRASES_ZH : HERO_PHRASES_EN).map(
+                            (phrase) => (
+                              <span
+                                key={phrase}
+                                aria-hidden="true"
+                                className="invisible col-start-1 row-start-1 select-none"
+                              >
+                                {phrase}
+                              </span>
+                            ),
+                          )}
+                          <span
+                            key={`${lang}-${phraseIndex}`}
+                            className="col-start-1 row-start-1 text-[#2B5876] animate-phrase-swap"
+                          >
+                            {(lang === 'zh' ? HERO_PHRASES_ZH : HERO_PHRASES_EN)[
+                              phraseIndex
+                            ]}
+                          </span>
+                        </span>
+                      </span>
                     </h1>
 
                     <p className="mt-5 max-w-xl text-base leading-relaxed text-[#475569] sm:text-lg">
