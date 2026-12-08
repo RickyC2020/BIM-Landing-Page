@@ -729,6 +729,13 @@ export function getInvoicePriceAlertSummary(
   };
 }
 
+function getCreatedAtMs(inv: LedgerInvoiceRecord): number {
+  if (typeof inv.createdAtMs === 'number' && Number.isFinite(inv.createdAtMs) && inv.createdAtMs > 0) {
+    return inv.createdAtMs;
+  }
+  return parseDateMs(inv.createdAt);
+}
+
 export function buildAllInvoicesPriceAlertMap(
   allInvoices: LedgerInvoiceRecord[] | undefined,
   lang: LedgerLanguage,
@@ -753,7 +760,10 @@ export function buildAllInvoicesPriceAlertMap(
       const tsA = parseDateMs(getInvDate(a) || a.createdAt);
       const tsB = parseDateMs(getInvDate(b) || b.createdAt);
       if (tsA !== tsB) return tsA - tsB;
-      return (Number(a.createdAtMs) || 0) - (Number(b.createdAtMs) || 0);
+      const cA = getCreatedAtMs(a);
+      const cB = getCreatedAtMs(b);
+      if (cA !== cB) return cA - cB;
+      return String(a.id || '').localeCompare(String(b.id || ''));
     });
 
     const entriesByItem = new Map<
@@ -773,7 +783,7 @@ export function buildAllInvoicesPriceAlertMap(
       const invId = String(inv.id || '').trim();
       const rawDate = getInvDate(inv);
       const ts = parseDateMs(rawDate || inv.createdAt);
-      const createdAtMs = Number(inv.createdAtMs) || 0;
+      const createdAtMs = getCreatedAtMs(inv);
       const cleanDate = rawDate && rawDate !== '—' ? rawDate : '';
       const invItems = Array.isArray(inv.items) ? inv.items : [];
       for (const it of invItems) {
@@ -851,7 +861,7 @@ export function buildAllInvoicesPriceAlertMap(
         const nameKey = normalizeOcrProductName(currName);
         const skuEntries = skuKey ? entriesByItem.get(skuKey) : undefined;
         const invTs = parseDateMs(getInvDate(inv) || inv.createdAt);
-        const invCreatedAtMs = Number(inv.createdAtMs) || 0;
+        const invCreatedAtMs = getCreatedAtMs(inv);
 
         const isPriorEntry = (e: {
           invoiceId: string;
@@ -862,11 +872,11 @@ export function buildAllInvoicesPriceAlertMap(
           if (invTs > 0 && e.ts > 0) {
             if (e.ts < invTs) return true;
             if (e.ts > invTs) return false;
-            return (
-              e.createdAtMs > 0 &&
-              invCreatedAtMs > 0 &&
-              e.createdAtMs < invCreatedAtMs
-            );
+            if (e.createdAtMs > 0 && invCreatedAtMs > 0) {
+              if (e.createdAtMs < invCreatedAtMs) return true;
+              if (e.createdAtMs > invCreatedAtMs) return false;
+            }
+            return e.invoiceId.localeCompare(invId) < 0;
           }
           return true;
         };
