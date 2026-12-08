@@ -690,7 +690,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-dvh bg-white text-[#0F172A]">
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-white text-[#0F172A]">
       <Navbar
         lang={lang}
         onToggleLang={handleToggleLang}
@@ -781,9 +781,9 @@ export function App() {
               onLoadingChange={setPortalRefreshing}
               hasPaddleCustomer={Boolean(billingProfile?.hasPaddleCustomer)}
             />
-            <footer className="border-t border-[#E2E8F0] bg-white py-6">
-              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 text-xs text-[#64748B] sm:px-6 lg:px-8">
-                <p>{t.footer.copyright}</p>
+            <footer className="w-full max-w-full overflow-x-hidden border-t border-[#E2E8F0] bg-white py-6">
+              <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 text-xs text-[#64748B] sm:px-6 lg:px-8">
+                <p className="min-w-0 break-words">{t.footer.copyright}</p>
                 <div className="flex flex-wrap items-center gap-5 font-medium text-[#475569]">
                   <a
                     href="/privacy"

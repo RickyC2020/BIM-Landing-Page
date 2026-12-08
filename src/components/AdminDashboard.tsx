@@ -2351,8 +2351,8 @@ export function AdminDashboard({
   })();
 
   return (
-    <section className="min-h-[calc(100dvh-72px)] overflow-x-clip bg-[#F8FAFC] py-10 sm:py-12">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+    <section className="min-h-[calc(100dvh-72px)] w-full max-w-full overflow-x-clip bg-[#F8FAFC] py-8 sm:py-12">
+      <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
         {showUnlinkedAppleEmptyBanner && (
           <div className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] px-4 py-3.5 text-xs text-[#0F172A] shadow-2xs">
             <div className="min-w-0 flex-1">
@@ -2673,8 +2673,8 @@ export function AdminDashboard({
               </div>
             )}
 
-            <div className={activePortalTab === 'ledger' ? 'block' : 'hidden'}>
-              <div className="py-2">
+            <div className={activePortalTab === 'ledger' ? 'block min-w-0' : 'hidden'}>
+              <div className="min-w-0 py-2">
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
                   <h2 className="text-base font-bold text-[#0F172A]">{c.ledgerTitle}</h2>
                   <div className="flex flex-wrap items-center gap-2">
@@ -2912,7 +2912,7 @@ export function AdminDashboard({
 
                 {/* Search & Filter Row */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="relative flex-1 min-w-[220px]">
+                  <div className="relative w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-[220px]">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
                     <input
                       ref={searchInputRef}
@@ -3005,7 +3005,7 @@ export function AdminDashboard({
                 </div>
 
                 {/* Invoices Table */}
-                <div className="mt-4 w-full max-xl:overflow-auto max-xl:max-h-[75dvh] xl:overflow-visible xl:max-h-none">
+                <div className="mt-4 w-full max-w-full overflow-x-auto max-xl:overflow-y-auto max-xl:max-h-[75dvh] xl:overflow-visible xl:max-h-none">
                   {filteredInvoices.length === 0 ? (
                     (data?.invoices?.length ?? 0) === 0 ? (
                       <p className="py-10 text-center text-sm text-[#64748B]">
