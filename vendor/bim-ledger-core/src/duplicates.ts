@@ -1,3 +1,4 @@
+import { toTimestamp } from './reorderForecast';
 import { LEDGER_RULES } from './rules';
 import type { LedgerInvoiceRecord } from './types';
 
@@ -10,6 +11,7 @@ const PLACEHOLDER_INVOICE_VALUES = new Set([
   'na',
   'null',
   'undefined',
+  'unknown',
 ]);
 
 export function normalizeDuplicateSupplierKey(value: string | null | undefined): string {
@@ -33,6 +35,17 @@ export function normalizeDuplicateInvoiceNumber(value: string | null | undefined
   return raw.replace(/[^a-z0-9]/g, '');
 }
 
+export function normalizeDuplicateInvoiceDate(inv: LedgerInvoiceRecord): string {
+  const raw = inv.invoiceDate ?? inv.date;
+  const ts = toTimestamp(raw);
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const d = new Date(ts);
+  if (!Number.isFinite(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate(),
+  ).padStart(2, '0')}`;
+}
+
 function getChronoTimestampMs(inv: LedgerInvoiceRecord): number {
   if (typeof inv.createdAtMs === 'number' && Number.isFinite(inv.createdAtMs) && inv.createdAtMs > 0) {
     return inv.createdAtMs;
@@ -49,7 +62,11 @@ function getChronoTimestampMs(inv: LedgerInvoiceRecord): number {
   if (typeof created === 'number' && Number.isFinite(created) && created > 0) {
     return created < 1e11 ? created * 1000 : created;
   }
-  const dateRaw = String(inv.invoiceDate || inv.date || (typeof created === 'string' ? created : '') || '').trim();
+  if (typeof created === 'string' && created.trim() && created.trim() !== '—') {
+    const ms = Date.parse(created.trim());
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  const dateRaw = String(inv.invoiceDate || inv.date || '').trim();
   if (dateRaw && dateRaw !== '—') {
     const ms = Date.parse(dateRaw);
     if (Number.isFinite(ms)) return ms;
@@ -68,27 +85,58 @@ export function getDuplicateInvoiceIds(invoices: LedgerInvoiceRecord[]): Set<str
     return String(a?.id || '').localeCompare(String(b?.id || ''));
   });
 
-  const seen = new Set<string>();
+  const seenTier1 = new Set<string>();
+  const tier2BySupDate = new Map<
+    string,
+    Array<{ total: number; itemCount: number | null }>
+  >();
+
   for (const inv of ordered) {
     if (!inv) continue;
     const id = String(inv.id || '').trim();
     if (id && inv.isDuplicate === true && inv.duplicateDismissed !== true) {
       duplicateIds.add(id);
     }
+
     const supKey = normalizeDuplicateSupplierKey(
       inv.companyName ?? inv.storeName ?? inv.supplierName ?? inv.supplier,
     );
+    const dateKey = normalizeDuplicateInvoiceDate(inv);
+    if (!supKey || !dateKey) continue;
+
     const invKey = normalizeDuplicateInvoiceNumber(
       inv.invoiceNumber ?? inv.invoiceNo ?? inv.receiptNumber ?? inv.number,
     );
-    if (!supKey || !invKey) continue;
-    const composite = `${supKey}::${invKey}`;
-    if (seen.has(composite)) {
+
+    if (invKey) {
+      const tier1Key = `${supKey}::${invKey}::${dateKey}`;
+      if (seenTier1.has(tier1Key)) {
+        if (id && inv.duplicateDismissed !== true) {
+          duplicateIds.add(id);
+        }
+      } else {
+        seenTier1.add(tier1Key);
+      }
+      continue;
+    }
+
+    const totalNum = Number(inv.total);
+    if (!Number.isFinite(totalNum) || totalNum <= 0) continue;
+    const itemCount = Array.isArray(inv.items) ? inv.items.length : null;
+    const tier2Key = `${supKey}::${dateKey}`;
+    const bucket = tier2BySupDate.get(tier2Key) || [];
+    const matched = bucket.some(
+      (prior) =>
+        Math.abs(prior.total - totalNum) <= LEDGER_RULES.PRE_SAVE_MATH_TOLERANCE &&
+        (prior.itemCount === null || itemCount === null || prior.itemCount === itemCount),
+    );
+    if (matched) {
       if (id && inv.duplicateDismissed !== true) {
         duplicateIds.add(id);
       }
     } else {
-      seen.add(composite);
+      bucket.push({ total: totalNum, itemCount });
+      tier2BySupDate.set(tier2Key, bucket);
     }
   }
 
