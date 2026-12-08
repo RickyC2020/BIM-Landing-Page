@@ -104,6 +104,7 @@ export interface InvoiceRecord {
   storagePath: string | null;
   hasLocalPhoto?: boolean;
   imageSynced?: boolean;
+  imageRotation?: number;
   isDuplicatedImageRef?: boolean;
   duplicatedFromInvoiceId?: string | null;
   creditTerms?: string;
@@ -957,6 +958,9 @@ function hydrateSummaryReceiptRecord(
       priceHikeDismissed: Boolean(data.priceHikeDismissed),
       priceCheckDismissed: Boolean(data.priceCheckDismissed),
       duplicateDismissed: Boolean(data.duplicateDismissed),
+      ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
+        ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
+        : {}),
       dismissedAlertKeys: extractDismissedAlertKeys(data),
       mergedFromSupplierId: data.mergedFromSupplierId
         ? String(data.mergedFromSupplierId).trim()
@@ -3038,6 +3042,9 @@ export async function fetchStoreDashboardData(
         priceHikeDismissed: Boolean(data.priceHikeDismissed),
         priceCheckDismissed: Boolean(data.priceCheckDismissed),
         duplicateDismissed: Boolean(data.duplicateDismissed),
+        ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
+          ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
+          : {}),
         dismissedAlertKeys: extractDismissedAlertKeys(data),
         mergedFromSupplierId: data.mergedFromSupplierId
           ? String(data.mergedFromSupplierId).trim()
@@ -5215,6 +5222,7 @@ export interface CreateInvoicePayload extends UpdateInvoicePayload {
   storagePath?: string | null;
   hasLocalPhoto?: boolean;
   imageSynced?: boolean;
+  imageRotation?: number;
   isDuplicatedImageRef?: boolean;
   duplicatedFromInvoiceId?: string | null;
   creditTerms?: string;
@@ -5862,6 +5870,9 @@ export function subscribeToStoreReceipts(
           priceHikeDismissed: Boolean(data.priceHikeDismissed),
           priceCheckDismissed: Boolean(data.priceCheckDismissed),
           duplicateDismissed: Boolean(data.duplicateDismissed),
+          ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
+            ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
+            : {}),
           dismissedAlertKeys: extractDismissedAlertKeys(data),
           mergedFromSupplierId: data.mergedFromSupplierId
             ? String(data.mergedFromSupplierId).trim()
@@ -6455,6 +6466,42 @@ export async function dismissDuplicateInvoiceFlag(
   const patch = {
     duplicateDismissed: true,
     isDuplicate: false,
+    updatedAt: serverTimestamp(),
+  };
+
+  const updateResults = await Promise.allSettled(
+    candidatePaths.map(async (p) => {
+      const segments = p.split('/').filter(Boolean);
+      if (segments.length % 2 !== 0) {
+        throw new Error(`Invalid path: ${p}`);
+      }
+      const refDoc = doc(db, segments[0], ...segments.slice(1));
+      await updateDoc(refDoc, patch);
+    }),
+  );
+
+  const anyUpdated = updateResults.some((r) => r.status === 'fulfilled');
+  if (!anyUpdated) {
+    await setDoc(doc(db, 'receipts', cleanId), patch, { merge: true });
+  }
+}
+
+export async function updateInvoiceImageRotation(
+  invoiceId: string,
+  rotation: number,
+  ownerUid?: string | null,
+  docPaths?: string[],
+): Promise<void> {
+  const cleanId = String(invoiceId || '').trim();
+  if (!cleanId) return;
+  const normalizedRotation = ((Math.round(rotation / 90) * 90) % 360 + 360) % 360;
+  const candidatePaths = buildInvoiceCandidatePaths(
+    cleanId,
+    ownerUid || undefined,
+    docPaths,
+  );
+  const patch = {
+    imageRotation: normalizedRotation,
     updatedAt: serverTimestamp(),
   };
 

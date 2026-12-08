@@ -21,6 +21,7 @@ import {
   normalizePaymentRef,
   resolveEffectiveMarkupPercent,
   resolvePreTaxSubtotal,
+  updateInvoiceImageRotation,
   type InvoiceRecord,
 } from '../services/portalService';
 import { useReceiptImage } from '../hooks/useReceiptImage';
@@ -161,7 +162,10 @@ export function InvoiceDetailModal({
   } = useReceiptImage(invoice);
   const [zoom, setZoom] = useState(MIN_ZOOM);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [rotation, setRotation] = useState(0);
+  const [rotation, setRotation] = useState(() => {
+    const n = Number(invoice?.imageRotation ?? 0);
+    return Number.isFinite(n) ? ((Math.round(n / 90) * 90) % 360 + 360) % 360 : 0;
+  });
   const [isDragging, setIsDragging] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -278,14 +282,33 @@ export function InvoiceDetailModal({
     setRotation(0);
   }, []);
 
-  const invoiceKey = invoice
-    ? `${invoice.id}:${invoice.imageUrl || ''}:${invoice.storagePath || ''}`
-    : '';
-
   useEffect(() => {
+    if (!invoice?.id) return;
+    zoomRef.current = MIN_ZOOM;
+    panRef.current = { x: 0, y: 0 };
+    dragRef.current = null;
+    setIsDragging(false);
+    setZoom(MIN_ZOOM);
+    setPan({ x: 0, y: 0 });
+    const n = Number(invoice.imageRotation ?? 0);
+    setRotation(
+      Number.isFinite(n) ? ((Math.round(n / 90) * 90) % 360 + 360) % 360 : 0,
+    );
+    // Only reset/re-hydrate orientation when switching to a different invoice ID
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoice?.id]);
+
+  const handleRotate = useCallback(() => {
     if (!invoice) return;
-    resetView();
-  }, [invoiceKey, resetView, invoice]);
+    const nextRotation = (rotation + 90) % 360;
+    setRotation(nextRotation);
+    void updateInvoiceImageRotation(
+      invoice.id,
+      nextRotation,
+      invoice.ownerUid,
+      invoice._docPaths,
+    ).catch(() => {});
+  }, [invoice, rotation]);
 
   useEffect(() => {
     if (!invoice) return;
@@ -421,7 +444,7 @@ export function InvoiceDetailModal({
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => setRotation((prev) => (prev + 90) % 360)}
+                  onClick={handleRotate}
                   disabled={!imageUrl || imageError}
                   title={l.rotate90}
                   aria-label={l.rotate90}
