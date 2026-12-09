@@ -192,7 +192,7 @@ export function ReceiptToLedgerSvgSection({ lang }: ReceiptToLedgerSvgSectionPro
   return (
     <section
       ref={ref}
-      className={`border-t border-[#E2E8F0] bg-[#F8FAFC] py-16 motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none sm:py-20 ${
+      className={`border-t border-[#E2E8F0] bg-[#F8FAFC] py-14 motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none sm:py-16 ${
         isVisible
           ? 'translate-y-0 scale-100 opacity-100'
           : 'translate-y-7 scale-[0.985] opacity-0'

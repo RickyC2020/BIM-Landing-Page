@@ -135,7 +135,18 @@
   }
 }
 
-@keyframes splitFlapIn {
+@keyframes phraseFlipOut {
+  from {
+    opacity: 1;
+    transform: rotateX(0deg);
+  }
+  to {
+    opacity: 0;
+    transform: rotateX(-90deg);
+  }
+}
+
+@keyframes phraseFlipIn {
   from {
     opacity: 0;
     transform: rotateX(90deg);
@@ -143,50 +154,6 @@
   to {
     opacity: 1;
     transform: rotateX(0deg);
-  }
-}
-
-@keyframes scannerBeamSweep {
-  0% {
-    left: 0%;
-    opacity: 0;
-  }
-  8% {
-    opacity: 1;
-  }
-  92% {
-    opacity: 1;
-  }
-  100% {
-    left: 100%;
-    opacity: 0;
-  }
-}
-
-@keyframes scannerRevealIn {
-  from {
-    clip-path: inset(0 100% 0 0);
-  }
-  to {
-    clip-path: inset(0 0% 0 0);
-  }
-}
-
-@keyframes scannerWipeOut {
-  from {
-    clip-path: inset(0 0 0 0%);
-  }
-  to {
-    clip-path: inset(0 0 0 100%);
-  }
-}
-
-@keyframes markerDrawUnder {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
   }
 }
 
@@ -272,41 +239,22 @@
   animation: phraseSwapIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.split-flap-slot {
-  display: inline-block;
-  perspective: 400px;
-  overflow: hidden;
-  padding-bottom: 0.08em;
-  margin-bottom: -0.08em;
-  vertical-align: bottom;
+.hero-flip-stage {
+  perspective: 900px;
 }
 
-.animate-split-flap-in {
-  display: inline-block;
-  transform-origin: center center;
+.animate-phrase-flip-out {
+  transform-origin: 50% 100%;
   backface-visibility: hidden;
-  animation: splitFlapIn 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: phraseFlipOut 280ms cubic-bezier(0.4, 0, 0.2, 1) both;
   will-change: transform, opacity;
 }
 
-.animate-scanner-beam {
-  animation: scannerBeamSweep 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: left, opacity;
-}
-
-.animate-scanner-reveal-in {
-  animation: scannerRevealIn 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: clip-path;
-}
-
-.animate-scanner-wipe-out {
-  animation: scannerWipeOut 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: clip-path;
-}
-
-.animate-marker-draw {
-  animation: markerDrawUnder 380ms ease-out both;
-  will-change: transform;
+.animate-phrase-flip-in {
+  transform-origin: 50% 0%;
+  backface-visibility: hidden;
+  animation: phraseFlipIn 360ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+  will-change: transform, opacity;
 }
 
 @keyframes hero-float-ipad {
@@ -350,11 +298,8 @@
   .animate-hero-line-1,
   .animate-hero-line-2,
   .animate-phrase-swap,
-  .animate-split-flap-in,
-  .animate-scanner-beam,
-  .animate-scanner-reveal-in,
-  .animate-scanner-wipe-out,
-  .animate-marker-draw,
+  .animate-phrase-flip-out,
+  .animate-phrase-flip-in,
   .animate-teal-shimmer,
   .animate-cloud-glow,
   .animate-terracotta-ring,

@@ -87,189 +87,35 @@ const StandaloneImageViewer = lazy(() =>
   })),
 );
 
-interface HeroPhraseConfig {
-  prefix: string;
-  highlight: string;
-  suffix: string;
-  colorClass: string;
-  markerColor: string;
-}
-
-const HERO_PHRASES_EN: readonly HeroPhraseConfig[] = [
+const HERO_PHRASES_EN = [
   {
-    prefix: 'Stay on Top of ',
-    highlight: 'Due Dates & Restocks',
-    suffix: '.',
+    text: 'Stay on Top of Due Dates & Restocks.',
     colorClass: 'text-[#2B6CB0]',
-    markerColor: '#DBEAFE',
   },
   {
-    prefix: 'Catch Hidden ',
-    highlight: 'Supplier Price Hikes',
-    suffix: '.',
+    text: 'Catch Hidden Supplier Price Hikes.',
     colorClass: 'text-[#C2410C]',
-    markerColor: '#FEF3C7',
   },
   {
-    prefix: 'Sync Every Item Across ',
-    highlight: 'iPhone & Web',
-    suffix: '.',
-    colorClass: 'text-[#15803D]',
-    markerColor: '#DCFCE7',
-  },
-  {
-    prefix: 'Reorder Stock in One Tap on ',
-    highlight: 'WhatsApp',
-    suffix: '.',
+    text: 'Reorder Stock in One Tap on WhatsApp.',
     colorClass: 'text-[#0F766E]',
-    markerColor: '#CCFBF1',
   },
-];
+] as const;
 
-const HERO_PHRASES_ZH: readonly HeroPhraseConfig[] = [
+const HERO_PHRASES_ZH = [
   {
-    prefix: '随时掌握',
-    highlight: '付款到期日与补货时机',
-    suffix: '。',
+    text: '随时掌握付款到期日与补货时机。',
     colorClass: 'text-[#2B6CB0]',
-    markerColor: '#DBEAFE',
   },
   {
-    prefix: '即时发现隐蔽的',
-    highlight: '供应商涨价',
-    suffix: '。',
+    text: '即时发现隐蔽的供应商涨价。',
     colorClass: 'text-[#C2410C]',
-    markerColor: '#FEF3C7',
   },
   {
-    prefix: '',
-    highlight: 'iPhone 与网页端',
-    suffix: '实时同步每项明细。',
-    colorClass: 'text-[#15803D]',
-    markerColor: '#DCFCE7',
-  },
-  {
-    prefix: '通过 ',
-    highlight: 'WhatsApp',
-    suffix: ' 一键向供应商补货。',
+    text: '通过 WhatsApp 一键向供应商补货。',
     colorClass: 'text-[#0F766E]',
-    markerColor: '#CCFBF1',
   },
-];
-
-function renderChoreographedPhrase(
-  phrase: HeroPhraseConfig,
-  options: { animateFlap: boolean; showMarker: boolean },
-) {
-  const fullText = `${phrase.prefix}${phrase.highlight}${phrase.suffix}`;
-  const totalChars = Math.max(1, Array.from(fullText).length - 1);
-  const hlStart = Array.from(phrase.prefix).length;
-  const hlEnd = hlStart + Array.from(phrase.highlight).length;
-
-  const segments: Array<{ text: string; isHighlight: boolean }> = [];
-  if (phrase.prefix) segments.push({ text: phrase.prefix, isHighlight: false });
-  if (phrase.highlight) segments.push({ text: phrase.highlight, isHighlight: true });
-  if (phrase.suffix) segments.push({ text: phrase.suffix, isHighlight: false });
-
-  let charOffset = 0;
-
-  const renderCharSlot = (char: string, key: string | number, charIdx: number) => {
-    // Sync split-flap timing with the 650ms optical scanner beam sweep
-    const delayMs = Math.round((charIdx / totalChars) * 520);
-    return (
-      <span key={key} aria-hidden="true" className="split-flap-slot">
-        <span
-          className={options.animateFlap ? 'animate-split-flap-in' : undefined}
-          style={options.animateFlap ? { animationDelay: `${delayMs}ms` } : undefined}
-        >
-          {char}
-        </span>
-      </span>
-    );
-  };
-
-  return segments.map((seg, segIdx) => {
-    const tokens = seg.text.split(/(\s+)/);
-    return tokens.map((token, tokenIdx) => {
-      if (!token) return null;
-      if (/^\s+$/.test(token)) {
-        charOffset += 1;
-        return ' ';
-      }
-
-      const isAsciiWord = /^[\x00-\x7F]+$/.test(token);
-      const chars = Array.from(token);
-      const startOffset = charOffset;
-      charOffset += chars.length;
-
-      const markerProgress =
-        seg.isHighlight && hlEnd > hlStart
-          ? Math.max(0, (startOffset - hlStart) / (hlEnd - hlStart))
-          : 0;
-      const markerDelayMs = Math.round(650 + markerProgress * 140);
-
-      if (!isAsciiWord) {
-        if (seg.isHighlight) {
-          return (
-            <span
-              key={`zh-hl-${segIdx}-${tokenIdx}`}
-              className="relative z-10 inline-block"
-            >
-              {options.showMarker && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-[0.08em] -z-10 h-[0.34em] origin-left rounded-[4px] animate-marker-draw"
-                  style={{
-                    backgroundColor: phrase.markerColor,
-                    animationDelay: `${markerDelayMs}ms`,
-                  }}
-                />
-              )}
-              {chars.map((char, cIdx) =>
-                renderCharSlot(
-                  char,
-                  `${segIdx}-${tokenIdx}-${cIdx}`,
-                  startOffset + cIdx,
-                ),
-              )}
-            </span>
-          );
-        }
-
-        return chars.map((char, cIdx) =>
-          renderCharSlot(
-            char,
-            `${segIdx}-${tokenIdx}-${cIdx}`,
-            startOffset + cIdx,
-          ),
-        );
-      }
-
-      return (
-        <span
-          key={`w-${segIdx}-${tokenIdx}`}
-          className={`relative inline-block whitespace-nowrap ${
-            seg.isHighlight ? 'z-10' : ''
-          }`}
-        >
-          {seg.isHighlight && options.showMarker && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-[-2px] bottom-[0.08em] -z-10 h-[0.34em] origin-left rounded-[4px] animate-marker-draw"
-              style={{
-                backgroundColor: phrase.markerColor,
-                animationDelay: `${markerDelayMs}ms`,
-              }}
-            />
-          )}
-          {chars.map((char, cIdx) =>
-            renderCharSlot(char, cIdx, startOffset + cIdx),
-          )}
-        </span>
-      );
-    });
-  });
-}
+] as const;
 
 export function App() {
   const searchParams =
@@ -660,7 +506,7 @@ export function App() {
           current: (s.current + 1) % HERO_PHRASES_EN.length,
           prev: s.current,
         }));
-      }, 3600);
+      }, 3200);
     };
     const stopTimer = () => {
       if (timerId !== null) {
@@ -1122,7 +968,7 @@ export function App() {
                           ? '轻松拍下供应商发票。'
                           : 'Snap Your Supplier Invoices.'}
                       </span>
-                      <span className="relative mt-1 block min-h-[124px] animate-hero-line-2 sm:min-h-[148px] lg:min-h-[184px]">
+                      <span className="hero-flip-stage relative mt-1 block min-h-[84px] animate-hero-line-2 sm:min-h-[104px] lg:min-h-[124px]">
                         {(() => {
                           const phrases =
                             lang === 'zh' ? HERO_PHRASES_ZH : HERO_PHRASES_EN;
@@ -1132,55 +978,38 @@ export function App() {
                             phraseState.prev !== null
                               ? phrases[phraseState.prev % phrases.length]
                               : null;
-                          const activeFullText = `${activePhrase.prefix}${activePhrase.highlight}${activePhrase.suffix}`;
                           const isTransitioning = phraseState.prev !== null;
 
                           return (
                             <>
                               <span className="grid">
-                                {phrases.map((phrase) => {
-                                  const sizerText = `${phrase.prefix}${phrase.highlight}${phrase.suffix}`;
-                                  return (
-                                    <span
-                                      key={sizerText}
-                                      aria-hidden="true"
-                                      className="invisible col-start-1 row-start-1 select-none"
-                                    >
-                                      {sizerText}
-                                    </span>
-                                  );
-                                })}
+                                {phrases.map((phrase) => (
+                                  <span
+                                    key={phrase.text}
+                                    aria-hidden="true"
+                                    className="invisible col-start-1 row-start-1 select-none"
+                                  >
+                                    {phrase.text}
+                                  </span>
+                                ))}
                                 <span
                                   key={`cur-${lang}-${phraseState.current}`}
-                                  aria-label={activeFullText}
+                                  aria-label={activePhrase.text}
                                   className={`relative col-start-1 row-start-1 ${activePhrase.colorClass} ${
-                                    isTransitioning ? 'animate-scanner-reveal-in' : ''
+                                    isTransitioning ? 'animate-phrase-flip-in' : ''
                                   }`}
                                 >
-                                  {renderChoreographedPhrase(activePhrase, {
-                                    animateFlap: isTransitioning,
-                                    showMarker: true,
-                                  })}
+                                  {activePhrase.text}
                                 </span>
                               </span>
                               {prevPhrase && (
                                 <span
                                   key={`prev-${lang}-${phraseState.current}-${phraseState.prev}`}
                                   aria-hidden="true"
-                                  className={`pointer-events-none absolute inset-0 select-none animate-scanner-wipe-out ${prevPhrase.colorClass}`}
+                                  className={`pointer-events-none absolute inset-0 select-none animate-phrase-flip-out ${prevPhrase.colorClass}`}
                                 >
-                                  {renderChoreographedPhrase(prevPhrase, {
-                                    animateFlap: false,
-                                    showMarker: false,
-                                  })}
+                                  {prevPhrase.text}
                                 </span>
-                              )}
-                              {isTransitioning && (
-                                <span
-                                  key={`beam-${lang}-${phraseState.current}`}
-                                  aria-hidden="true"
-                                  className="pointer-events-none absolute inset-y-0 z-20 w-[2px] animate-scanner-beam rounded-full bg-gradient-to-b from-[#0F766E] via-[#10B981] to-[#0F766E] shadow-[0_0_12px_2px_rgba(16,185,129,0.55)]"
-                                />
                               )}
                             </>
                           );
@@ -1237,8 +1066,8 @@ export function App() {
             </section>
 
             <Suspense fallback={null}>
-              <FeaturesSection t={t} lang={lang} />
               <ReceiptToLedgerSvgSection lang={lang} />
+              <FeaturesSection t={t} lang={lang} />
               <PricingSection
                 t={t}
                 lang={lang}
