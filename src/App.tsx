@@ -51,9 +51,9 @@ const ComingSoonPage = lazy(() =>
     default: m.ComingSoonPage,
   })),
 );
-const SavingsCalculatorSection = lazy(() =>
-  import('./components/SavingsCalculatorSection').then((m) => ({
-    default: m.SavingsCalculatorSection,
+const ReceiptToLedgerSvgSection = lazy(() =>
+  import('./components/ReceiptToLedgerSvgSection').then((m) => ({
+    default: m.ReceiptToLedgerSvgSection,
   })),
 );
 const SupportFaqSection = lazy(() =>
@@ -1238,7 +1238,7 @@ export function App() {
 
             <Suspense fallback={null}>
               <FeaturesSection t={t} lang={lang} />
-              <SavingsCalculatorSection lang={lang} />
+              <ReceiptToLedgerSvgSection lang={lang} />
               <PricingSection
                 t={t}
                 lang={lang}
