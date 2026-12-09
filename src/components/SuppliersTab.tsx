@@ -460,6 +460,7 @@ export function SuppliersTab({
           totalQty: number;
           totalSpent: number;
           history: ItemPriceEntry[];
+          _fromAlias?: boolean;
         }
       >();
 
@@ -499,6 +500,28 @@ export function SuppliersTab({
           let cleanedSku = rawItemCode
             ? rawItemCode.toUpperCase().replace(/[^A-Z0-9]/g, '')
             : '';
+          const coreMatchScore = (nameA: string, nameB: string): number => {
+            const packA = extractPackSizeToken(nameA);
+            const packB = extractPackSizeToken(nameB);
+            if (packA && packB && packA !== packB) return 0;
+            const stripPack = (toks: string[]) =>
+              toks.filter(
+                (t) =>
+                  !/^\d+[X×]\d+/.test(t) &&
+                  !/^\d+(?:\.\d+)?(?:ML|L|G|KG|OZ|LB|PK|CT|PCS)$/.test(t),
+              );
+            const coreA = stripPack(tokenizeProductName(nameA));
+            const coreB = stripPack(tokenizeProductName(nameB));
+            if (coreA.length === 0 || coreB.length === 0) return 0;
+            const setB = new Set(coreB);
+            let overlap = 0;
+            for (const t of coreA) {
+              if (setB.has(t)) overlap += 1;
+            }
+            return (2 * overlap) / (coreA.length + coreB.length);
+          };
+          const origCleanedSku = cleanedSku;
+          let wasAliased = false;
           const isPlaceholderSku =
             !cleanedSku ||
             cleanedSku === 'NA' ||
@@ -521,30 +544,13 @@ export function SuppliersTab({
               const existingAliased = itemMap.get(`code:${aliasedClean}`);
               if (!existingAliased) {
                 cleanedSku = aliasedClean;
+                wasAliased = true;
               } else {
                 const existingName =
                   existingAliased.nameEn || existingAliased.nameZh || '';
-                const stripPack = (toks: string[]) =>
-                  toks.filter(
-                    (t) =>
-                      !/^\d+[X×]\d+/.test(t) &&
-                      !/^\d+(?:\.\d+)?(?:ML|L|G|KG|OZ|LB|PK|CT|PCS)$/.test(t),
-                  );
-                const coreA = stripPack(
-                  tokenizeProductName(it.nameEn || it.nameZh),
-                );
-                const coreB = stripPack(tokenizeProductName(existingName));
-                const setB = new Set(coreB);
-                let overlap = 0;
-                for (const t of coreA) {
-                  if (setB.has(t)) overlap += 1;
-                }
-                const coreSim =
-                  coreA.length > 0 && coreB.length > 0
-                    ? (2 * overlap) / (coreA.length + coreB.length)
-                    : 0;
-                if (coreSim >= 0.75) {
+                if (coreMatchScore(it.nameEn || it.nameZh, existingName) >= 0.75) {
                   cleanedSku = aliasedClean;
+                  wasAliased = true;
                 }
               }
             }
@@ -555,6 +561,19 @@ export function SuppliersTab({
               ? `name:${fallbackNameKey}`
               : '';
           if (!itemKey) return;
+
+          // If an earlier item was placed into this bucket via skuAliases,
+          // do not merge a different product (coreMatchScore < 0.75) into it.
+          const existingDirect = itemMap.get(itemKey);
+          if (existingDirect && existingDirect._fromAlias) {
+            const existingName =
+              existingDirect.nameEn || existingDirect.nameZh || '';
+            if (coreMatchScore(it.nameEn || it.nameZh, existingName) < 0.75) {
+              itemKey = fallbackNameKey
+                ? `name:${fallbackNameKey}`
+                : `${itemKey}:${origCleanedSku || 'unaliased'}`;
+            }
+          }
 
           if (!itemMap.has(itemKey)) {
             const rawDisplayName = String(it.nameEn || it.nameZh || '').trim();
@@ -571,45 +590,29 @@ export function SuppliersTab({
                   cleanedSku.startsWith(candSku) ||
                   cleanedSku.endsWith(candSku);
                 if (!isPartial) return;
+                const existingName =
+                  existingGroup.nameEn || existingGroup.nameZh || '';
                 const sim = computeNameTokenSimilarity(
                   rawDisplayName,
-                  existingGroup.nameEn || existingGroup.nameZh || '',
+                  existingName,
                 );
-                if (sim >= 0.8 && sim > bestSim) {
+                const coreSim = coreMatchScore(rawDisplayName, existingName);
+                if (sim >= 0.8 && coreSim >= 0.75 && sim > bestSim) {
                   bestSim = sim;
                   matchedKey = existingKey;
                 }
               });
             } else if (rawDisplayName) {
-              const coreMatchScore = (nameA: string, nameB: string): number => {
-                const packA = extractPackSizeToken(nameA);
-                const packB = extractPackSizeToken(nameB);
-                if (packA && packB && packA !== packB) return 0;
-                const stripPack = (toks: string[]) =>
-                  toks.filter(
-                    (t) =>
-                      !/^\d+[X×]\d+/.test(t) &&
-                      !/^\d+(?:\.\d+)?(?:ML|L|G|KG|OZ|LB|PK|CT|PCS)$/.test(t),
-                  );
-                const coreA = stripPack(tokenizeProductName(nameA));
-                const coreB = stripPack(tokenizeProductName(nameB));
-                if (coreA.length === 0 || coreB.length === 0) return 0;
-                const setB = new Set(coreB);
-                let overlap = 0;
-                for (const t of coreA) {
-                  if (setB.has(t)) overlap += 1;
-                }
-                return (2 * overlap) / (coreA.length + coreB.length);
-              };
               let bestSim = 0;
               itemMap.forEach((existingGroup, existingKey) => {
                 const existingName =
                   existingGroup.nameEn || existingGroup.nameZh || '';
+                const coreSim = coreMatchScore(rawDisplayName, existingName);
                 const sim = Math.max(
                   computeNameTokenSimilarity(rawDisplayName, existingName),
-                  coreMatchScore(rawDisplayName, existingName),
+                  coreSim,
                 );
-                if (sim >= 0.88 && sim > bestSim) {
+                if (sim >= 0.88 && coreSim >= 0.75 && sim > bestSim) {
                   bestSim = sim;
                   matchedKey = existingKey;
                 }
@@ -642,6 +645,7 @@ export function SuppliersTab({
               totalQty: 0,
               totalSpent: 0,
               history: [],
+              _fromAlias: wasAliased,
             };
             itemMap.set(itemKey, group);
           }
