@@ -51,9 +51,9 @@ const ComingSoonPage = lazy(() =>
     default: m.ComingSoonPage,
   })),
 );
-const InvoiceComparisonSlider = lazy(() =>
-  import('./components/InvoiceComparisonSlider').then((m) => ({
-    default: m.InvoiceComparisonSlider,
+const SavingsCalculatorSection = lazy(() =>
+  import('./components/SavingsCalculatorSection').then((m) => ({
+    default: m.SavingsCalculatorSection,
   })),
 );
 const SupportFaqSection = lazy(() =>
@@ -1237,8 +1237,8 @@ export function App() {
             </section>
 
             <Suspense fallback={null}>
-              <InvoiceComparisonSlider lang={lang} />
               <FeaturesSection t={t} lang={lang} />
+              <SavingsCalculatorSection lang={lang} />
               <PricingSection
                 t={t}
                 lang={lang}
