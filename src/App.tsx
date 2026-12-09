@@ -101,6 +101,62 @@ const HERO_PHRASES_ZH = [
   { text: '通过 WhatsApp 一键向供应商补货。', colorClass: 'text-[#0F766E]' },
 ] as const;
 
+function renderMorphPhrase(text: string, animClass: string | null) {
+  const tokens = text.split(/(\s+)/);
+  let charOffset = 0;
+
+  return tokens.map((token, tokenIdx) => {
+    if (/^\s+$/.test(token)) {
+      charOffset += 1;
+      return ' ';
+    }
+
+    const isAsciiWord = /^[\x00-\x7F]+$/.test(token);
+    const chars = Array.from(token);
+    const startOffset = charOffset;
+    charOffset += chars.length;
+
+    if (!isAsciiWord) {
+      return chars.map((char, cIdx) => (
+        <span
+          key={`${tokenIdx}-${cIdx}`}
+          aria-hidden="true"
+          className={animClass || undefined}
+          style={
+            animClass
+              ? { animationDelay: `${(startOffset + cIdx) * 12}ms` }
+              : undefined
+          }
+        >
+          {char}
+        </span>
+      ));
+    }
+
+    return (
+      <span
+        key={`w-${tokenIdx}`}
+        className="inline-block whitespace-nowrap"
+      >
+        {chars.map((char, cIdx) => (
+          <span
+            key={cIdx}
+            aria-hidden="true"
+            className={animClass || undefined}
+            style={
+              animClass
+                ? { animationDelay: `${(startOffset + cIdx) * 12}ms` }
+                : undefined
+            }
+          >
+            {char}
+          </span>
+        ))}
+      </span>
+    );
+  });
+}
+
 export function App() {
   const searchParams =
     typeof window !== 'undefined'
@@ -176,7 +232,10 @@ export function App() {
     () => !readCachedStoreProfile()?.storeName,
   );
   const [showDashboard, setShowDashboard] = useState(false);
-  const [phraseIndex, setPhraseIndex] = useState(0);
+  const [phraseState, setPhraseState] = useState<{
+    current: number;
+    prev: number | null;
+  }>({ current: 0, prev: null });
   const pendingPortalVisibilityCleanupRef = useRef<(() => void) | null>(null);
 
   const openPortalSafely = useCallback(() => {
@@ -483,7 +542,10 @@ export function App() {
     const startTimer = () => {
       if (timerId !== null || document.visibilityState !== 'visible') return;
       timerId = window.setInterval(() => {
-        setPhraseIndex((prev) => (prev + 1) % HERO_PHRASES_EN.length);
+        setPhraseState((s) => ({
+          current: (s.current + 1) % HERO_PHRASES_EN.length,
+          prev: s.current,
+        }));
       }, 3200);
     };
     const stopTimer = () => {
@@ -946,90 +1008,54 @@ export function App() {
                           ? '轻松拍下供应商发票。'
                           : 'Snap Your Supplier Invoices.'}
                       </span>
-                      <span className="mt-1 grid min-h-[124px] animate-hero-line-2 sm:min-h-[148px] lg:min-h-[184px]">
+                      <span className="relative mt-1 block min-h-[124px] animate-hero-line-2 sm:min-h-[148px] lg:min-h-[184px]">
                         {(() => {
                           const phrases =
                             lang === 'zh' ? HERO_PHRASES_ZH : HERO_PHRASES_EN;
                           const activePhrase =
-                            phrases[phraseIndex % phrases.length];
-                          const tokens = activePhrase.text.split(/(\s+)/);
-                          let charOffset = 0;
+                            phrases[phraseState.current % phrases.length];
+                          const prevPhrase =
+                            phraseState.prev !== null
+                              ? phrases[phraseState.prev % phrases.length]
+                              : null;
 
                           return (
                             <>
-                              {phrases.map((phrase) => (
+                              <span className="grid">
+                                {phrases.map((phrase) => (
+                                  <span
+                                    key={phrase.text}
+                                    aria-hidden="true"
+                                    className="invisible col-start-1 row-start-1 select-none"
+                                  >
+                                    {phrase.text}
+                                  </span>
+                                ))}
                                 <span
-                                  key={phrase.text}
-                                  aria-hidden="true"
-                                  className="invisible col-start-1 row-start-1 select-none"
+                                  key={`cur-${lang}-${phraseState.current}`}
+                                  aria-label={activePhrase.text}
+                                  className={`relative col-start-1 row-start-1 ${activePhrase.colorClass}`}
                                 >
-                                  {phrase.text}
+                                  {renderMorphPhrase(
+                                    activePhrase.text,
+                                    phraseState.prev !== null
+                                      ? 'animate-char-morph-in'
+                                      : null,
+                                  )}
                                 </span>
-                              ))}
-                              <span
-                                key={`${lang}-${phraseIndex}`}
-                                aria-label={activePhrase.text}
-                                className={`col-start-1 row-start-1 ${activePhrase.colorClass}`}
-                              >
-                                {tokens.map((token, tokenIdx) => {
-                                  if (/^\s+$/.test(token)) {
-                                    const spaceDelay = charOffset * 22;
-                                    charOffset += 1;
-                                    return (
-                                      <span
-                                        key={`sp-${tokenIdx}`}
-                                        aria-hidden="true"
-                                        className="animate-char-swap"
-                                        style={{
-                                          animationDelay: `${spaceDelay}ms`,
-                                        }}
-                                      >
-                                        {' '}
-                                      </span>
-                                    );
-                                  }
-
-                                  const isAsciiWord = /^[\x00-\x7F]+$/.test(token);
-                                  const chars = Array.from(token);
-                                  const startOffset = charOffset;
-                                  charOffset += chars.length;
-
-                                  if (!isAsciiWord) {
-                                    return chars.map((char, cIdx) => (
-                                      <span
-                                        key={`${tokenIdx}-${cIdx}`}
-                                        aria-hidden="true"
-                                        className="animate-char-swap"
-                                        style={{
-                                          animationDelay: `${(startOffset + cIdx) * 22}ms`,
-                                        }}
-                                      >
-                                        {char}
-                                      </span>
-                                    ));
-                                  }
-
-                                  return (
-                                    <span
-                                      key={`w-${tokenIdx}`}
-                                      className="inline-block whitespace-nowrap"
-                                    >
-                                      {chars.map((char, cIdx) => (
-                                        <span
-                                          key={cIdx}
-                                          aria-hidden="true"
-                                          className="animate-char-swap"
-                                          style={{
-                                            animationDelay: `${(startOffset + cIdx) * 22}ms`,
-                                          }}
-                                        >
-                                          {char === ' ' ? '\u00A0' : char}
-                                        </span>
-                                      ))}
-                                    </span>
-                                  );
-                                })}
                               </span>
+                              {prevPhrase && (
+                                <span
+                                  key={`prev-${lang}-${phraseState.current}-${phraseState.prev}`}
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute inset-0 select-none ${prevPhrase.colorClass}`}
+                                >
+                                  {renderMorphPhrase(
+                                    prevPhrase.text,
+                                    'animate-char-morph-out',
+                                  )}
+                                </span>
+                              )}
                             </>
                           );
                         })()}
