@@ -34,6 +34,7 @@ export interface LedgerInvoiceRecord {
   invoiceDate?: string | null;
   createdAt?: unknown;
   createdAtMs?: number;
+  scannedAt?: unknown;
   currency?: string | null;
   total?: number | null;
   subtotal?: number | null;
@@ -41,6 +42,7 @@ export interface LedgerInvoiceRecord {
   items?: LedgerLineItem[];
   isDuplicate?: boolean;
   duplicateDismissed?: boolean;
+  notDuplicate?: boolean;
   deleted?: boolean;
   isDeleted?: boolean;
   deletedAt?: unknown;

@@ -950,7 +950,7 @@ function hydrateSummaryReceiptRecord(
           : null,
       priceHikeDismissed: Boolean(data.priceHikeDismissed),
       priceCheckDismissed: Boolean(data.priceCheckDismissed),
-      duplicateDismissed: Boolean(data.duplicateDismissed),
+      duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
       ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
         ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
         : {}),
@@ -3034,7 +3034,7 @@ export async function fetchStoreDashboardData(
             : null,
         priceHikeDismissed: Boolean(data.priceHikeDismissed),
         priceCheckDismissed: Boolean(data.priceCheckDismissed),
-        duplicateDismissed: Boolean(data.duplicateDismissed),
+        duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
         ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
           ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
           : {}),
@@ -5862,7 +5862,7 @@ export function subscribeToStoreReceipts(
               : null,
           priceHikeDismissed: Boolean(data.priceHikeDismissed),
           priceCheckDismissed: Boolean(data.priceCheckDismissed),
-          duplicateDismissed: Boolean(data.duplicateDismissed),
+          duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
           ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
             ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
             : {}),

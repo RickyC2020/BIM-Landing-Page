@@ -46,26 +46,38 @@ export function normalizeDuplicateInvoiceDate(inv: LedgerInvoiceRecord): string 
   ).padStart(2, '0')}`;
 }
 
+function isDuplicateDismissed(inv: LedgerInvoiceRecord): boolean {
+  return inv.duplicateDismissed === true || inv.notDuplicate === true;
+}
+
 function getChronoTimestampMs(inv: LedgerInvoiceRecord): number {
   if (typeof inv.createdAtMs === 'number' && Number.isFinite(inv.createdAtMs) && inv.createdAtMs > 0) {
     return inv.createdAtMs;
   }
-  const created = inv.createdAt as { toDate?: () => Date; seconds?: number; _seconds?: number } | number | string | null | undefined;
-  if (created && typeof created === 'object') {
-    if (typeof created.toDate === 'function') {
-      const d = created.toDate();
-      if (d instanceof Date && Number.isFinite(d.getTime())) return d.getTime();
+  const parseAny = (val: unknown): number => {
+    if (!val) return 0;
+    if (typeof val === 'object') {
+      const obj = val as { toDate?: () => Date; seconds?: number; _seconds?: number };
+      if (typeof obj.toDate === 'function') {
+        const d = obj.toDate();
+        if (d instanceof Date && Number.isFinite(d.getTime())) return d.getTime();
+      }
+      const secs = typeof obj.seconds === 'number' ? obj.seconds : obj._seconds;
+      if (typeof secs === 'number' && Number.isFinite(secs) && secs > 0) return secs * 1000;
     }
-    const secs = typeof created.seconds === 'number' ? created.seconds : created._seconds;
-    if (typeof secs === 'number' && Number.isFinite(secs) && secs > 0) return secs * 1000;
-  }
-  if (typeof created === 'number' && Number.isFinite(created) && created > 0) {
-    return created < 1e11 ? created * 1000 : created;
-  }
-  if (typeof created === 'string' && created.trim() && created.trim() !== '—') {
-    const ms = Date.parse(created.trim());
-    if (Number.isFinite(ms) && ms > 0) return ms;
-  }
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return val < 1e11 ? val * 1000 : val;
+    }
+    if (typeof val === 'string' && val.trim() && val.trim() !== '—') {
+      const ms = Date.parse(val.trim());
+      if (Number.isFinite(ms) && ms > 0) return ms;
+    }
+    return 0;
+  };
+  const createdMs = parseAny(inv.createdAt);
+  if (createdMs > 0) return createdMs;
+  const scannedMs = parseAny(inv.scannedAt);
+  if (scannedMs > 0) return scannedMs;
   const dateRaw = String(inv.invoiceDate || inv.date || '').trim();
   if (dateRaw && dateRaw !== '—') {
     const ms = Date.parse(dateRaw);
@@ -94,7 +106,7 @@ export function getDuplicateInvoiceIds(invoices: LedgerInvoiceRecord[]): Set<str
   for (const inv of ordered) {
     if (!inv) continue;
     const id = String(inv.id || '').trim();
-    if (id && inv.isDuplicate === true && inv.duplicateDismissed !== true) {
+    if (id && inv.isDuplicate === true && !isDuplicateDismissed(inv)) {
       duplicateIds.add(id);
     }
 
@@ -111,7 +123,7 @@ export function getDuplicateInvoiceIds(invoices: LedgerInvoiceRecord[]): Set<str
     if (invKey) {
       const tier1Key = `${supKey}::${invKey}::${dateKey}`;
       if (seenTier1.has(tier1Key)) {
-        if (id && inv.duplicateDismissed !== true) {
+        if (id && !isDuplicateDismissed(inv)) {
           duplicateIds.add(id);
         }
       } else {
@@ -131,7 +143,7 @@ export function getDuplicateInvoiceIds(invoices: LedgerInvoiceRecord[]): Set<str
         (prior.itemCount === null || itemCount === null || prior.itemCount === itemCount),
     );
     if (matched) {
-      if (id && inv.duplicateDismissed !== true) {
+      if (id && !isDuplicateDismissed(inv)) {
         duplicateIds.add(id);
       }
     } else {

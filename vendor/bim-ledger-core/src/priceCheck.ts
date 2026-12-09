@@ -1,4 +1,5 @@
-import { getDuplicateInvoiceIds } from './duplicates';
+import { getDuplicateInvoiceIds, normalizeDuplicateSupplierKey } from './duplicates';
+import { toTimestamp } from './reorderForecast';
 import { LEDGER_RULES } from './rules';
 import type {
   ActiveCheckPriceItemAlert,
@@ -218,6 +219,7 @@ function normalizeOcrProductName(raw: string | undefined | null): string {
 function normKey(v: string | undefined | null): string {
   return String(v || '')
     .trim()
+    .replace(/\s+/g, ' ')
     .toLowerCase()
     .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
 }
@@ -736,7 +738,28 @@ function getCreatedAtMs(inv: LedgerInvoiceRecord): number {
   if (typeof inv.createdAtMs === 'number' && Number.isFinite(inv.createdAtMs) && inv.createdAtMs > 0) {
     return inv.createdAtMs;
   }
-  return parseDateMs(inv.createdAt);
+  const created = parseDateMs(inv.createdAt);
+  if (created > 0) return created;
+  return parseDateMs(inv.scannedAt);
+}
+
+function getInvoiceDayTs(inv: LedgerInvoiceRecord): number {
+  const dateTs = toTimestamp(getInvDate(inv));
+  if (dateTs > 0) return dateTs;
+  return toTimestamp(inv.createdAtMs ?? inv.createdAt ?? inv.scannedAt);
+}
+
+function compareInvoicesChronologically(
+  a: LedgerInvoiceRecord,
+  b: LedgerInvoiceRecord,
+): number {
+  const tsA = getInvoiceDayTs(a);
+  const tsB = getInvoiceDayTs(b);
+  if (tsA !== tsB) return tsA - tsB;
+  const cA = getCreatedAtMs(a);
+  const cB = getCreatedAtMs(b);
+  if (cA !== cB) return cA - cB;
+  return String(a.id || '').localeCompare(String(b.id || ''));
 }
 
 export function buildAllInvoicesPriceAlertMap(
@@ -747,9 +770,9 @@ export function buildAllInvoicesPriceAlertMap(
   const result = new Map<string, InvoicePriceAlertSummary>();
   if (!Array.isArray(allInvoices) || allInvoices.length === 0) return result;
 
-  const activeInvoices = allInvoices.filter(
-    (inv) => inv && !inv.deleted && !inv.isDeleted && !inv.deletedAt,
-  );
+  const activeInvoices = allInvoices
+    .filter((inv) => inv && !inv.deleted && !inv.isDeleted && !inv.deletedAt)
+    .sort(compareInvoicesChronologically);
   if (activeInvoices.length === 0) return result;
   const duplicateIds = getDuplicateInvoiceIds(activeInvoices);
 
@@ -763,16 +786,11 @@ export function buildAllInvoicesPriceAlertMap(
   }
 
   bySupplier.forEach((supInvoices, supKey) => {
-    const supSkuAliases = skuAliasesBySupplier?.get(supKey);
-    supInvoices.sort((a, b) => {
-      const tsA = parseDateMs(getInvDate(a) || a.createdAt);
-      const tsB = parseDateMs(getInvDate(b) || b.createdAt);
-      if (tsA !== tsB) return tsA - tsB;
-      const cA = getCreatedAtMs(a);
-      const cB = getCreatedAtMs(b);
-      if (cA !== cB) return cA - cB;
-      return String(a.id || '').localeCompare(String(b.id || ''));
-    });
+    const firstSupName = getInvSupplier(supInvoices[0]);
+    const supSkuAliases =
+      skuAliasesBySupplier?.get(supKey) ||
+      skuAliasesBySupplier?.get(normalizeDuplicateSupplierKey(firstSupName));
+    supInvoices.sort(compareInvoicesChronologically);
 
     const entriesByItem = new Map<
       string,
@@ -789,11 +807,16 @@ export function buildAllInvoicesPriceAlertMap(
 
     for (const inv of supInvoices) {
       const invId = String(inv.id || '').trim();
-      if (invId && duplicateIds.has(invId) && inv.duplicateDismissed !== true) {
+      const isUnresolvedDup =
+        Boolean(invId) &&
+        duplicateIds.has(invId) &&
+        inv.duplicateDismissed !== true &&
+        inv.notDuplicate !== true;
+      if (isUnresolvedDup) {
         continue;
       }
       const rawDate = getInvDate(inv);
-      const ts = parseDateMs(rawDate || inv.createdAt);
+      const ts = getInvoiceDayTs(inv);
       const createdAtMs = getCreatedAtMs(inv);
       const cleanDate = rawDate && rawDate !== '—' ? rawDate : '';
       const invItems = Array.isArray(inv.items) ? inv.items : [];
@@ -835,9 +858,14 @@ export function buildAllInvoicesPriceAlertMap(
 
     for (const inv of supInvoices) {
       const invId = String(inv.id || '').trim();
+      const isUnresolvedDup =
+        Boolean(invId) &&
+        duplicateIds.has(invId) &&
+        inv.duplicateDismissed !== true &&
+        inv.notDuplicate !== true;
       if (
         !invId ||
-        (duplicateIds.has(invId) && inv.duplicateDismissed !== true) ||
+        isUnresolvedDup ||
         (inv.priceHikeDismissed && inv.priceCheckDismissed) ||
         !Array.isArray(inv.items) ||
         inv.items.length === 0
@@ -872,7 +900,7 @@ export function buildAllInvoicesPriceAlertMap(
         const currName = getRawItemName(item);
         const nameKey = normalizeOcrProductName(currName);
         const skuEntries = skuKey ? entriesByItem.get(skuKey) : undefined;
-        const invTs = parseDateMs(getInvDate(inv) || inv.createdAt);
+        const invTs = getInvoiceDayTs(inv);
         const invCreatedAtMs = getCreatedAtMs(inv);
 
         const isPriorEntry = (e: {
@@ -1005,9 +1033,9 @@ export function evaluateLedgerAlerts(
 ): LedgerAlertsEvaluationResult {
   const { lang = 'en', skuAliasesBySupplier, activeIds } = options;
   const activeReceipts = Array.isArray(receipts)
-    ? receipts.filter(
-        (inv) => inv && !inv.deleted && !inv.isDeleted && !inv.deletedAt,
-      )
+    ? receipts
+        .filter((inv) => inv && !inv.deleted && !inv.isDeleted && !inv.deletedAt)
+        .sort(compareInvoicesChronologically)
     : [];
 
   const duplicateIds = getDuplicateInvoiceIds(activeReceipts);
@@ -1021,7 +1049,10 @@ export function evaluateLedgerAlerts(
   for (const inv of activeReceipts) {
     const id = String(inv.id || '').trim();
     if (!id) continue;
-    const isDuplicate = duplicateIds.has(id) && inv.duplicateDismissed !== true;
+    const isDuplicate =
+      duplicateIds.has(id) &&
+      inv.duplicateDismissed !== true &&
+      inv.notDuplicate !== true;
     const summary = isDuplicate ? null : (alertsByReceiptId.get(id) ?? null);
     rowAlertsById.set(id, {
       id,
