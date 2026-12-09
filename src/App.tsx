@@ -1050,19 +1050,32 @@ export function App() {
                             ? openPortalSafely()
                             : handleOpenEarlyAccess('register')
                         }
-                        className="group inline-flex max-w-full items-center justify-center gap-2.5 rounded-xl bg-[#2B5876] px-6 py-3.5 text-[15px] font-semibold tracking-[-0.01em] text-white shadow-md shadow-[#2B5876]/20 transition-all duration-[180ms] ease-out hover:-translate-y-[1px] hover:bg-[#234861] hover:shadow-lg hover:shadow-[#2B5876]/25 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2B5876] sm:px-7 sm:py-4 sm:text-base cursor-pointer motion-reduce:transform-none motion-reduce:transition-none"
-                      >
-                        <LayoutDashboard className="h-4 w-4 shrink-0 opacity-90" />
-                        <span className="truncate max-w-[210px] sm:max-w-[320px]">
-                          {authUser && storeName.trim()
+                        aria-label={
+                          authUser
                             ? lang === 'zh'
-                              ? `进入 ${storeName.trim()} 管理后台`
-                              : `Open ${storeName.trim()} Portal`
+                              ? storeName.trim()
+                                ? `打开 ${storeName.trim()} 门户`
+                                : '打开门户'
+                              : storeName.trim()
+                                ? `Open ${storeName.trim()} Portal`
+                                : 'Open Portal'
                             : lang === 'zh'
-                              ? '打开网页端后台'
+                              ? '打开网页门户'
+                              : 'Open Web Portal'
+                        }
+                        className="group inline-flex max-w-full items-center justify-center gap-2.5 rounded-full border border-slate-300 bg-white px-6 py-3 text-[15px] font-semibold tracking-[-0.01em] text-slate-800 shadow-sm transition-all duration-[180ms] ease-out hover:-translate-y-[1px] hover:border-[#0F766E] hover:shadow-md active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:px-7 sm:py-3.5 sm:text-base cursor-pointer motion-reduce:transform-none motion-reduce:transition-none"
+                      >
+                        <LayoutDashboard className="h-4 w-4 shrink-0 text-[#0F766E]" />
+                        <span>
+                          {authUser
+                            ? lang === 'zh'
+                              ? '打开门户'
+                              : 'Open Portal'
+                            : lang === 'zh'
+                              ? '打开网页门户'
                               : 'Open Web Portal'}
                         </span>
-                        <ArrowRight className="h-4 w-4 shrink-0 transition-transform duration-[180ms] ease-out group-hover:translate-x-1 motion-reduce:transform-none motion-reduce:transition-none" />
+                        <ArrowRight className="h-4 w-4 shrink-0 text-slate-600 transition-transform duration-[180ms] ease-out group-hover:translate-x-1 group-hover:text-[#0F766E] motion-reduce:transform-none motion-reduce:transition-none" />
                       </button>
 
                       <p className="mt-3.5 flex flex-wrap items-center gap-2 text-xs font-medium text-[#64748B]">
