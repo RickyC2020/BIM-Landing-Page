@@ -135,6 +135,17 @@
   }
 }
 
+@keyframes charSwapIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 0.45em, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .animate-hero-line-1 {
   animation: heroLineReveal 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -145,6 +156,12 @@
 
 .animate-phrase-swap {
   animation: phraseSwapIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-char-swap {
+  display: inline-block;
+  animation: charSwapIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 @keyframes hero-float-ipad {
@@ -187,7 +204,8 @@
   .animate-auth-mode,
   .animate-hero-line-1,
   .animate-hero-line-2,
-  .animate-phrase-swap {
+  .animate-phrase-swap,
+  .animate-char-swap {
     animation: none !important;
   }
 }

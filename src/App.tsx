@@ -88,15 +88,17 @@ const StandaloneImageViewer = lazy(() =>
 );
 
 const HERO_PHRASES_EN = [
-  'Bills & Price Changes.',
-  'Supplier Price Hikes.',
-  'Due Dates & Restocks.',
+  { text: 'Supplier Invoices', colorClass: 'text-[#2B6CB0]' },
+  { text: 'Price Hikes', colorClass: 'text-[#C2410C]' },
+  { text: 'Due Dates', colorClass: 'text-[#B45309]' },
+  { text: 'Restocks', colorClass: 'text-[#15803D]' },
 ] as const;
 
 const HERO_PHRASES_ZH = [
-  '账单与价格波动。',
-  '供应商暗中涨价。',
-  '到期日与补货计划。',
+  { text: '供应商发票', colorClass: 'text-[#2B6CB0]' },
+  { text: '价格上涨', colorClass: 'text-[#C2410C]' },
+  { text: '付款到期日', colorClass: 'text-[#B45309]' },
+  { text: '补货提醒', colorClass: 'text-[#15803D]' },
 ] as const;
 
 export function App() {
@@ -948,27 +950,45 @@ export function App() {
                         <span>
                           {lang === 'zh' ? '全面掌控 ' : 'Stay on Top of '}
                         </span>
-                        <span className="inline-grid align-bottom">
-                          {(lang === 'zh' ? HERO_PHRASES_ZH : HERO_PHRASES_EN).map(
-                            (phrase) => (
+                        {(() => {
+                          const phrases =
+                            lang === 'zh' ? HERO_PHRASES_ZH : HERO_PHRASES_EN;
+                          const activePhrase =
+                            phrases[phraseIndex % phrases.length];
+                          return (
+                            <span className="inline-grid align-bottom">
+                              {phrases.map((phrase) => (
+                                <span
+                                  key={phrase.text}
+                                  aria-hidden="true"
+                                  className="invisible col-start-1 row-start-1 select-none whitespace-nowrap"
+                                >
+                                  {phrase.text}
+                                </span>
+                              ))}
                               <span
-                                key={phrase}
-                                aria-hidden="true"
-                                className="invisible col-start-1 row-start-1 select-none"
+                                key={`${lang}-${phraseIndex}`}
+                                aria-label={activePhrase.text}
+                                className={`col-start-1 row-start-1 whitespace-nowrap ${activePhrase.colorClass}`}
                               >
-                                {phrase}
+                                {Array.from(activePhrase.text).map(
+                                  (char, idx) => (
+                                    <span
+                                      key={idx}
+                                      aria-hidden="true"
+                                      className="animate-char-swap"
+                                      style={{
+                                        animationDelay: `${idx * 25}ms`,
+                                      }}
+                                    >
+                                      {char === ' ' ? '\u00A0' : char}
+                                    </span>
+                                  ),
+                                )}
                               </span>
-                            ),
-                          )}
-                          <span
-                            key={`${lang}-${phraseIndex}`}
-                            className="col-start-1 row-start-1 text-[#2B5876] animate-phrase-swap"
-                          >
-                            {(lang === 'zh' ? HERO_PHRASES_ZH : HERO_PHRASES_EN)[
-                              phraseIndex
-                            ]}
-                          </span>
-                        </span>
+                            </span>
+                          );
+                        })()}
                       </span>
                     </h1>
 
