@@ -31,12 +31,6 @@ const bentoCopy = {
       fileName: 'INV-2026-412.pdf',
       badge: 'Auto Scan',
       summary: '12 line items extracted · Tax & totals verified',
-      rows: [
-        { label: 'Supplier', value: 'Blue Mountain Wholesale Ltd.', badge: null },
-        { label: 'Item SKU', value: 'Sparkling Spring Water 500ml (24pk)', badge: null },
-        { label: 'Unit Cost', value: 'J$1,850.00', badge: '▲ +5.8%' },
-        { label: 'Due Date', value: 'Net 14 · Due in 14d', badge: null },
-      ],
     },
     priceCard: {
       item: 'Sparkling Spring Water 500ml (24pk)',
@@ -104,12 +98,6 @@ const bentoCopy = {
       fileName: 'INV-2026-412.pdf',
       badge: '自动扫描',
       summary: '已识别 12 项商品明细 · 税额与总额已核验',
-      rows: [
-        { label: '供应商', value: '蓝山批发有限公司', badge: null },
-        { label: '商品 SKU', value: '气泡山泉水 500ml (24瓶装)', badge: null },
-        { label: '单价', value: 'J$1,850.00', badge: '▲ +5.8%' },
-        { label: '到期日', value: '14天账期 · 14天后到期', badge: null },
-      ],
     },
     priceCard: {
       item: '气泡山泉水 500ml (24瓶装)',
@@ -175,7 +163,7 @@ const bentoCopy = {
 } as const;
 
 export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
-  const { ref, isVisible } = useScrollReveal<HTMLDivElement>(0.2);
+  const { ref, isVisible } = useScrollReveal<HTMLDivElement>(0.15);
   const [showAnnualImpact, setShowAnnualImpact] = useState(true);
   const [showWhatsappBubble, setShowWhatsappBubble] = useState(true);
   const [billFilter, setBillFilter] = useState<BillFilter>('all');
@@ -242,14 +230,8 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
                     {scanItem.description}
                   </p>
 
-                  <div
-                    className={`mt-4 origin-center rounded-xl border p-3 motion-safe:transition-all motion-safe:duration-500 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${
-                      isVisible
-                        ? 'rotate-0 border-[#E2E8F0] bg-[#F8FAFC] shadow-2xs'
-                        : '-rotate-4 border-[#FDE68A] bg-[#FFFBEB] shadow-md'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 pb-2">
+                  <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <FileText className="h-4 w-4 shrink-0 text-[#3B6E9C]" />
                         <span className="truncate font-mono text-xs font-bold text-[#0F172A]">
@@ -261,35 +243,9 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
                         {c.scanCard.badge}
                       </span>
                     </div>
-                    <div className="mt-2.5 space-y-1.5">
-                      {c.scanCard.rows.map((row, rowIdx) => (
-                        <div
-                          key={row.label}
-                          style={{
-                            transitionDelay: isVisible ? `${(rowIdx + 1) * 60}ms` : '0ms',
-                          }}
-                          className={`flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-[11px] motion-safe:transition-all motion-safe:duration-[420ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:translate-y-0 motion-reduce:opacity-100 motion-reduce:transition-none ${
-                            isVisible
-                              ? 'translate-y-0 opacity-100'
-                              : 'translate-y-2 opacity-0'
-                          }`}
-                        >
-                          <span className="shrink-0 font-medium text-[#64748B]">
-                            {row.label}
-                          </span>
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate font-semibold text-[#0F172A]">
-                              {row.value}
-                            </span>
-                            {row.badge && (
-                              <span className="shrink-0 rounded bg-[#FFF7ED] px-1 py-0.5 font-mono text-[9.5px] font-extrabold text-[#C2410C] ring-1 ring-[#FDBA74]">
-                                {row.badge}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    <p className="mt-1.5 text-xs font-medium text-[#475569]">
+                      {c.scanCard.summary}
+                    </p>
                   </div>
                 </div>
                 <ul className="mt-5 flex flex-wrap gap-2 border-t border-[#E2E8F0] pt-4">

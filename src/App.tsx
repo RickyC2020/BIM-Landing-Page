@@ -87,37 +87,100 @@ const StandaloneImageViewer = lazy(() =>
   })),
 );
 
-const HERO_PHRASES_EN = [
-  { text: 'Stay on Top of Due Dates & Restocks.', colorClass: 'text-[#2B6CB0]' },
-  { text: 'Catch Hidden Supplier Price Hikes.', colorClass: 'text-[#C2410C]' },
-  { text: 'Sync Every Item Across iPhone & Web.', colorClass: 'text-[#15803D]' },
-  { text: 'Reorder Stock in One Tap on WhatsApp.', colorClass: 'text-[#0F766E]' },
-] as const;
+interface HeroPhraseConfig {
+  prefix: string;
+  highlight: string;
+  suffix: string;
+  colorClass: string;
+  markerColor: string;
+}
 
-const HERO_PHRASES_ZH = [
-  { text: '随时掌握付款到期日与补货时机。', colorClass: 'text-[#2B6CB0]' },
-  { text: '即时发现隐蔽的供应商涨价。', colorClass: 'text-[#C2410C]' },
-  { text: 'iPhone 与网页端实时同步每项明细。', colorClass: 'text-[#15803D]' },
-  { text: '通过 WhatsApp 一键向供应商补货。', colorClass: 'text-[#0F766E]' },
-] as const;
+const HERO_PHRASES_EN: readonly HeroPhraseConfig[] = [
+  {
+    prefix: 'Stay on Top of ',
+    highlight: 'Due Dates & Restocks',
+    suffix: '.',
+    colorClass: 'text-[#2B6CB0]',
+    markerColor: '#DBEAFE',
+  },
+  {
+    prefix: 'Catch Hidden ',
+    highlight: 'Supplier Price Hikes',
+    suffix: '.',
+    colorClass: 'text-[#C2410C]',
+    markerColor: '#FEF3C7',
+  },
+  {
+    prefix: 'Sync Every Item Across ',
+    highlight: 'iPhone & Web',
+    suffix: '.',
+    colorClass: 'text-[#15803D]',
+    markerColor: '#DCFCE7',
+  },
+  {
+    prefix: 'Reorder Stock in One Tap on ',
+    highlight: 'WhatsApp',
+    suffix: '.',
+    colorClass: 'text-[#0F766E]',
+    markerColor: '#CCFBF1',
+  },
+];
 
-function renderSplitFlapPhrase(
-  text: string,
-  animClass: 'animate-split-flap-in' | 'animate-split-flap-out' | null,
+const HERO_PHRASES_ZH: readonly HeroPhraseConfig[] = [
+  {
+    prefix: '随时掌握',
+    highlight: '付款到期日与补货时机',
+    suffix: '。',
+    colorClass: 'text-[#2B6CB0]',
+    markerColor: '#DBEAFE',
+  },
+  {
+    prefix: '即时发现隐蔽的',
+    highlight: '供应商涨价',
+    suffix: '。',
+    colorClass: 'text-[#C2410C]',
+    markerColor: '#FEF3C7',
+  },
+  {
+    prefix: '',
+    highlight: 'iPhone 与网页端',
+    suffix: '实时同步每项明细。',
+    colorClass: 'text-[#15803D]',
+    markerColor: '#DCFCE7',
+  },
+  {
+    prefix: '通过 ',
+    highlight: 'WhatsApp',
+    suffix: ' 一键向供应商补货。',
+    colorClass: 'text-[#0F766E]',
+    markerColor: '#CCFBF1',
+  },
+];
+
+function renderChoreographedPhrase(
+  phrase: HeroPhraseConfig,
+  options: { animateFlap: boolean; showMarker: boolean },
 ) {
-  const tokens = text.split(/(\s+)/);
+  const fullText = `${phrase.prefix}${phrase.highlight}${phrase.suffix}`;
+  const totalChars = Math.max(1, Array.from(fullText).length - 1);
+  const hlStart = Array.from(phrase.prefix).length;
+  const hlEnd = hlStart + Array.from(phrase.highlight).length;
+
+  const segments: Array<{ text: string; isHighlight: boolean }> = [];
+  if (phrase.prefix) segments.push({ text: phrase.prefix, isHighlight: false });
+  if (phrase.highlight) segments.push({ text: phrase.highlight, isHighlight: true });
+  if (phrase.suffix) segments.push({ text: phrase.suffix, isHighlight: false });
+
   let charOffset = 0;
 
   const renderCharSlot = (char: string, key: string | number, charIdx: number) => {
-    const delayMs =
-      animClass === 'animate-split-flap-in'
-        ? charIdx * 18 + 60
-        : charIdx * 18;
+    // Sync split-flap timing with the 650ms optical scanner beam sweep
+    const delayMs = Math.round((charIdx / totalChars) * 520);
     return (
       <span key={key} aria-hidden="true" className="split-flap-slot">
         <span
-          className={animClass || undefined}
-          style={animClass ? { animationDelay: `${delayMs}ms` } : undefined}
+          className={options.animateFlap ? 'animate-split-flap-in' : undefined}
+          style={options.animateFlap ? { animationDelay: `${delayMs}ms` } : undefined}
         >
           {char}
         </span>
@@ -125,30 +188,86 @@ function renderSplitFlapPhrase(
     );
   };
 
-  return tokens.map((token, tokenIdx) => {
-    if (/^\s+$/.test(token)) {
-      charOffset += 1;
-      return ' ';
-    }
+  return segments.map((seg, segIdx) => {
+    const tokens = seg.text.split(/(\s+)/);
+    return tokens.map((token, tokenIdx) => {
+      if (!token) return null;
+      if (/^\s+$/.test(token)) {
+        charOffset += 1;
+        return ' ';
+      }
 
-    const isAsciiWord = /^[\x00-\x7F]+$/.test(token);
-    const chars = Array.from(token);
-    const startOffset = charOffset;
-    charOffset += chars.length;
+      const isAsciiWord = /^[\x00-\x7F]+$/.test(token);
+      const chars = Array.from(token);
+      const startOffset = charOffset;
+      charOffset += chars.length;
 
-    if (!isAsciiWord) {
-      return chars.map((char, cIdx) =>
-        renderCharSlot(char, `${tokenIdx}-${cIdx}`, startOffset + cIdx),
+      const markerProgress =
+        seg.isHighlight && hlEnd > hlStart
+          ? Math.max(0, (startOffset - hlStart) / (hlEnd - hlStart))
+          : 0;
+      const markerDelayMs = Math.round(650 + markerProgress * 140);
+
+      if (!isAsciiWord) {
+        if (seg.isHighlight) {
+          return (
+            <span
+              key={`zh-hl-${segIdx}-${tokenIdx}`}
+              className="relative z-10 inline-block"
+            >
+              {options.showMarker && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-[0.08em] -z-10 h-[0.34em] origin-left rounded-[4px] animate-marker-draw"
+                  style={{
+                    backgroundColor: phrase.markerColor,
+                    animationDelay: `${markerDelayMs}ms`,
+                  }}
+                />
+              )}
+              {chars.map((char, cIdx) =>
+                renderCharSlot(
+                  char,
+                  `${segIdx}-${tokenIdx}-${cIdx}`,
+                  startOffset + cIdx,
+                ),
+              )}
+            </span>
+          );
+        }
+
+        return chars.map((char, cIdx) =>
+          renderCharSlot(
+            char,
+            `${segIdx}-${tokenIdx}-${cIdx}`,
+            startOffset + cIdx,
+          ),
+        );
+      }
+
+      return (
+        <span
+          key={`w-${segIdx}-${tokenIdx}`}
+          className={`relative inline-block whitespace-nowrap ${
+            seg.isHighlight ? 'z-10' : ''
+          }`}
+        >
+          {seg.isHighlight && options.showMarker && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-[-2px] bottom-[0.08em] -z-10 h-[0.34em] origin-left rounded-[4px] animate-marker-draw"
+              style={{
+                backgroundColor: phrase.markerColor,
+                animationDelay: `${markerDelayMs}ms`,
+              }}
+            />
+          )}
+          {chars.map((char, cIdx) =>
+            renderCharSlot(char, cIdx, startOffset + cIdx),
+          )}
+        </span>
       );
-    }
-
-    return (
-      <span key={`w-${tokenIdx}`} className="inline-block whitespace-nowrap">
-        {chars.map((char, cIdx) =>
-          renderCharSlot(char, cIdx, startOffset + cIdx),
-        )}
-      </span>
-    );
+    });
   });
 }
 
@@ -541,7 +660,7 @@ export function App() {
           current: (s.current + 1) % HERO_PHRASES_EN.length,
           prev: s.current,
         }));
-      }, 3200);
+      }, 3600);
     };
     const stopTimer = () => {
       if (timerId !== null) {
@@ -1013,43 +1132,55 @@ export function App() {
                             phraseState.prev !== null
                               ? phrases[phraseState.prev % phrases.length]
                               : null;
+                          const activeFullText = `${activePhrase.prefix}${activePhrase.highlight}${activePhrase.suffix}`;
+                          const isTransitioning = phraseState.prev !== null;
 
                           return (
                             <>
                               <span className="grid">
-                                {phrases.map((phrase) => (
-                                  <span
-                                    key={phrase.text}
-                                    aria-hidden="true"
-                                    className="invisible col-start-1 row-start-1 select-none"
-                                  >
-                                    {phrase.text}
-                                  </span>
-                                ))}
+                                {phrases.map((phrase) => {
+                                  const sizerText = `${phrase.prefix}${phrase.highlight}${phrase.suffix}`;
+                                  return (
+                                    <span
+                                      key={sizerText}
+                                      aria-hidden="true"
+                                      className="invisible col-start-1 row-start-1 select-none"
+                                    >
+                                      {sizerText}
+                                    </span>
+                                  );
+                                })}
                                 <span
                                   key={`cur-${lang}-${phraseState.current}`}
-                                  aria-label={activePhrase.text}
-                                  className={`relative col-start-1 row-start-1 ${activePhrase.colorClass}`}
+                                  aria-label={activeFullText}
+                                  className={`relative col-start-1 row-start-1 ${activePhrase.colorClass} ${
+                                    isTransitioning ? 'animate-scanner-reveal-in' : ''
+                                  }`}
                                 >
-                                  {renderSplitFlapPhrase(
-                                    activePhrase.text,
-                                    phraseState.prev !== null
-                                      ? 'animate-split-flap-in'
-                                      : null,
-                                  )}
+                                  {renderChoreographedPhrase(activePhrase, {
+                                    animateFlap: isTransitioning,
+                                    showMarker: true,
+                                  })}
                                 </span>
                               </span>
                               {prevPhrase && (
                                 <span
                                   key={`prev-${lang}-${phraseState.current}-${phraseState.prev}`}
                                   aria-hidden="true"
-                                  className={`pointer-events-none absolute inset-0 select-none ${prevPhrase.colorClass}`}
+                                  className={`pointer-events-none absolute inset-0 select-none animate-scanner-wipe-out ${prevPhrase.colorClass}`}
                                 >
-                                  {renderSplitFlapPhrase(
-                                    prevPhrase.text,
-                                    'animate-split-flap-out',
-                                  )}
+                                  {renderChoreographedPhrase(prevPhrase, {
+                                    animateFlap: false,
+                                    showMarker: false,
+                                  })}
                                 </span>
+                              )}
+                              {isTransitioning && (
+                                <span
+                                  key={`beam-${lang}-${phraseState.current}`}
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-y-0 z-20 w-[2px] animate-scanner-beam rounded-full bg-gradient-to-b from-[#0F766E] via-[#10B981] to-[#0F766E] shadow-[0_0_12px_2px_rgba(16,185,129,0.55)]"
+                                />
                               )}
                             </>
                           );
