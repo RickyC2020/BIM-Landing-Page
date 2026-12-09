@@ -101,9 +101,29 @@ const HERO_PHRASES_ZH = [
   { text: '通过 WhatsApp 一键向供应商补货。', colorClass: 'text-[#0F766E]' },
 ] as const;
 
-function renderMorphPhrase(text: string, animClass: string | null) {
+function renderSplitFlapPhrase(
+  text: string,
+  animClass: 'animate-split-flap-in' | 'animate-split-flap-out' | null,
+) {
   const tokens = text.split(/(\s+)/);
   let charOffset = 0;
+
+  const renderCharSlot = (char: string, key: string | number, charIdx: number) => {
+    const delayMs =
+      animClass === 'animate-split-flap-in'
+        ? charIdx * 18 + 60
+        : charIdx * 18;
+    return (
+      <span key={key} aria-hidden="true" className="split-flap-slot">
+        <span
+          className={animClass || undefined}
+          style={animClass ? { animationDelay: `${delayMs}ms` } : undefined}
+        >
+          {char}
+        </span>
+      </span>
+    );
+  };
 
   return tokens.map((token, tokenIdx) => {
     if (/^\s+$/.test(token)) {
@@ -117,41 +137,16 @@ function renderMorphPhrase(text: string, animClass: string | null) {
     charOffset += chars.length;
 
     if (!isAsciiWord) {
-      return chars.map((char, cIdx) => (
-        <span
-          key={`${tokenIdx}-${cIdx}`}
-          aria-hidden="true"
-          className={animClass || undefined}
-          style={
-            animClass
-              ? { animationDelay: `${(startOffset + cIdx) * 12}ms` }
-              : undefined
-          }
-        >
-          {char}
-        </span>
-      ));
+      return chars.map((char, cIdx) =>
+        renderCharSlot(char, `${tokenIdx}-${cIdx}`, startOffset + cIdx),
+      );
     }
 
     return (
-      <span
-        key={`w-${tokenIdx}`}
-        className="inline-block whitespace-nowrap"
-      >
-        {chars.map((char, cIdx) => (
-          <span
-            key={cIdx}
-            aria-hidden="true"
-            className={animClass || undefined}
-            style={
-              animClass
-                ? { animationDelay: `${(startOffset + cIdx) * 12}ms` }
-                : undefined
-            }
-          >
-            {char}
-          </span>
-        ))}
+      <span key={`w-${tokenIdx}`} className="inline-block whitespace-nowrap">
+        {chars.map((char, cIdx) =>
+          renderCharSlot(char, cIdx, startOffset + cIdx),
+        )}
       </span>
     );
   });
@@ -1036,10 +1031,10 @@ export function App() {
                                   aria-label={activePhrase.text}
                                   className={`relative col-start-1 row-start-1 ${activePhrase.colorClass}`}
                                 >
-                                  {renderMorphPhrase(
+                                  {renderSplitFlapPhrase(
                                     activePhrase.text,
                                     phraseState.prev !== null
-                                      ? 'animate-char-morph-in'
+                                      ? 'animate-split-flap-in'
                                       : null,
                                   )}
                                 </span>
@@ -1050,9 +1045,9 @@ export function App() {
                                   aria-hidden="true"
                                   className={`pointer-events-none absolute inset-0 select-none ${prevPhrase.colorClass}`}
                                 >
-                                  {renderMorphPhrase(
+                                  {renderSplitFlapPhrase(
                                     prevPhrase.text,
-                                    'animate-char-morph-out',
+                                    'animate-split-flap-out',
                                   )}
                                 </span>
                               )}

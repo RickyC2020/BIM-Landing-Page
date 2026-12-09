@@ -135,29 +135,25 @@
   }
 }
 
-@keyframes charMorphOut {
+@keyframes splitFlapOut {
   from {
     opacity: 1;
-    filter: blur(0px);
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: rotateX(0deg);
   }
   to {
     opacity: 0;
-    filter: blur(6px);
-    transform: translate3d(0, -6px, 0) scale(0.92);
+    transform: rotateX(-90deg);
   }
 }
 
-@keyframes charMorphIn {
+@keyframes splitFlapIn {
   from {
     opacity: 0;
-    filter: blur(6px);
-    transform: translate3d(0, 6px, 0) scale(1.08);
+    transform: rotateX(90deg);
   }
   to {
     opacity: 1;
-    filter: blur(0px);
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: rotateX(0deg);
   }
 }
 
@@ -173,16 +169,29 @@
   animation: phraseSwapIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.animate-char-morph-out {
+.split-flap-slot {
   display: inline-block;
-  animation: charMorphOut 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity, filter;
+  perspective: 400px;
+  overflow: hidden;
+  padding-bottom: 0.08em;
+  margin-bottom: -0.08em;
+  vertical-align: bottom;
 }
 
-.animate-char-morph-in {
+.animate-split-flap-out {
   display: inline-block;
-  animation: charMorphIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity, filter;
+  transform-origin: center center;
+  backface-visibility: hidden;
+  animation: splitFlapOut 180ms ease-in both;
+  will-change: transform, opacity;
+}
+
+.animate-split-flap-in {
+  display: inline-block;
+  transform-origin: center center;
+  backface-visibility: hidden;
+  animation: splitFlapIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 @keyframes hero-float-ipad {
@@ -226,8 +235,8 @@
   .animate-hero-line-1,
   .animate-hero-line-2,
   .animate-phrase-swap,
-  .animate-char-morph-out,
-  .animate-char-morph-in {
+  .animate-split-flap-out,
+  .animate-split-flap-in {
     animation: none !important;
   }
 }
