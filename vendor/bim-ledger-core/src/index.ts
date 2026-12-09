@@ -43,4 +43,12 @@ export {
   resolveLineValues,
   tokenizeProductName,
 } from './priceCheck';
+export {
+  normalizeLedgerLineItem,
+  normalizeLedgerReceipt,
+} from './normalization';
+export type {
+  NormalizedLedgerLineItem,
+  NormalizedLedgerReceipt,
+} from './normalization';
 export { computeReorderForecast, toTimestamp } from './reorderForecast';

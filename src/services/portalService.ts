@@ -13,7 +13,11 @@ import {
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
-import { getDuplicateInvoiceIds as coreGetDuplicateInvoiceIds } from '@bim/ledger-core';
+import {
+  getDuplicateInvoiceIds as coreGetDuplicateInvoiceIds,
+  normalizeLedgerLineItem,
+  normalizeLedgerReceipt,
+} from '@bim/ledger-core';
 import {
   extractPackSizeToken,
   tokenizeProductName,
@@ -717,62 +721,15 @@ export function isExcludedReceiptRecord(
   return false;
 }
 
-const ITEM_SKU_PLACEHOLDER_RE = /^(n\/?a|null|undefined|none|-+|—)$/i;
-
-function resolveNormalizedSku(it: Record<string, unknown>): string {
-  const candidates = [
-    it.sku,
-    it.skuCode,
-    it.itemCode,
-    it.code,
-    it.productCode,
-  ];
-  for (const raw of candidates) {
-    const clean = String(raw ?? '').trim();
-    if (clean && !ITEM_SKU_PLACEHOLDER_RE.test(clean)) {
-      return clean;
-    }
-  }
-  return '';
-}
-
 function normalizeLineItem(raw: unknown): InvoiceLineItem {
-  const it = (raw && typeof raw === 'object' ? raw : {}) as Record<
-    string,
-    unknown
-  >;
-  const qtyNum = Number(it.qty ?? it.quantity ?? it.count ?? 1);
-  const qty = Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1;
-  const totalNum = Number(it.totalPrice ?? it.total ?? it.lineTotal ?? it.price ?? 0);
-  const totalPrice = Number.isFinite(totalNum) && totalNum >= 0 ? totalNum : 0;
-  const rawUnitPrice =
-    it.unitPrice ?? it.price ?? it.unit_price ?? it.rate;
-  const parsedUnitPrice = Number(rawUnitPrice);
-  let unitPrice =
-    rawUnitPrice !== undefined &&
-    rawUnitPrice !== null &&
-    rawUnitPrice !== '' &&
-    Number.isFinite(parsedUnitPrice) &&
-    parsedUnitPrice >= 0
-      ? parsedUnitPrice
-      : qty > 0
-        ? totalPrice / qty
-        : totalPrice;
-  if (qty > 0 && totalPrice > 0 && (!unitPrice || unitPrice <= 0)) {
-    unitPrice = Math.round((totalPrice / qty) * 100) / 100;
-  }
-  const nameEn = String(
-    it.nameEn || it.name || it.description || it.itemName || 'Item',
-  );
-  const nameZh = String(it.nameZh || nameEn);
-  const resolvedSku = resolveNormalizedSku(it);
+  const item = normalizeLedgerLineItem(raw);
   return {
-    nameEn,
-    nameZh,
-    quantity: qty,
-    unitPrice,
-    totalPrice: totalPrice || unitPrice * qty,
-    ...(resolvedSku ? { itemCode: resolvedSku, sku: resolvedSku } : {}),
+    nameEn: item.nameEn,
+    nameZh: item.nameZh,
+    quantity: item.quantity,
+    unitPrice: item.unitPrice,
+    totalPrice: item.totalPrice,
+    ...(item.sku ? { itemCode: item.itemCode || item.sku, sku: item.sku } : {}),
   };
 }
 
@@ -814,20 +771,7 @@ function hydrateSummaryReceiptRecord(
   defaultCurrency: string,
 ): { sortMs: number; record: InvoiceRecord } {
   const data = stripHeavyFieldsFromReceipt(rawData);
-  const totalNum = Number(
-    data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0,
-  );
-  const taxNum = Number(data.taxAmount ?? data.gctAmount ?? 0);
-  const subtotalNum = Number(
-    data.subtotal ?? Math.max(0, totalNum - taxNum),
-  );
-  const creditNoteAmount = Math.max(
-    0,
-    Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0) || 0,
-  );
-  const isCreditNote = Boolean(
-    data.isCreditNote || data.hasCreditNote || creditNoteAmount > 0,
-  );
+  const core = normalizeLedgerReceipt(docId, data, defaultCurrency);
   const rawImageUrls = Array.isArray(data.imageUrls)
     ? data.imageUrls.filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
     : [];
@@ -840,36 +784,8 @@ function hydrateSummaryReceiptRecord(
       ? data.storagePath.trim()
       : null;
 
-  const rawItems = Array.isArray(data.items)
-    ? data.items
-    : Array.isArray(data.lineItems)
-      ? data.lineItems
-      : [];
-  const items: InvoiceLineItem[] = rawItems.map(normalizeLineItem);
-
-  const toMs = (val: unknown): number => {
-    if (!val) return 0;
-    if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
-    if (typeof (val as { toMillis?: () => number }).toMillis === 'function') {
-      return (val as { toMillis: () => number }).toMillis();
-    }
-    if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
-      return (val as { toDate: () => Date }).toDate().getTime();
-    }
-    if (typeof (val as { seconds?: number }).seconds === 'number') {
-      return (val as { seconds: number }).seconds * 1000;
-    }
-    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
-    const parsed = Date.parse(String(val));
-    return Number.isNaN(parsed) ? 0 : parsed;
-  };
-
-  const sortMs =
-    toMs(data.createdAt) ||
-    toMs(data.addedAt) ||
-    toMs(data.uploadedAt) ||
-    toMs(data.scannedAt) ||
-    toMs(data.updatedAt);
+  const items: InvoiceLineItem[] = core.items.map(normalizeLineItem);
+  const sortMs = core.createdAtMs;
 
   const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
   const isStaff = data.scannedByRole === 'staff' || data.createdByRole === 'staff';
@@ -894,20 +810,20 @@ function hydrateSummaryReceiptRecord(
   return {
     sortMs,
     record: {
-      id: docId,
-      supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
+      id: core.id,
+      supplier: core.supplier,
       supplierId: data.supplierId ? String(data.supplierId).trim() : null,
-      invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
+      invoiceNumber: normalizeInvoiceNumberDisplay(core.invoiceNumber),
       date: formatDocDate(data.invoiceDate || data.createdAt),
       dueDate: formatDocDate(data.dueDate),
       status: parseInvoiceStatus(data),
-      subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+      subtotal: core.subtotal,
       originalTotal: Number.isFinite(Number(data.originalTotal))
         ? Number(data.originalTotal)
-        : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
-      total: Number.isFinite(totalNum) ? totalNum : 0,
-      taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
-      currency: String(data.currency || defaultCurrency),
+        : core.total + core.creditNoteAmount,
+      total: core.total,
+      taxAmount: core.taxAmount,
+      currency: core.currency,
       ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
       imageUrl: directUrl,
       ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
@@ -934,27 +850,27 @@ function hydrateSummaryReceiptRecord(
       paymentConfirmationNumber: normalizePaymentRef(
         data.paymentConfirmationNumber ?? data.paymentRef,
       ),
-      isDuplicate: Boolean(data.isDuplicate),
+      isDuplicate: core.isDuplicate,
       clientId: data.clientId ? String(data.clientId).trim() : null,
-      isDeleted: Boolean(data.isDeleted ?? data.deleted),
+      isDeleted: core.isDeleted,
       deletedAt: data.deletedAt ? String(data.deletedAt) : null,
-      creditNoteAmount,
-      creditAmount: creditNoteAmount,
-      isCreditNote,
-      hasCreditNote: isCreditNote,
+      creditNoteAmount: core.creditNoteAmount,
+      creditAmount: core.creditNoteAmount,
+      isCreditNote: core.isCreditNote,
+      hasCreditNote: core.hasCreditNote,
       markupPercent:
         data.markupPercent !== undefined &&
         data.markupPercent !== null &&
         Number.isFinite(Number(data.markupPercent))
           ? Math.max(0, Number(data.markupPercent))
           : null,
-      priceHikeDismissed: Boolean(data.priceHikeDismissed),
-      priceCheckDismissed: Boolean(data.priceCheckDismissed),
-      duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
+      priceHikeDismissed: core.priceHikeDismissed,
+      priceCheckDismissed: core.priceCheckDismissed,
+      duplicateDismissed: core.duplicateDismissed,
       ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
         ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
         : {}),
-      dismissedAlertKeys: extractDismissedAlertKeys(data),
+      dismissedAlertKeys: core.dismissedAlertKeys,
       mergedFromSupplierId: data.mergedFromSupplierId
         ? String(data.mergedFromSupplierId).trim()
         : null,

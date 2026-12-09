@@ -1,0 +1,349 @@
+import type { LedgerInvoiceRecord, LedgerLineItem } from './types';
+
+const SKU_PLACEHOLDER_VALUES = new Set([
+  'n/a',
+  'na',
+  'null',
+  'undefined',
+  'none',
+  '-',
+  '--',
+  '—',
+]);
+
+const DISPLAY_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+function cleanSkuCandidate(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  const trimmed = String(value).trim();
+  if (!trimmed) return '';
+  if (SKU_PLACEHOLDER_VALUES.has(trimmed.toLowerCase())) return '';
+  return trimmed;
+}
+
+function extractLeadingSkuFromName(name: unknown): string {
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return '';
+  const alphaNumMatch = /^([A-Za-z]{1,8}[-_.]?\d[A-Za-z0-9._-]{1,18})\s+\S/.exec(trimmed);
+  if (alphaNumMatch) {
+    return cleanSkuCandidate(alphaNumMatch[1]);
+  }
+  const numericMatch = /^(\d{4,14})\s+\S/.exec(trimmed);
+  if (numericMatch) {
+    return cleanSkuCandidate(numericMatch[1]);
+  }
+  return '';
+}
+
+function extractDismissedAlertKeys(data: Record<string, unknown>): string[] {
+  const keys = new Set<string>();
+  const collect = (raw: unknown) => {
+    if (Array.isArray(raw)) {
+      for (const entry of raw) {
+        const clean = String(entry ?? '').trim();
+        if (clean) keys.add(clean);
+      }
+      return;
+    }
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (v) {
+          const clean = String(k).trim();
+          if (clean) keys.add(clean);
+        }
+      }
+    }
+  };
+  collect(data.dismissedAlertKeys);
+  collect(data.dismissedPriceAlerts);
+  collect(data.dismissedAlerts);
+  return Array.from(keys);
+}
+
+function extractRawTimestampMs(val: unknown): number {
+  if (!val) return 0;
+  if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
+  if (typeof val === 'object') {
+    const obj = val as {
+      toMillis?: () => number;
+      toDate?: () => Date;
+      seconds?: number;
+      _seconds?: number;
+    };
+    if (typeof obj.toMillis === 'function') {
+      const ms = obj.toMillis();
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    if (typeof obj.toDate === 'function') {
+      const dt = obj.toDate();
+      return dt instanceof Date && Number.isFinite(dt.getTime()) ? dt.getTime() : 0;
+    }
+    const secs =
+      typeof obj.seconds === 'number'
+        ? obj.seconds
+        : typeof obj._seconds === 'number'
+          ? obj._seconds
+          : null;
+    if (secs !== null && Number.isFinite(secs)) {
+      return secs * 1000;
+    }
+  }
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val) || val <= 0) return 0;
+    return val < 1e11 ? val * 1000 : val;
+  }
+  const parsed = Date.parse(String(val));
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function formatNormalizedDate(raw: unknown): string {
+  if (!raw) return '';
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed || SKU_PLACEHOLDER_VALUES.has(trimmed.toLowerCase())) return '';
+    return trimmed;
+  }
+  if (raw instanceof Date && Number.isFinite(raw.getTime())) {
+    return `${DISPLAY_MONTHS[raw.getMonth()]} ${raw.getDate()}, ${raw.getFullYear()}`;
+  }
+  if (typeof raw === 'object') {
+    const obj = raw as { toDate?: () => Date; seconds?: number; _seconds?: number };
+    if (typeof obj.toDate === 'function') {
+      const dt = obj.toDate();
+      if (dt instanceof Date && Number.isFinite(dt.getTime())) {
+        return `${DISPLAY_MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
+      }
+    }
+    const secs =
+      typeof obj.seconds === 'number'
+        ? obj.seconds
+        : typeof obj._seconds === 'number'
+          ? obj._seconds
+          : null;
+    if (secs !== null && Number.isFinite(secs) && secs > 0) {
+      const dt = new Date(secs * 1000);
+      if (Number.isFinite(dt.getTime())) {
+        return `${DISPLAY_MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
+      }
+    }
+  }
+  return '';
+}
+
+export interface NormalizedLedgerLineItem extends LedgerLineItem {
+  sku: string;
+  itemCode: string;
+  nameEn: string;
+  nameZh: string;
+  qty: number;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  [key: string]: unknown;
+}
+
+export interface NormalizedLedgerReceipt extends LedgerInvoiceRecord {
+  id: string;
+  supplier: string;
+  companyName: string;
+  invoiceNumber: string;
+  date: string;
+  invoiceDate: string;
+  createdAt: unknown;
+  createdAtMs: number;
+  scannedAt: unknown;
+  currency: string;
+  subtotal: number;
+  taxAmount: number;
+  total: number;
+  creditNoteAmount: number;
+  isCreditNote: boolean;
+  hasCreditNote: boolean;
+  isDuplicate: boolean;
+  duplicateDismissed: boolean;
+  priceHikeDismissed: boolean;
+  priceCheckDismissed: boolean;
+  isDeleted: boolean;
+  deleted: boolean;
+  dismissedAlertKeys: string[];
+  items: NormalizedLedgerLineItem[];
+}
+
+export function normalizeLedgerLineItem(raw: unknown): NormalizedLedgerLineItem {
+  const it = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const skuCandidates = [
+    it.sku,
+    it.skuCode,
+    it.itemCode,
+    it.item_code,
+    it.code,
+    it.productCode,
+    it.materialCode,
+    it.itemNo,
+    it.itemNumber,
+    it.partNumber,
+    it.barcode,
+  ];
+  let sku = '';
+  for (const cand of skuCandidates) {
+    const cleaned = cleanSkuCandidate(cand);
+    if (cleaned) {
+      sku = cleaned;
+      break;
+    }
+  }
+  const nameEn = String(it.nameEn || it.name || it.description || it.itemName || 'Item').trim() || 'Item';
+  const nameZh = String(it.nameZh || nameEn).trim() || nameEn;
+  if (!sku) {
+    sku = extractLeadingSkuFromName(it.nameEn || it.name || it.description || it.itemName || '');
+  }
+
+  const parsedQty = Number(it.qty ?? it.quantity ?? it.count ?? 1);
+  const qty = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1;
+
+  const rawTotal = it.totalPrice ?? it.total ?? it.lineTotal ?? it.price;
+  const parsedTotal =
+    rawTotal !== undefined && rawTotal !== null && rawTotal !== '' ? Number(rawTotal) : NaN;
+  const hasExplicitTotal = Number.isFinite(parsedTotal) && parsedTotal >= 0;
+
+  // Preserve explicit unitPrice when present; only fall back to totalPrice / qty if missing/zero.
+  const rawUnitPrice = it.unitPrice ?? it.unit_price ?? it.rate;
+  const parsedUnitPrice =
+    rawUnitPrice !== undefined && rawUnitPrice !== null && rawUnitPrice !== ''
+      ? Number(rawUnitPrice)
+      : NaN;
+  const hasExplicitUnitPrice = Number.isFinite(parsedUnitPrice) && parsedUnitPrice >= 0;
+
+  let totalPrice = hasExplicitTotal ? parsedTotal : 0;
+  let unitPrice = hasExplicitUnitPrice
+    ? parsedUnitPrice
+    : qty > 0
+      ? totalPrice / qty
+      : totalPrice;
+
+  if (qty > 0 && totalPrice > 0 && (!unitPrice || unitPrice <= 0)) {
+    unitPrice = Math.round((totalPrice / qty) * 100) / 100;
+  }
+  if (!hasExplicitTotal && unitPrice > 0) {
+    totalPrice = Math.round(unitPrice * qty * 100) / 100;
+  }
+
+  return {
+    ...it,
+    sku,
+    itemCode: sku || cleanSkuCandidate(it.itemCode) || '',
+    nameEn,
+    nameZh,
+    qty,
+    quantity: qty,
+    unitPrice,
+    totalPrice,
+  };
+}
+
+export function normalizeLedgerReceipt(
+  id: string,
+  raw: unknown,
+  defaultCurrency = 'JMD',
+): NormalizedLedgerReceipt {
+  const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const resolvedId = String(id || data.id || '').trim();
+  const rawSupplier = String(
+    data.companyName || data.supplier || data.supplierName || data.storeName || 'Unknown Supplier',
+  )
+    .trim()
+    .replace(/\s+/g, ' ');
+  const supplier = rawSupplier || 'Unknown Supplier';
+
+  const rawItems = Array.isArray(data.items)
+    ? data.items
+    : Array.isArray(data.lineItems)
+      ? data.lineItems
+      : Array.isArray(data.rawItems)
+        ? data.rawItems
+        : Array.isArray(data.extractedItems)
+          ? data.extractedItems
+          : [];
+  const items = rawItems.map(normalizeLedgerLineItem);
+
+  const parsedTotal = Number(data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0);
+  const total = Number.isFinite(parsedTotal) ? parsedTotal : 0;
+  const parsedTax = Number(data.taxAmount ?? data.gctAmount ?? 0);
+  const taxAmount = Number.isFinite(parsedTax) ? parsedTax : 0;
+  const parsedSubtotal = Number(data.subtotal ?? Math.max(0, total - taxAmount));
+  const subtotal = Number.isFinite(parsedSubtotal) ? parsedSubtotal : 0;
+  const parsedCredit = Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0);
+  const creditNoteAmount = Number.isFinite(parsedCredit) ? Math.max(0, parsedCredit) : 0;
+  const isCreditNote = Boolean(data.isCreditNote || data.hasCreditNote || creditNoteAmount > 0);
+
+  const createdAtMs =
+    (typeof data.createdAtMs === 'number' && Number.isFinite(data.createdAtMs) && data.createdAtMs > 0
+      ? data.createdAtMs
+      : 0) ||
+    extractRawTimestampMs(data.createdAt) ||
+    extractRawTimestampMs(data.addedAt) ||
+    extractRawTimestampMs(data.uploadedAt) ||
+    extractRawTimestampMs(data.scannedAt) ||
+    extractRawTimestampMs(data.updatedAt);
+
+  const normalizedDate = formatNormalizedDate(data.invoiceDate || data.date || data.createdAt);
+  const invoiceNumberRaw = String(
+    data.invoiceNumber ?? data.invoiceNo ?? data.receiptNumber ?? data.number ?? '',
+  ).trim();
+  const invoiceNumber =
+    invoiceNumberRaw && !SKU_PLACEHOLDER_VALUES.has(invoiceNumberRaw.toLowerCase())
+      ? invoiceNumberRaw
+      : '';
+
+  const deletedFlag = Boolean(data.isDeleted ?? data.deleted);
+
+  return {
+    id: resolvedId,
+    supplier,
+    companyName: supplier,
+    ...(data.storeName ? { storeName: String(data.storeName).trim().replace(/\s+/g, ' ') } : {}),
+    ...(data.supplierName
+      ? { supplierName: String(data.supplierName).trim().replace(/\s+/g, ' ') }
+      : {}),
+    invoiceNumber,
+    date: normalizedDate,
+    invoiceDate: normalizedDate,
+    createdAt: data.createdAt ?? null,
+    createdAtMs,
+    scannedAt: data.scannedAt ?? null,
+    currency: String(data.currency || defaultCurrency).trim() || defaultCurrency,
+    subtotal,
+    taxAmount,
+    total,
+    creditNoteAmount,
+    isCreditNote,
+    hasCreditNote: isCreditNote,
+    isDuplicate: Boolean(data.isDuplicate),
+    duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
+    priceHikeDismissed: Boolean(data.priceHikeDismissed),
+    priceCheckDismissed: Boolean(data.priceCheckDismissed),
+    isDeleted: deletedFlag,
+    deleted: deletedFlag,
+    dismissedAlertKeys: extractDismissedAlertKeys(data),
+    ...(data.dismissedPriceAlerts && typeof data.dismissedPriceAlerts === 'object'
+      ? { dismissedPriceAlerts: data.dismissedPriceAlerts as Record<string, Record<string, boolean>> }
+      : {}),
+    ...(data.dismissedAlerts && typeof data.dismissedAlerts === 'object'
+      ? { dismissedAlerts: data.dismissedAlerts as Record<string, Record<string, boolean>> }
+      : {}),
+    items,
+  };
+}
