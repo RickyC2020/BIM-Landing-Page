@@ -40,6 +40,7 @@ export {
   isItemAlertDismissed,
   isNonProductLine,
   lookupItemPriceHistory,
+  normalizeSupplierItemKey,
   resolveItemHistoryMatch,
   resolveLineValues,
   resolveSupplierLinePricing,

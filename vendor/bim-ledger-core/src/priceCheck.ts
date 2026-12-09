@@ -1293,6 +1293,68 @@ export function evaluatePreSavePriceChecks({
 }
 
 /**
+ * Canonical supplier item grouping key matching Web (SuppliersTab.tsx) and Mobile (aggregateSupplierItems).
+ * Accepts either a raw item name string or a line-item object, plus optional supplierSkuAliases.
+ * Preserves the `code:<SKU>` / `name:<NAME>` format for backward-compatible dismissal keys.
+ */
+export function normalizeSupplierItemKey(
+  rawNameOrItem: string | LedgerLineItem | Record<string, unknown> | null | undefined,
+  supplierSkuAliases?: Record<string, string> | null,
+): string {
+  if (!rawNameOrItem) return '';
+  if (typeof rawNameOrItem === 'string') {
+    const cleanName = rawNameOrItem
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+    return cleanName ? `name:${cleanName}` : '';
+  }
+  const it = rawNameOrItem as Record<string, unknown>;
+  const nameEn = String(
+    it.nameEn || it.name || it.description || it.itemName || '',
+  ).trim();
+  const nameZh = String(it.nameZh || '').trim();
+  const fallbackNameKey = String(nameEn || nameZh)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+
+  const rawItemCode = String(
+    it.sku || it.skuCode || it.itemCode || it.item_code || it.code || it.productCode || '',
+  ).trim();
+  let cleanedSku = rawItemCode
+    ? rawItemCode.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    : '';
+  const isPlaceholderSku =
+    !cleanedSku ||
+    cleanedSku === 'NA' ||
+    cleanedSku === 'NONE' ||
+    cleanedSku === 'NULL' ||
+    cleanedSku === 'UNDEFINED' ||
+    /^0+$/.test(cleanedSku);
+
+  if (isPlaceholderSku) {
+    cleanedSku = '';
+  } else if (supplierSkuAliases && typeof supplierSkuAliases === 'object') {
+    const aliased =
+      supplierSkuAliases[cleanedSku.toLowerCase()] ||
+      supplierSkuAliases[rawItemCode] ||
+      '';
+    const aliasedClean = String(aliased)
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    if (aliasedClean) cleanedSku = aliasedClean;
+  }
+
+  return cleanedSku
+    ? `code:${cleanedSku}`
+    : fallbackNameKey
+      ? `name:${fallbackNameKey}`
+      : '';
+}
+
+/**
  * Canonical supplier-item line pricing used by both Web (SuppliersTab) and Mobile (aggregateSupplierItems).
  * Preserves explicit positive unitPrice without overwriting it with totalPrice / qty.
  */
