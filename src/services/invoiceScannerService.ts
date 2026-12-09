@@ -216,13 +216,13 @@ export async function prepareReceiptImageFile(
   if (isPdfFile(file)) {
     return rasterizePdfFirstPageToPreparedImage(file, maxDimension);
   }
-  const previewUrl = URL.createObjectURL(file);
+  const decodeUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = () => reject(new Error('Could not read image file.'));
-      el.src = previewUrl;
+      el.src = decodeUrl;
     });
 
     const scale = Math.min(
@@ -245,21 +245,21 @@ export async function prepareReceiptImageFile(
       canvas.toBlob(
         (b) => (b ? resolve(b) : reject(new Error('Image compression failed.'))),
         'image/jpeg',
-        0.86,
+        0.82,
       );
     });
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
     const base64 = dataUrl.split(',')[1] || '';
+    const previewUrl = URL.createObjectURL(blob);
     return {
       blob,
       base64,
       mimeType: 'image/jpeg',
       previewUrl,
     };
-  } catch (err) {
-    URL.revokeObjectURL(previewUrl);
-    throw err;
+  } finally {
+    URL.revokeObjectURL(decodeUrl);
   }
 }
 
@@ -313,7 +313,7 @@ export async function extractInvoiceFromImage(
       content?: { parts?: Array<{ text?: string }> };
     }>;
   } | null = null;
-  const maxRetries = 3;
+  const maxRetries = 2;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     if (signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError');
@@ -329,17 +329,41 @@ export async function extractInvoiceFromImage(
       if (signal?.aborted) {
         throw new DOMException('Aborted', 'AbortError');
       }
-      const code = String((err as { code?: string })?.code || '');
+      const code = String((err as { code?: string })?.code || '').toLowerCase();
+      const rawMessage =
+        err instanceof Error ? err.message : 'Gemini extraction failed.';
       const isTransient =
-        code.includes('unavailable') || code.includes('resource-exhausted');
+        code.includes('internal') ||
+        code.includes('unavailable') ||
+        code.includes('resource-exhausted') ||
+        code.includes('deadline-exceeded') ||
+        code.includes('network-request-failed') ||
+        /internal|timeout|timed out|network|failed to fetch/i.test(rawMessage);
       if (isTransient && attempt < maxRetries) {
-        const delayMs = 2000 * Math.pow(2, attempt);
-        await new Promise((r) => setTimeout(r, delayMs));
+        const delayMs = 1500 * Math.pow(2, attempt);
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, delayMs);
+          signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
         continue;
       }
-      const message =
-        err instanceof Error ? err.message : 'Gemini extraction failed.';
-      throw new Error(code ? `${message} (${code})` : message);
+      if (isTransient) {
+        const friendlyErr = new Error('Temporary server timeout — tap Retry') as Error & {
+          code?: string;
+          isTransientTimeout?: boolean;
+        };
+        friendlyErr.code = code || 'functions/internal';
+        friendlyErr.isTransientTimeout = true;
+        throw friendlyErr;
+      }
+      throw new Error(code ? `${rawMessage} (${code})` : rawMessage);
     }
   }
 

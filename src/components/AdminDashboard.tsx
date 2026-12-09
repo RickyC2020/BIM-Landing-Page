@@ -540,83 +540,120 @@ export function AdminDashboard({
   };
 
   const processDroppedDataTransfer = (dataTransfer: DataTransfer | null) => {
-    const fileList = dataTransfer?.files;
-    const itemList = Array.from(dataTransfer?.items || []);
-    const itemFiles = itemList
-      .map((item) => (item.kind === 'file' ? item.getAsFile() : null))
-      .filter((file): file is File => Boolean(file));
-    const rawUri =
-      dataTransfer?.getData('text/uri-list') ||
-      dataTransfer?.getData('text/plain') ||
-      '';
-    const candidates =
-      fileList && fileList.length > 0 ? Array.from(fileList) : itemFiles;
-    const accepted = candidates.filter(isAcceptedImageFile);
-    if (accepted.length > 0) {
-      handleSelectedReceiptFilesRef.current?.(accepted);
-      return;
-    }
-    const dropped = fileList?.[0] ?? itemFiles[0] ?? null;
-    if (dropped) {
-      handleSelectedReceiptFileRef.current?.(dropped);
-      return;
-    }
-    const firstUri = rawUri
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line && !line.startsWith('#'));
-    if (firstUri && /^(data:image\/|blob:|https?:\/\/)/i.test(firstUri)) {
-      void fetch(firstUri)
-        .then((res) => res.blob())
-        .then((blob) => {
-          const ext =
-            blob.type && blob.type.includes('/')
-              ? blob.type.split('/')[1].split(';')[0]
-              : 'jpg';
-          const file = new File([blob], `dropped-invoice.${ext}`, {
-            type: blob.type || 'image/jpeg',
+    try {
+      if (!dataTransfer) {
+        handleSelectedReceiptFileRef.current?.(null);
+        return;
+      }
+      // Clone FileList and DataTransferItemList synchronously before any async work
+      // so Safari/browser DataTransfer references never go stale or throw.
+      const clonedFiles = dataTransfer.files ? Array.from(dataTransfer.files) : [];
+      const itemFiles: File[] = [];
+      try {
+        const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+        for (const item of items) {
+          if (item.kind === 'file') {
+            const f = item.getAsFile();
+            if (f) itemFiles.push(f);
+          }
+        }
+      } catch {
+        // Ignore DataTransferItem access errors in restricted browsers
+      }
+
+      let rawUri = '';
+      try {
+        rawUri =
+          dataTransfer.getData('text/uri-list') ||
+          dataTransfer.getData('text/plain') ||
+          '';
+      } catch {
+        rawUri = '';
+      }
+
+      const candidates = clonedFiles.length > 0 ? clonedFiles : itemFiles;
+      const accepted = candidates.filter(isAcceptedImageFile);
+      if (accepted.length > 0) {
+        handleSelectedReceiptFilesRef.current?.(accepted);
+        return;
+      }
+      const dropped = clonedFiles[0] ?? itemFiles[0] ?? null;
+      if (dropped) {
+        handleSelectedReceiptFileRef.current?.(dropped);
+        return;
+      }
+      const firstUri = rawUri
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line && !line.startsWith('#'));
+      if (firstUri && /^(data:image\/|blob:|https?:\/\/)/i.test(firstUri)) {
+        void fetch(firstUri)
+          .then((res) => res.blob())
+          .then((blob) => {
+            const ext =
+              blob.type && blob.type.includes('/')
+                ? blob.type.split('/')[1].split(';')[0]
+                : 'jpg';
+            const file = new File([blob], `dropped-invoice.${ext}`, {
+              type: blob.type || 'image/jpeg',
+            });
+            handleSelectedReceiptFileRef.current?.(file);
+          })
+          .catch(() => {
+            setDropNotice(
+              lang === 'zh'
+                ? '无法从拖放的链接读取图片，请点击“上传发票”选择文件。'
+                : 'Could not load the dropped image link. Please click "Upload Invoice" to select the file.',
+            );
           });
-          handleSelectedReceiptFileRef.current?.(file);
-        })
-        .catch(() => {
-          setDropNotice(
-            lang === 'zh'
-              ? '无法从拖放的链接读取图片，请点击“上传发票”选择文件。'
-              : 'Could not load the dropped image link. Please click "Upload Invoice" to select the file.',
-          );
-        });
-      return;
+        return;
+      }
+      handleSelectedReceiptFileRef.current?.(null);
+    } catch {
+      setDropNotice(
+        lang === 'zh'
+          ? '无法读取拖放的文件，请点击“上传发票”选择文件。'
+          : 'Could not read the dropped file. Please click "Upload Invoice" to select the file.',
+      );
     }
-    handleSelectedReceiptFileRef.current?.(null);
   };
 
   useEffect(() => {
     const onWindowDragEnterOrOver = (e: DragEvent) => {
-      e.preventDefault();
-      const el = dropZoneElRef.current;
-      const inside = isEventInsideDropZone(e, el);
-      if (inside) {
-        if (e.dataTransfer) {
-          e.dataTransfer.dropEffect = 'copy';
+      try {
+        e.preventDefault();
+        const el = dropZoneElRef.current;
+        const inside = isEventInsideDropZone(e, el);
+        if (inside) {
+          if (e.dataTransfer) {
+            e.dataTransfer.dropEffect = 'copy';
+          }
+          if (!isDragOverRef.current) {
+            setIsDragOver(true);
+          }
+        } else if (isDragOverRef.current) {
+          dragCounterRef.current = 0;
+          setIsDragOver(false);
         }
-        if (!isDragOverRef.current) {
-          setIsDragOver(true);
-        }
-      } else if (isDragOverRef.current) {
-        dragCounterRef.current = 0;
-        setIsDragOver(false);
+      } catch {
+        // Prevent browser drag event quirks from crashing the portal
       }
     };
     const onWindowDrop = (e: DragEvent) => {
-      e.preventDefault();
-      const el = dropZoneElRef.current;
-      const inside = isEventInsideDropZone(e, el);
-      if (inside && lastHandledDropEventRef.current !== e) {
-        lastHandledDropEventRef.current = e;
-        e.stopPropagation();
+      try {
+        e.preventDefault();
+        const el = dropZoneElRef.current;
+        const inside = isEventInsideDropZone(e, el);
+        if (inside && lastHandledDropEventRef.current !== e) {
+          lastHandledDropEventRef.current = e;
+          e.stopPropagation();
+          dragCounterRef.current = 0;
+          setIsDragOver(false);
+          processDroppedDataTransfer(e.dataTransfer);
+        }
+      } catch {
         dragCounterRef.current = 0;
         setIsDragOver(false);
-        processDroppedDataTransfer(e.dataTransfer);
       }
     };
     window.addEventListener('dragenter', onWindowDragEnterOrOver, { capture: true });
@@ -634,43 +671,61 @@ export function AdminDashboard({
     if (!el) return;
 
     const onNativeDragEnter = (e: DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      dragCounterRef.current += 1;
-      if (e.dataTransfer) {
-        e.dataTransfer.dropEffect = 'copy';
+      try {
+        e.preventDefault();
+        e.stopPropagation();
+        dragCounterRef.current += 1;
+        if (e.dataTransfer) {
+          e.dataTransfer.dropEffect = 'copy';
+        }
+        setIsDragOver(true);
+      } catch {
+        // Ignore dragenter errors
       }
-      setIsDragOver(true);
     };
 
     const onNativeDragOver = (e: DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.dataTransfer) {
-        e.dataTransfer.dropEffect = 'copy';
-      }
-      if (!isDragOverRef.current) {
-        setIsDragOver(true);
+      try {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) {
+          e.dataTransfer.dropEffect = 'copy';
+        }
+        if (!isDragOverRef.current) {
+          setIsDragOver(true);
+        }
+      } catch {
+        // Ignore dragover errors
       }
     };
 
     const onNativeDragLeave = (e: DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
-      if (dragCounterRef.current === 0) {
+      try {
+        e.preventDefault();
+        e.stopPropagation();
+        dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+        if (dragCounterRef.current === 0) {
+          setIsDragOver(false);
+        }
+      } catch {
+        dragCounterRef.current = 0;
         setIsDragOver(false);
       }
     };
 
     const onNativeDrop = (e: DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      dragCounterRef.current = 0;
-      setIsDragOver(false);
-      if (lastHandledDropEventRef.current === e) return;
-      lastHandledDropEventRef.current = e;
-      processDroppedDataTransfer(e.dataTransfer);
+      try {
+        e.preventDefault();
+        e.stopPropagation();
+        dragCounterRef.current = 0;
+        setIsDragOver(false);
+        if (lastHandledDropEventRef.current === e) return;
+        lastHandledDropEventRef.current = e;
+        processDroppedDataTransfer(e.dataTransfer);
+      } catch {
+        dragCounterRef.current = 0;
+        setIsDragOver(false);
+      }
     };
 
     el.addEventListener('dragenter', onNativeDragEnter);

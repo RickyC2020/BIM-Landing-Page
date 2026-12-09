@@ -481,9 +481,18 @@ export function BatchUploadModal({
             });
           } catch (err) {
             if (controller.signal.aborted || !mountedRef.current) break;
-            const msg =
-              err instanceof Error && err.message
-                ? err.message
+            const rawMsg = err instanceof Error ? err.message : '';
+            const isTransientTimeout =
+              Boolean((err as { isTransientTimeout?: boolean })?.isTransientTimeout) ||
+              /functions\/internal|internal\s*\[0\]|temporary server timeout|deadline-exceeded|unavailable|timed out|timeout/i.test(
+                rawMsg,
+              );
+            const msg = isTransientTimeout
+              ? lang === 'zh'
+                ? '服务器暂时超时，请点击重试'
+                : 'Temporary server timeout — tap Retry'
+              : rawMsg
+                ? rawMsg
                 : lang === 'zh'
                   ? '自动扫描失败，可重试或手动录入。'
                   : 'Auto-scan failed. Retry or enter manually.';
