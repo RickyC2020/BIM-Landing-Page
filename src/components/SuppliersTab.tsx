@@ -641,7 +641,7 @@ export function SuppliersTab({
           }
           group.totalQty += qty;
           group.totalSpent += totalPrice;
-          if (unitPrice > 0 && totalPrice > 0) {
+          if (!it.isSample && unitPrice > 0 && totalPrice > 0) {
             group.history.push({
               receiptId: inv.id,
               invoiceId: inv.id,

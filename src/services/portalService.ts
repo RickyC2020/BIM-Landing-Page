@@ -87,6 +87,7 @@ export interface InvoiceLineItem {
   totalPrice: number;
   itemCode?: string;
   sku?: string;
+  isSample?: boolean;
 }
 
 export interface InvoiceRecord {
@@ -722,14 +723,39 @@ export function isExcludedReceiptRecord(
 }
 
 function normalizeLineItem(raw: unknown): InvoiceLineItem {
+  const rawObj = (raw && typeof raw === 'object' ? raw : {}) as Record<
+    string,
+    unknown
+  >;
   const item = normalizeLedgerLineItem(raw);
+  const rawExplicitSku = String(
+    rawObj.sku ??
+      rawObj.skuCode ??
+      rawObj.itemCode ??
+      rawObj.item_code ??
+      rawObj.code ??
+      rawObj.productCode ??
+      '',
+  ).trim();
+  const cleanedExplicitSku = rawExplicitSku
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  const isPlaceholderSku =
+    !cleanedExplicitSku ||
+    cleanedExplicitSku === 'NA' ||
+    cleanedExplicitSku === 'NONE' ||
+    cleanedExplicitSku === 'NULL' ||
+    cleanedExplicitSku === 'UNDEFINED' ||
+    /^0+$/.test(cleanedExplicitSku);
+  const explicitSku = isPlaceholderSku ? '' : rawExplicitSku;
   return {
     nameEn: item.nameEn,
     nameZh: item.nameZh,
     quantity: item.quantity,
     unitPrice: item.unitPrice,
     totalPrice: item.totalPrice,
-    ...(item.sku ? { itemCode: item.itemCode || item.sku, sku: item.sku } : {}),
+    ...(explicitSku ? { itemCode: explicitSku, sku: explicitSku } : {}),
+    ...(rawObj.isSample === true ? { isSample: true } : {}),
   };
 }
 
