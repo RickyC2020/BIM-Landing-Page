@@ -25,6 +25,7 @@ import {
   DEFAULT_USD_RATES,
 } from '../services/currencyService';
 import {
+  evaluateSupplierItemPriceHike,
   getDuplicateInvoiceIds,
   getInvoiceChronoSortMeta,
   normalizeSupplierItemKey,
@@ -697,26 +698,18 @@ export function SuppliersTab({
               .slice(1)
               .find((h) => h.invoiceId !== latest?.invoiceId) || null;
 
-          let amountIncrease = 0;
-          let percentIncrease = 0;
+          const hikeEval = evaluateSupplierItemPriceHike(sortedHist);
+          const amountIncrease = hikeEval.amountIncrease;
+          const percentIncrease = hikeEval.percentIncrease;
           let hasPriceHike = false;
           const rawLatestUnitPrice = latest ? latest.rawUnitPrice : 0;
-          if (latest && previous && previous.unitPrice > 0) {
-            amountIncrease = +(latest.unitPrice - previous.unitPrice).toFixed(
-              2,
-            );
-            percentIncrease = Math.round(
-              (amountIncrease / previous.unitPrice) * 100,
-            );
+          if (!hikeEval.isExtremeOutlier && amountIncrease > 0 && percentIncrease >= 3) {
             const ackKey = getPriceHikeAckKey(
               entry.key,
               group.key,
               rawLatestUnitPrice,
             );
-            hasPriceHike =
-              amountIncrease > 0 &&
-              percentIncrease >= 3 &&
-              !dismissedPriceHikes[ackKey];
+            hasPriceHike = !dismissedPriceHikes[ackKey];
           }
 
           const tForecastStart = performance.now();

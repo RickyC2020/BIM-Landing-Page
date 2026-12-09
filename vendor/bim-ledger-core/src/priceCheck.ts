@@ -1364,7 +1364,7 @@ export function resolveSupplierLinePricing(
   if (!item) return { qty: 0, unitPrice: 0, totalPrice: 0 };
   const resolved = resolveLineValues(item);
   const qty = resolved.qty > 0 ? resolved.qty : resolved.totalPrice > 0 ? 1 : 0;
-  const unitPrice =
+  let unitPrice =
     resolved.unitPrice > 0
       ? resolved.unitPrice
       : resolved.totalPrice > 0 && qty > 0
@@ -1376,10 +1376,92 @@ export function resolveSupplierLinePricing(
       : unitPrice > 0 && qty > 0
         ? unitPrice * qty
         : 0;
+  // Column-shift auto-correction: if qty > 1 and OCR placed lineTotal into unitPrice, derive unitPrice.
+  if (
+    qty > 1 &&
+    unitPrice > 0 &&
+    totalPrice > 0 &&
+    Math.abs(unitPrice - totalPrice) <= 0.05 &&
+    Math.abs(qty * unitPrice - totalPrice) > 1
+  ) {
+    unitPrice = Number((totalPrice / qty).toFixed(2));
+  }
   return {
     qty: Number.isFinite(qty) ? qty : 0,
     unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
     totalPrice: Number.isFinite(totalPrice) ? totalPrice : 0,
+  };
+}
+
+export interface SupplierPriceHikeEvaluation {
+  amountIncrease: number;
+  percentIncrease: number;
+  isExtremeOutlier: boolean;
+}
+
+/**
+ * Evaluates latest vs previous unit price on a newest-first sorted supplier item history,
+ * suppressing isolated >= 2.0x single-invoice OCR spikes or conflicting same-day outliers.
+ */
+export function evaluateSupplierItemPriceHike(
+  sortedHist: Array<{
+    receiptId?: string;
+    invoiceId?: string;
+    timestamp?: number;
+    unitPrice: number;
+  }>,
+): SupplierPriceHikeEvaluation {
+  if (!Array.isArray(sortedHist) || sortedHist.length < 2) {
+    return { amountIncrease: 0, percentIncrease: 0, isExtremeOutlier: false };
+  }
+  const latest = sortedHist[0];
+  const latestId = latest?.invoiceId || latest?.receiptId;
+  const previous =
+    sortedHist
+      .slice(1)
+      .find((h) => {
+        const hId = h?.invoiceId || h?.receiptId;
+        return latestId && hId ? hId !== latestId : true;
+      }) || null;
+
+  if (!latest || !previous || previous.unitPrice <= 0 || latest.unitPrice <= 0) {
+    return { amountIncrease: 0, percentIncrease: 0, isExtremeOutlier: false };
+  }
+
+  // Guard 1: Isolated >= 2.0x (+100%+) single-invoice OCR spike unconfirmed by any other invoice.
+  const hasConfirmingHighInvoice = sortedHist
+    .slice(1)
+    .some((h) => h.unitPrice >= latest.unitPrice * 0.85);
+  if (latest.unitPrice >= previous.unitPrice * 2.0 && !hasConfirmingHighInvoice) {
+    return { amountIncrease: 0, percentIncrease: 0, isExtremeOutlier: true };
+  }
+
+  // Guard 2: Isolated same-date outlier conflicting with multiple other invoices on the exact same date.
+  const latestTs = Number(latest.timestamp) || 0;
+  if (latestTs > 0) {
+    const sameDatePrices = sortedHist
+      .slice(1)
+      .filter((h) => Number(h.timestamp) === latestTs && h.unitPrice > 0)
+      .map((h) => h.unitPrice)
+      .sort((a, b) => a - b);
+    if (sameDatePrices.length >= 2) {
+      const mid = Math.floor(sameDatePrices.length / 2);
+      const sameDateMedian =
+        sameDatePrices.length % 2 === 1
+          ? sameDatePrices[mid]
+          : (sameDatePrices[mid - 1] + sameDatePrices[mid]) / 2;
+      if (latest.unitPrice > sameDateMedian * 1.25 && !hasConfirmingHighInvoice) {
+        return { amountIncrease: 0, percentIncrease: 0, isExtremeOutlier: true };
+      }
+    }
+  }
+
+  const amountIncrease = +(latest.unitPrice - previous.unitPrice).toFixed(2);
+  const percentIncrease = Math.round((amountIncrease / previous.unitPrice) * 100);
+  return {
+    amountIncrease,
+    percentIncrease,
+    isExtremeOutlier: false,
   };
 }
 

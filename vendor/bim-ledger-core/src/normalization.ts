@@ -237,6 +237,16 @@ export function normalizeLedgerLineItem(raw: unknown): NormalizedLedgerLineItem 
   if (qty > 0 && totalPrice > 0 && (!unitPrice || unitPrice <= 0)) {
     unitPrice = Math.round((totalPrice / qty) * 100) / 100;
   }
+  // Column-shift auto-correction: if qty > 1 and OCR placed lineTotal into unitPrice, derive unitPrice.
+  if (
+    qty > 1 &&
+    unitPrice > 0 &&
+    totalPrice > 0 &&
+    Math.abs(unitPrice - totalPrice) <= 0.05 &&
+    Math.abs(qty * unitPrice - totalPrice) > 1
+  ) {
+    unitPrice = Number((totalPrice / qty).toFixed(2));
+  }
   if (!hasExplicitTotal && unitPrice > 0) {
     totalPrice = Math.round(unitPrice * qty * 100) / 100;
   }
@@ -299,7 +309,8 @@ export function normalizeLedgerReceipt(
     extractRawTimestampMs(data.scannedAt) ||
     extractRawTimestampMs(data.updatedAt);
 
-  const normalizedDate = formatNormalizedDate(data.invoiceDate || data.date || data.createdAt);
+  const printedInvoiceDate = formatNormalizedDate(data.invoiceDate || data.date);
+  const normalizedDate = printedInvoiceDate || formatNormalizedDate(data.createdAt);
   const invoiceNumberRaw = String(
     data.invoiceNumber ?? data.invoiceNo ?? data.receiptNumber ?? data.number ?? '',
   ).trim();
@@ -320,7 +331,7 @@ export function normalizeLedgerReceipt(
       : {}),
     invoiceNumber,
     date: normalizedDate,
-    invoiceDate: normalizedDate,
+    invoiceDate: printedInvoiceDate,
     createdAt: data.createdAt ?? null,
     createdAtMs,
     scannedAt: data.scannedAt ?? null,

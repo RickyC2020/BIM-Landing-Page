@@ -31,6 +31,7 @@ export {
   computeNameTokenSimilarity,
   evaluateLedgerAlerts,
   evaluatePreSavePriceChecks,
+  evaluateSupplierItemPriceHike,
   extractPackSizeToken,
   getInvoiceChronoSortMeta,
   getInvoicePriceAlertSummary,
