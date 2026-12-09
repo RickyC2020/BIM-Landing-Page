@@ -3,6 +3,7 @@ import {
   buildAllInvoicesPriceAlertMap as coreBuildAllInvoicesPriceAlertMap,
   buildSupplierItemHistoryMap as coreBuildSupplierItemHistoryMap,
   computeNameTokenSimilarity as coreComputeNameTokenSimilarity,
+  evaluateLedgerAlerts as coreEvaluateLedgerAlerts,
   evaluatePreSavePriceChecks as coreEvaluatePreSavePriceChecks,
   extractPackSizeToken as coreExtractPackSizeToken,
   getInvoicePriceAlertSummary as coreGetInvoicePriceAlertSummary,
@@ -18,6 +19,8 @@ import {
   type ActivePriceHikeItemAlert as CoreActivePriceHikeItemAlert,
   type InvoicePriceAlertSummary as CoreInvoicePriceAlertSummary,
   type ItemPriceHistoryEntry as CoreItemPriceHistoryEntry,
+  type LedgerAlertsEvaluationResult as CoreLedgerAlertsEvaluationResult,
+  type LedgerRowAlertSummary as CoreLedgerRowAlertSummary,
   type LineItemCheckDetails as CoreLineItemCheckDetails,
   type PreSavePriceCheckIssue as CorePreSavePriceCheckIssue,
   type PreSavePriceCheckResult as CorePreSavePriceCheckResult,
@@ -32,6 +35,8 @@ export type LineItemCheckDetails = CoreLineItemCheckDetails;
 export type ActivePriceHikeItemAlert = CoreActivePriceHikeItemAlert;
 export type ActiveCheckPriceItemAlert = CoreActiveCheckPriceItemAlert;
 export type InvoicePriceAlertSummary = CoreInvoicePriceAlertSummary;
+export type LedgerRowAlertSummary = CoreLedgerRowAlertSummary;
+export type LedgerAlertsEvaluationResult = CoreLedgerAlertsEvaluationResult;
 export type PreSavePriceCheckIssue = CorePreSavePriceCheckIssue;
 export type PreSavePriceCheckResult = CorePreSavePriceCheckResult;
 
@@ -132,6 +137,17 @@ export function buildAllInvoicesPriceAlertMap(
     lang,
     skuAliasesBySupplier,
   );
+}
+
+export function evaluateLedgerAlerts(
+  invoices: InvoiceRecord[] | undefined,
+  options?: {
+    lang?: Language;
+    skuAliasesBySupplier?: Map<string, Record<string, string>>;
+    activeIds?: Set<string>;
+  },
+): LedgerAlertsEvaluationResult {
+  return coreEvaluateLedgerAlerts(invoices, options);
 }
 
 export function evaluatePreSavePriceChecks(params: {

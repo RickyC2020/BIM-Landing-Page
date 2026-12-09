@@ -5,9 +5,11 @@ import type {
   ActivePriceHikeItemAlert,
   InvoicePriceAlertSummary,
   ItemPriceHistoryEntry,
+  LedgerAlertsEvaluationResult,
   LedgerInvoiceRecord,
   LedgerLanguage,
   LedgerLineItem,
+  LedgerRowAlertSummary,
   LineItemCheckDetails,
   PreSavePriceCheckIssue,
   PreSavePriceCheckResult,
@@ -991,6 +993,63 @@ export function buildAllInvoicesPriceAlertMap(
   });
 
   return result;
+}
+
+export function evaluateLedgerAlerts(
+  receipts: LedgerInvoiceRecord[] | undefined,
+  options: {
+    lang?: LedgerLanguage;
+    skuAliasesBySupplier?: Map<string, Record<string, string>>;
+    activeIds?: Set<string>;
+  } = {},
+): LedgerAlertsEvaluationResult {
+  const { lang = 'en', skuAliasesBySupplier, activeIds } = options;
+  const activeReceipts = Array.isArray(receipts)
+    ? receipts.filter(
+        (inv) => inv && !inv.deleted && !inv.isDeleted && !inv.deletedAt,
+      )
+    : [];
+
+  const duplicateIds = getDuplicateInvoiceIds(activeReceipts);
+  const alertsByReceiptId = buildAllInvoicesPriceAlertMap(
+    activeReceipts,
+    lang,
+    skuAliasesBySupplier,
+  );
+  const rowAlertsById = new Map<string, LedgerRowAlertSummary>();
+
+  for (const inv of activeReceipts) {
+    const id = String(inv.id || '').trim();
+    if (!id) continue;
+    const isDuplicate = duplicateIds.has(id) && inv.duplicateDismissed !== true;
+    const summary = isDuplicate ? null : (alertsByReceiptId.get(id) ?? null);
+    rowAlertsById.set(id, {
+      id,
+      priceHikeCount: summary?.priceHikeCount ?? 0,
+      priceCheckCount: summary?.priceCheckCount ?? 0,
+      maxHikePercent: summary?.maxHikePercent ?? 0,
+      priceIncreasePct: summary?.maxHikePercent ?? 0,
+      checkPrice: (summary?.priceCheckCount ?? 0) > 0,
+      isDuplicate,
+      summary,
+    });
+  }
+
+  let priceIncreaseCount = 0;
+  let warningCount = 0;
+  alertsByReceiptId.forEach((summary, recId) => {
+    if (activeIds && !activeIds.has(recId)) return;
+    priceIncreaseCount += summary.priceHikeCount || 0;
+    warningCount += summary.priceCheckCount || 0;
+  });
+
+  return {
+    alertsByReceiptId,
+    rowAlertsById,
+    duplicateIds,
+    priceIncreaseCount,
+    warningCount,
+  };
 }
 
 export function evaluatePreSavePriceChecks({

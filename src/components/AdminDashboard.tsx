@@ -110,7 +110,7 @@ const SuppliersTab = lazy(() =>
   import('./SuppliersTab').then((m) => ({ default: m.SuppliersTab })),
 );
 import {
-  buildAllInvoicesPriceAlertMap,
+  evaluateLedgerAlerts,
 } from '../utils/priceCheck';
 
 interface AdminDashboardProps {
@@ -1826,23 +1826,16 @@ export function AdminDashboard({
     return map;
   }, [data?.suppliers]);
 
-  const priceAlertsByInvoiceId = useMemo(() => {
-    return buildAllInvoicesPriceAlertMap(
-      allInvoicesForAlerts,
+  const {
+    alertsByReceiptId: priceAlertsByInvoiceId,
+    priceIncreaseCount: totalPriceHikeAlerts,
+    warningCount: totalPriceCheckAlerts,
+  } = useMemo(() => {
+    return evaluateLedgerAlerts(allInvoicesForAlerts, {
       lang,
       skuAliasesBySupplier,
-    );
-  }, [allInvoicesForAlerts, lang, skuAliasesBySupplier]);
-
-  const { totalPriceHikeAlerts, totalPriceCheckAlerts } = useMemo(() => {
-    let priceHike = 0;
-    let priceCheck = 0;
-    priceAlertsByInvoiceId.forEach((summary) => {
-      priceHike += summary.priceHikeCount;
-      priceCheck += summary.priceCheckCount;
     });
-    return { totalPriceHikeAlerts: priceHike, totalPriceCheckAlerts: priceCheck };
-  }, [priceAlertsByInvoiceId]);
+  }, [allInvoicesForAlerts, lang, skuAliasesBySupplier]);
 
   const filteredInvoices = useMemo(() => {
     if (!data?.invoices) return [];
@@ -1940,6 +1933,9 @@ export function AdminDashboard({
         alertType === 'priceHike'
           ? { priceHikeDismissed: true }
           : { priceCheckDismissed: true };
+      setOlderInvoices((prev) =>
+        prev.map((item) => (item.id === inv.id ? { ...item, ...patch } : item)),
+      );
       setData((prev) =>
         prev
           ? {

@@ -103,6 +103,25 @@ export interface InvoicePriceAlertSummary {
   activeCheckPriceByIndex: Map<number, ActiveCheckPriceItemAlert>;
 }
 
+export interface LedgerRowAlertSummary {
+  id: string;
+  priceHikeCount: number;
+  priceCheckCount: number;
+  maxHikePercent: number;
+  priceIncreasePct: number;
+  checkPrice: boolean;
+  isDuplicate: boolean;
+  summary: InvoicePriceAlertSummary | null;
+}
+
+export interface LedgerAlertsEvaluationResult {
+  alertsByReceiptId: Map<string, InvoicePriceAlertSummary>;
+  rowAlertsById: Map<string, LedgerRowAlertSummary>;
+  duplicateIds: Set<string>;
+  priceIncreaseCount: number;
+  warningCount: number;
+}
+
 export interface PreSavePriceCheckIssue {
   itemIndex: number;
   itemName: string;
