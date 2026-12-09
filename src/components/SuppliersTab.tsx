@@ -606,7 +606,9 @@ export function SuppliersTab({
               if (!matchedKey) {
                 let bestNameSim = 0;
                 itemMap.forEach((existingGroup, existingKey) => {
-                  if (!existingKey.startsWith('name:')) return;
+                  const isCodeBucket = existingKey.startsWith('code:');
+                  if (!isCodeBucket && !existingKey.startsWith('name:')) return;
+                  if (isCodeBucket && existingGroup._fromAlias) return;
                   const existingName =
                     existingGroup.nameEn || existingGroup.nameZh || '';
                   const coreSim = coreMatchScore(rawDisplayName, existingName);
@@ -614,7 +616,9 @@ export function SuppliersTab({
                     computeNameTokenSimilarity(rawDisplayName, existingName),
                     coreSim,
                   );
-                  if (sim >= 0.88 && coreSim >= 0.75 && sim > bestNameSim) {
+                  const threshold = isCodeBucket ? 0.95 : 0.88;
+                  const coreThreshold = isCodeBucket ? 0.95 : 0.75;
+                  if (sim >= threshold && coreSim >= coreThreshold && sim > bestNameSim) {
                     bestNameSim = sim;
                     matchedKey = existingKey;
                   }
