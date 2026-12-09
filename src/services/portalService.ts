@@ -758,15 +758,8 @@ function normalizeLineItem(raw: unknown): InvoiceLineItem {
       : qty > 0
         ? totalPrice / qty
         : totalPrice;
-  if (qty > 0 && totalPrice > 0) {
-    const derivedUnit = Math.round((totalPrice / qty) * 100) / 100;
-    if (
-      !unitPrice ||
-      unitPrice <= 0 ||
-      Math.abs(unitPrice - derivedUnit) > Math.max(1.0, derivedUnit * 0.05)
-    ) {
-      unitPrice = derivedUnit;
-    }
+  if (qty > 0 && totalPrice > 0 && (!unitPrice || unitPrice <= 0)) {
+    unitPrice = Math.round((totalPrice / qty) * 100) / 100;
   }
   const nameEn = String(
     it.nameEn || it.name || it.description || it.itemName || 'Item',
