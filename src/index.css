@@ -239,21 +239,25 @@
   animation: phraseSwapIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.hero-flip-stage {
-  perspective: 900px;
+.hero-line-flip-slot {
+  display: block;
+  perspective: 700px;
+  overflow: hidden;
+  padding-bottom: 0.08em;
+  margin-bottom: -0.08em;
 }
 
 .animate-phrase-flip-out {
   transform-origin: 50% 100%;
   backface-visibility: hidden;
-  animation: phraseFlipOut 280ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  animation: phraseFlipOut 240ms cubic-bezier(0.4, 0, 0.2, 1) both;
   will-change: transform, opacity;
 }
 
 .animate-phrase-flip-in {
   transform-origin: 50% 0%;
   backface-visibility: hidden;
-  animation: phraseFlipIn 360ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+  animation: phraseFlipIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
 }
 

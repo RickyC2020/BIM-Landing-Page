@@ -89,30 +89,30 @@ const StandaloneImageViewer = lazy(() =>
 
 const HERO_PHRASES_EN = [
   {
-    text: 'Stay on Top of Due Dates & Restocks.',
+    lines: ['Stay on Top of', 'Due Dates &', 'Restocks.'],
     colorClass: 'text-[#2B6CB0]',
   },
   {
-    text: 'Catch Hidden Supplier Price Hikes.',
+    lines: ['Catch Hidden', 'Supplier Price', 'Hikes.'],
     colorClass: 'text-[#C2410C]',
   },
   {
-    text: 'Reorder Stock in One Tap on WhatsApp.',
+    lines: ['Reorder Stock', 'in One Tap on', 'WhatsApp.'],
     colorClass: 'text-[#0F766E]',
   },
 ] as const;
 
 const HERO_PHRASES_ZH = [
   {
-    text: '随时掌握付款到期日与补货时机。',
+    lines: ['随时掌握', '付款到期日', '与补货时机。'],
     colorClass: 'text-[#2B6CB0]',
   },
   {
-    text: '即时发现隐蔽的供应商涨价。',
+    lines: ['即时发现', '隐蔽的供应商', '涨价明细。'],
     colorClass: 'text-[#C2410C]',
   },
   {
-    text: '通过 WhatsApp 一键向供应商补货。',
+    lines: ['通过 WhatsApp', '一键向供应商', '快速补货。'],
     colorClass: 'text-[#0F766E]',
   },
 ] as const;
@@ -506,7 +506,7 @@ export function App() {
           current: (s.current + 1) % HERO_PHRASES_EN.length,
           prev: s.current,
         }));
-      }, 3200);
+      }, 3400);
     };
     const stopTimer = () => {
       if (timerId !== null) {
@@ -968,7 +968,14 @@ export function App() {
                           ? '轻松拍下供应商发票。'
                           : 'Snap Your Supplier Invoices.'}
                       </span>
-                      <span className="hero-flip-stage relative mt-1 block min-h-[84px] animate-hero-line-2 sm:min-h-[104px] lg:min-h-[124px]">
+                      <span
+                        aria-label={(lang === 'zh'
+                          ? HERO_PHRASES_ZH
+                          : HERO_PHRASES_EN)[
+                          phraseState.current % HERO_PHRASES_EN.length
+                        ].lines.join(' ')}
+                        className="mt-1 block animate-hero-line-2"
+                      >
                         {(() => {
                           const phrases =
                             lang === 'zh' ? HERO_PHRASES_ZH : HERO_PHRASES_EN;
@@ -980,39 +987,52 @@ export function App() {
                               : null;
                           const isTransitioning = phraseState.prev !== null;
 
-                          return (
-                            <>
-                              <span className="grid">
-                                {phrases.map((phrase) => (
+                          return [0, 1, 2].map((lineIdx) => {
+                            const outDelayMs = lineIdx * 110;
+                            const inDelayMs = lineIdx * 110 + 120;
+                            return (
+                              <span
+                                key={lineIdx}
+                                aria-hidden="true"
+                                className="hero-line-flip-slot relative"
+                              >
+                                <span className="grid">
+                                  {phrases.map((phrase, pIdx) => (
+                                    <span
+                                      key={pIdx}
+                                      className="invisible col-start-1 row-start-1 select-none sm:whitespace-nowrap"
+                                    >
+                                      {phrase.lines[lineIdx]}
+                                    </span>
+                                  ))}
                                   <span
-                                    key={phrase.text}
-                                    aria-hidden="true"
-                                    className="invisible col-start-1 row-start-1 select-none"
+                                    key={`cur-${lang}-${phraseState.current}-${lineIdx}`}
+                                    style={
+                                      isTransitioning
+                                        ? { animationDelay: `${inDelayMs}ms` }
+                                        : undefined
+                                    }
+                                    className={`relative col-start-1 row-start-1 sm:whitespace-nowrap ${activePhrase.colorClass} ${
+                                      isTransitioning
+                                        ? 'animate-phrase-flip-in'
+                                        : ''
+                                    }`}
                                   >
-                                    {phrase.text}
+                                    {activePhrase.lines[lineIdx]}
                                   </span>
-                                ))}
-                                <span
-                                  key={`cur-${lang}-${phraseState.current}`}
-                                  aria-label={activePhrase.text}
-                                  className={`relative col-start-1 row-start-1 ${activePhrase.colorClass} ${
-                                    isTransitioning ? 'animate-phrase-flip-in' : ''
-                                  }`}
-                                >
-                                  {activePhrase.text}
                                 </span>
+                                {prevPhrase && (
+                                  <span
+                                    key={`prev-${lang}-${phraseState.current}-${phraseState.prev}-${lineIdx}`}
+                                    style={{ animationDelay: `${outDelayMs}ms` }}
+                                    className={`pointer-events-none absolute inset-0 select-none sm:whitespace-nowrap animate-phrase-flip-out ${prevPhrase.colorClass}`}
+                                  >
+                                    {prevPhrase.lines[lineIdx]}
+                                  </span>
+                                )}
                               </span>
-                              {prevPhrase && (
-                                <span
-                                  key={`prev-${lang}-${phraseState.current}-${phraseState.prev}`}
-                                  aria-hidden="true"
-                                  className={`pointer-events-none absolute inset-0 select-none animate-phrase-flip-out ${prevPhrase.colorClass}`}
-                                >
-                                  {prevPhrase.text}
-                                </span>
-                              )}
-                            </>
-                          );
+                            );
+                          });
                         })()}
                       </span>
                     </h1>
