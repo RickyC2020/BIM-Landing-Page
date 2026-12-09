@@ -464,6 +464,7 @@ export function SuppliersTab({
           _fromAlias?: boolean;
         }
       >();
+      const skuToBucketKey = new Map<string, string>();
 
       sortedInvoices.forEach((inv) => {
         const invAny = inv as unknown as Record<string, unknown>;
@@ -565,6 +566,10 @@ export function SuppliersTab({
             }
           }
 
+          if (!itemMap.has(itemKey) && skuToBucketKey.has(itemKey)) {
+            itemKey = skuToBucketKey.get(itemKey)!;
+          }
+
           if (!itemMap.has(itemKey)) {
             const rawDisplayName = String(nameEn || nameZh || '').trim();
             let matchedKey = '';
@@ -592,6 +597,26 @@ export function SuppliersTab({
                   matchedKey = existingKey;
                 }
               });
+              if (!matchedKey) {
+                let bestNameSim = 0;
+                itemMap.forEach((existingGroup, existingKey) => {
+                  if (!existingKey.startsWith('name:')) return;
+                  const existingName =
+                    existingGroup.nameEn || existingGroup.nameZh || '';
+                  const coreSim = coreMatchScore(rawDisplayName, existingName);
+                  const sim = Math.max(
+                    computeNameTokenSimilarity(rawDisplayName, existingName),
+                    coreSim,
+                  );
+                  if (sim >= 0.88 && coreSim >= 0.75 && sim > bestNameSim) {
+                    bestNameSim = sim;
+                    matchedKey = existingKey;
+                  }
+                });
+                if (matchedKey) {
+                  skuToBucketKey.set(itemKey, matchedKey);
+                }
+              }
             } else if (rawDisplayName) {
               let bestSim = 0;
               itemMap.forEach((existingGroup, existingKey) => {
