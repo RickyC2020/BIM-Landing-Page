@@ -497,6 +497,8 @@ export function SuppliersTab({
               ? (invAny.extractedItems as typeof inv.items)
               : [];
         totalLineItems += invItems.length;
+        const NON_PRODUCT_RE =
+          /^(sub[\s-]?total|total|grand total|gct|tax|vat|discount|delivery|freight|shipping|rounding|balance|amount due|payment|cash|change|credit|service charge|handling fee)$/i;
         invItems.forEach((it) => {
           const itAny = it as unknown as Record<string, unknown>;
           const nameEn = String(
@@ -508,6 +510,9 @@ export function SuppliersTab({
               '',
           ).trim();
           const nameZh = String(it.nameZh ?? '').trim();
+          if (NON_PRODUCT_RE.test(nameEn) || NON_PRODUCT_RE.test(nameZh)) {
+            return;
+          }
           const fallbackNameKey = normalizeMatchKey(nameEn || nameZh);
           const unaliasedKey = normalizeSupplierItemKey(itAny, null);
           let itemKey = normalizeSupplierItemKey(
@@ -651,6 +656,9 @@ export function SuppliersTab({
             currency,
             usdRates,
           );
+          if (it.isSample || unitPrice <= 0 || totalPrice <= 0) {
+            return;
+          }
 
           let group = itemMap.get(itemKey);
           if (!group) {
