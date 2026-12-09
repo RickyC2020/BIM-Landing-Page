@@ -109,10 +109,18 @@ const appCopy = {
       searchPlaceholder: 'Search by company name or invoice #...',
       totalSaved: 'TOTAL SAVED',
       receiptsCount: '3 receipts',
+      receiptsCountFour: '4 receipts',
       receiptsCountTwo: '2 receipts',
+      paidStatusText: 'Paid',
       ledgerTotal: 'LEDGER TOTAL',
       mtdGct: 'MTD Tax: J$61,927',
       filters: ['All', 'Overdue', 'Due', 'Paid'],
+      incomingCard: {
+        supplier: 'St. Ann Beverage Supply',
+        invoiceNo: 'INV-2026-412 · Net 14',
+        amount: 'J$101,315',
+        badge: 'OCR Scan',
+      },
       cards: [
         {
           supplier: 'Blue Mountain Wholesale Ltd.',
@@ -269,10 +277,18 @@ const appCopy = {
       searchPlaceholder: '按公司名称或发票号搜索...',
       totalSaved: '已保存总计',
       receiptsCount: '3 张收据',
+      receiptsCountFour: '4 张收据',
       receiptsCountTwo: '2 张收据',
+      paidStatusText: '已付',
       ledgerTotal: '账本总额',
       mtdGct: '本月税额: J$61,927',
       filters: ['全部', '已逾期', '今日到期', '已付'],
+      incomingCard: {
+        supplier: '圣安妮饮品供应',
+        invoiceNo: 'INV-2026-412 · 14天账期',
+        amount: 'J$101,315',
+        badge: 'OCR 扫描',
+      },
       cards: [
         {
           supplier: '蓝山批发有限公司',
@@ -367,15 +383,27 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
   const [activeStep, setActiveStep] = useState<AppStep>('scan');
   const [isPlaying, setIsPlaying] = useState(true);
   const [tapPhase, setTapPhase] = useState(false);
+  const [demoMs, setDemoMs] = useState(0);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  );
 
   const c = appCopy[lang];
   const activeTabIndex = STEPS.indexOf(activeStep);
 
-  // Whether the newly scanned invoice (INV-2026-409) has landed in the cloud-synced iPad Ledger
-  const isNewInvoiceSynced = activeStep !== 'scan' || tapPhase;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setPrefersReducedMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || prefersReducedMotion) return;
     const timer = setInterval(() => {
       setActiveStep((prev) => {
         const idx = STEPS.indexOf(prev);
@@ -383,7 +411,32 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
       });
     }, AUTO_ADVANCE_MS);
     return () => clearInterval(timer);
-  }, [isPlaying]);
+  }, [isPlaying, prefersReducedMotion]);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      setDemoMs(0);
+      return;
+    }
+    if (!isPlaying) return;
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let acc = demoMs;
+
+    const tick = (now: number) => {
+      const dt = Math.min(100, Math.max(0, now - lastTs));
+      lastTs = now;
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        acc = (acc + dt) % 8000;
+        setDemoMs(acc);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying, prefersReducedMotion]);
 
   useEffect(() => {
     setTapPhase(false);
@@ -391,6 +444,25 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
     const t = setTimeout(() => setTapPhase(true), 2200);
     return () => clearTimeout(t);
   }, [activeStep]);
+
+  const showIncomingCard = !prefersReducedMotion && demoMs >= 100 && demoMs < 7200;
+  const showScanShimmer = !prefersReducedMotion && demoMs >= 150 && demoMs < 1350;
+  const isTallyComplete = !prefersReducedMotion && demoMs >= 2200 && demoMs < 7200;
+  const isCloudGlowActive = !prefersReducedMotion && demoMs >= 2200 && demoMs < 3500;
+  const isPriceHikePulsing = !prefersReducedMotion && demoMs >= 3500 && demoMs < 5200;
+  const isCrossDeviceSyncing = !prefersReducedMotion && demoMs >= 5200 && demoMs < 7000;
+  const isBlueMountainPaid = !prefersReducedMotion && demoMs >= 5500 && demoMs < 7200;
+
+  let animatedLedgerTotal = 412850;
+  if (!prefersReducedMotion && demoMs >= 2200 && demoMs < 7200) {
+    if (demoMs >= 3500) {
+      animatedLedgerTotal = 514165;
+    } else {
+      const progress = Math.min(1, Math.max(0, (demoMs - 2200) / 1300));
+      const eased = 1 - Math.pow(1 - progress, 3);
+      animatedLedgerTotal = 412850 + Math.round((514165 - 412850) * eased);
+    }
+  }
 
   const LanguagePill = ({ compact = false }: { compact?: boolean }) => (
     <button
@@ -411,9 +483,7 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
     </button>
   );
 
-  const visibleIpadCards = isNewInvoiceSynced
-    ? c.ledger.cards
-    : c.ledger.cards.slice(1);
+  const visibleIpadCards = c.ledger.cards;
 
   return (
     <div className="flex flex-col items-center">
@@ -434,7 +504,11 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
               <div className="flex items-center gap-2">
                 <span>9:41</span>
                 <span className="hidden text-[#64748B] sm:inline">· {c.ipad.deviceBadge}</span>
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-700">
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-700 transition-shadow duration-300 ${
+                    isCloudGlowActive ? 'animate-cloud-glow' : ''
+                  }`}
+                >
                   <Cloud className="h-2.5 w-2.5 shrink-0" />
                   {c.ipad.syncedCloud}
                 </span>
@@ -474,30 +548,73 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
                     <p className="text-[8.5px] font-bold tracking-wider text-[#64748B]">
                       {c.ipad.totalSaved}
                     </p>
-                    <p className="text-[11px] font-bold text-[#0F172A]">
-                      {isNewInvoiceSynced ? c.ledger.receiptsCount : c.ledger.receiptsCountTwo}
+                    <p className="text-[11px] font-bold tabular-nums text-[#0F172A]">
+                      {isTallyComplete ? c.ledger.receiptsCountFour : c.ledger.receiptsCount}
                     </p>
                   </div>
                   <div className="text-right">
                     <p className="text-[8.5px] font-bold tracking-wider text-[#64748B]">
                       {c.ipad.ledgerTotal}
                     </p>
-                    <p className="font-mono text-xs font-extrabold text-[#0F172A]">
-                      {isNewInvoiceSynced ? 'J$412,850' : 'J$311,535'}
+                    <p className="font-mono text-xs font-extrabold tabular-nums text-[#0F172A]">
+                      J${animatedLedgerTotal.toLocaleString('en-US')}
                     </p>
                   </div>
                 </div>
 
                 {/* Invoice Cards List */}
                 <div className="space-y-1.5 overflow-y-auto pr-0.5">
+                  {showIncomingCard && (
+                    <div
+                      key="incoming-st-ann"
+                      className="relative overflow-hidden rounded-xl border border-[#0F766E]/40 bg-[#F0FDFA]/90 p-2 shadow-xs animate-sync-slide-in"
+                    >
+                      {showScanShimmer && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 animate-teal-shimmer bg-gradient-to-r from-transparent via-[#10B981]/25 to-transparent"
+                        />
+                      )}
+                      <div className="relative flex items-start justify-between gap-1.5">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1">
+                            <p className="truncate text-[10.5px] font-bold text-[#0F172A]">
+                              {c.ledger.incomingCard.supplier}
+                            </p>
+                            <span className="shrink-0 rounded bg-[#0F766E]/10 px-1 py-0.2 text-[8px] font-bold text-[#0F766E]">
+                              {c.ledger.incomingCard.badge}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 font-mono text-[9px] text-[#64748B]">
+                            {c.ledger.incomingCard.invoiceNo}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="font-mono text-[10.5px] font-bold tabular-nums text-[#0F172A]">
+                            {c.ledger.incomingCard.amount}
+                          </p>
+                          <span className="mt-0.5 inline-block rounded-full border border-teal-200 bg-teal-50 px-1.5 py-0.2 text-[8.5px] font-bold text-[#0F766E]">
+                            {c.ipad.terms}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   {visibleIpadCards.map((card, idx) => {
-                    const isJustSyncedCard = isNewInvoiceSynced && idx === 0;
+                    const isBlueMountain = idx === 0;
+                    const showJustSynced = isBlueMountain && isCrossDeviceSyncing;
+                    const effectiveStatus =
+                      isBlueMountain && isBlueMountainPaid ? 'paid' : card.status;
+                    const effectiveStatusText =
+                      isBlueMountain && isBlueMountainPaid
+                        ? c.ledger.paidStatusText
+                        : card.statusText;
                     return (
                       <div
                         key={card.invoiceNo}
                         className={`rounded-xl border p-2 transition-all duration-300 ${
-                          isJustSyncedCard
-                            ? 'animate-sync-slide-in border-[#3B6E9C]/60 bg-[#F0F9FF]/80 shadow-xs'
+                          showJustSynced
+                            ? 'border-emerald-300 bg-emerald-50/50 shadow-xs'
                             : 'border-[#E2E8F0] bg-white'
                         }`}
                       >
@@ -507,7 +624,7 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
                               <p className="truncate text-[10.5px] font-bold text-[#0F172A]">
                                 {card.supplier}
                               </p>
-                              {isJustSyncedCard && (
+                              {showJustSynced && (
                                 <span className="shrink-0 rounded bg-emerald-100 px-1 py-0.2 text-[8px] font-bold text-emerald-700">
                                   {c.ipad.justSynced}
                                 </span>
@@ -522,15 +639,15 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
                               {card.amount}
                             </p>
                             <span
-                              className={`mt-0.5 inline-block rounded-full border px-1.5 py-0.2 text-[8.5px] font-bold ${
-                                card.status === 'paid'
+                              className={`mt-0.5 inline-block rounded-full border px-1.5 py-0.2 text-[8.5px] font-bold transition-colors duration-300 ${
+                                effectiveStatus === 'paid'
                                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                  : card.status === 'due'
+                                  : effectiveStatus === 'due'
                                     ? 'border-amber-200 bg-amber-50 text-amber-700'
                                     : 'border-rose-200 bg-rose-50 text-rose-700'
                               }`}
                             >
-                              {card.statusText}
+                              {effectiveStatusText}
                             </span>
                           </div>
                         </div>
@@ -552,80 +669,91 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
                     </div>
                   </div>
 
-                  {isNewInvoiceSynced ? (
-                    <div className="mt-2 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="truncate text-[10px] font-bold text-[#1C608C]">
-                          {c.scan.supplierValue}
-                        </span>
-                      </div>
-                      <p className="font-mono text-[9px] text-[#64748B]">
-                        {c.scan.invoiceNoValue} · {c.ipad.terms}
-                      </p>
+                  <div className="mt-2 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="truncate text-[10px] font-bold text-[#1C608C]">
+                        {c.scan.supplierValue}
+                      </span>
+                    </div>
+                    <p className="font-mono text-[9px] text-[#64748B]">
+                      {c.scan.invoiceNoValue} · {c.ipad.terms}
+                    </p>
 
-                      <div className="space-y-1 border-t border-[#F1F5F9] pt-1.5">
-                        {c.scan.items.map((item, i) => (
-                          <div key={item.name} className="text-[9px]">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="truncate font-medium text-[#0F172A]">
-                                {item.name}
-                              </span>
-                              <span className="shrink-0 font-mono font-semibold text-[#0F172A]">
-                                {item.total}
-                              </span>
-                            </div>
-                            {i === 0 && (
-                              <span className="mt-0.5 inline-block animate-radar-once rounded bg-[#FEF2F2] px-1 py-0.2 font-mono text-[8px] font-extrabold text-[#DC2626] ring-1 ring-[#FECACA]">
-                                ▲ +5.8%
-                              </span>
-                            )}
+                    <div className="space-y-1 border-t border-[#F1F5F9] pt-1.5">
+                      {c.scan.items.map((item, i) => (
+                        <div key={item.name} className="text-[9px]">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate font-medium text-[#0F172A]">
+                              {item.name}
+                            </span>
+                            <span className="shrink-0 font-mono font-semibold text-[#0F172A]">
+                              {item.total}
+                            </span>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="mt-8 flex flex-col items-center justify-center text-center">
-                      <RefreshCw className="h-5 w-5 animate-spin text-[#1C608C]" />
-                      <p className="mt-2 text-[10px] font-semibold text-[#64748B]">
-                        {c.ipad.waitingScan}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {isNewInvoiceSynced && (
-                  <div className="mt-2 space-y-0.5 border-t border-[#E2E8F0] pt-1.5 text-[9.5px]">
-                    <div className="flex justify-between text-[#64748B]">
-                      <span>{c.ipad.subtotal}</span>
-                      <span className="font-mono">J$88,100.00</span>
-                    </div>
-                    <div className="flex justify-between text-[#64748B]">
-                      <span>{c.ipad.gct}</span>
-                      <span className="font-mono">J$13,215.00</span>
-                    </div>
-                    <div className="flex justify-between font-bold text-[#0F172A]">
-                      <span>{c.ipad.total}</span>
-                      <span className="font-mono text-[#1C608C]">J$101,315.00</span>
+                          {i === 0 && (
+                            <span
+                              className={`mt-0.5 inline-block rounded bg-[#FFF7ED] px-1 py-0.2 font-mono text-[8px] font-extrabold text-[#C2410C] ring-1 ring-[#FDBA74] ${
+                                isPriceHikePulsing ? 'animate-terracotta-ring' : ''
+                              }`}
+                            >
+                              ▲ +5.8%
+                            </span>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   </div>
-                )}
+                </div>
+
+                <div className="mt-2 space-y-0.5 border-t border-[#E2E8F0] pt-1.5 text-[9.5px]">
+                  <div className="flex justify-between text-[#64748B]">
+                    <span>{c.ipad.subtotal}</span>
+                    <span className="font-mono">J$88,100.00</span>
+                  </div>
+                  <div className="flex justify-between text-[#64748B]">
+                    <span>{c.ipad.gct}</span>
+                    <span className="font-mono">J$13,215.00</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[#0F172A]">
+                    <span>{c.ipad.total}</span>
+                    <span className="font-mono text-[#1C608C]">J$101,315.00</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
         {/* ==================== CROSS-DEVICE SYNC PULSE BRIDGE ==================== */}
-        {activeStep === 'scan' && tapPhase && (
+        {isCrossDeviceSyncing && (
           <div
             aria-hidden="true"
-            className="pointer-events-none z-20 hidden items-center gap-1.5 rounded-full border border-[#3B6E9C]/40 bg-white/95 px-2.5 py-1 text-[10px] font-bold text-[#3B6E9C] shadow-md backdrop-blur-sm md:absolute md:bottom-[168px] md:left-[265px] md:inline-flex animate-sync-slide-in"
+            className="pointer-events-none z-20 hidden items-center gap-1.5 rounded-full border border-emerald-300/80 bg-white/95 px-2.5 py-1 text-[10px] font-bold text-emerald-700 shadow-md backdrop-blur-sm md:absolute md:bottom-[168px] md:left-[258px] md:inline-flex animate-sync-slide-in"
           >
             <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#3B6E9C] opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#3B6E9C]" />
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-600" />
             </span>
             <span>{c.ipad.justSynced}</span>
-            <span className="h-0.5 w-6 rounded-full bg-gradient-to-r from-[#3B6E9C] to-emerald-500" />
+            <svg
+              width="34"
+              height="10"
+              viewBox="0 0 34 10"
+              fill="none"
+              className="shrink-0"
+            >
+              <line
+                x1="2"
+                y1="5"
+                x2="32"
+                y2="5"
+                stroke="#10B981"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeDasharray="4 4"
+                className="animate-svg-signal"
+              />
+            </svg>
           </div>
         )}
 
