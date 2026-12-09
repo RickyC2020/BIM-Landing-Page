@@ -166,7 +166,7 @@ export function Navbar({
           >
             <span
               aria-hidden="true"
-              className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-200 ease-out motion-reduce:transition-none ${
+              className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                 lang === 'zh' ? 'translate-x-full' : 'translate-x-0'
               }`}
             />
@@ -206,7 +206,7 @@ export function Navbar({
                 />
               ) : (
                 <span
-                  className={`relative inline-flex shrink-0 overflow-hidden rounded-full p-[1.5px] shadow-sm transition-[max-width] duration-[350ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                  className={`group relative inline-flex shrink-0 overflow-hidden rounded-full p-[1.5px] shadow-sm transition-[max-width,transform,box-shadow] duration-[350ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] hover:shadow-md motion-reduce:transform-none motion-reduce:transition-none ${
                     isPortalView ? 'max-w-[40px]' : 'max-w-[224px]'
                   }`}
                 >
@@ -252,7 +252,7 @@ export function Navbar({
                       <span className="truncate">
                         {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
                       </span>
-                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#1E4872]/80" />
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#1E4872]/80 transition-transform duration-[180ms] ease-out group-hover:translate-x-1 motion-reduce:transform-none motion-reduce:transition-none" />
                     </span>
                     <span
                       aria-hidden={!isPortalView}
@@ -382,7 +382,7 @@ export function Navbar({
                           setMobileOpen(false);
                           onOpenDashboard?.();
                         }}
-                        className="relative z-10 inline-flex w-full items-center justify-center gap-2 truncate rounded-full bg-sky-50 px-4 py-2.5 text-sm font-semibold text-[#1E4872] transition-colors hover:bg-blue-100/90 cursor-pointer"
+                        className="group relative z-10 inline-flex w-full items-center justify-center gap-2 truncate rounded-full bg-sky-50 px-4 py-2.5 text-sm font-semibold text-[#1E4872] transition-all duration-[180ms] ease-out hover:-translate-y-[1px] hover:bg-blue-100/90 hover:shadow-sm cursor-pointer motion-reduce:transform-none motion-reduce:transition-none"
                       >
                         {!storeName && profileLoading ? (
                           <span className="inline-block h-3.5 w-20 animate-pulse rounded bg-[#1E4872]/20 align-middle" />
@@ -395,7 +395,7 @@ export function Navbar({
                             <span className="truncate">
                               {storeName || (lang === 'zh' ? '管理后台' : 'Dashboard')}
                             </span>
-                            <ArrowUpRight className="h-4 w-4 shrink-0 text-[#1E4872]/80" />
+                            <ArrowUpRight className="h-4 w-4 shrink-0 text-[#1E4872]/80 transition-transform duration-[180ms] ease-out group-hover:translate-x-1 motion-reduce:transform-none motion-reduce:transition-none" />
                           </>
                         )}
                       </button>

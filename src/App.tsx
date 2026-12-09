@@ -768,7 +768,7 @@ export function App() {
               >
                 <span
                   aria-hidden="true"
-                  className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                  className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                     lang === 'zh' ? 'translate-x-full' : 'translate-x-0'
                   }`}
                 />
@@ -1070,7 +1070,7 @@ export function App() {
                             ? openPortalSafely()
                             : handleOpenEarlyAccess('register')
                         }
-                        className="group inline-flex max-w-full items-center justify-center gap-2.5 rounded-xl bg-[#2B5876] px-6 py-3.5 text-[15px] font-semibold tracking-[-0.01em] text-white shadow-md shadow-[#2B5876]/20 transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#234861] hover:shadow-lg hover:shadow-[#2B5876]/25 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2B5876] sm:px-7 sm:py-4 sm:text-base cursor-pointer"
+                        className="group inline-flex max-w-full items-center justify-center gap-2.5 rounded-xl bg-[#2B5876] px-6 py-3.5 text-[15px] font-semibold tracking-[-0.01em] text-white shadow-md shadow-[#2B5876]/20 transition-all duration-[180ms] ease-out hover:-translate-y-[1px] hover:bg-[#234861] hover:shadow-lg hover:shadow-[#2B5876]/25 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2B5876] sm:px-7 sm:py-4 sm:text-base cursor-pointer motion-reduce:transform-none motion-reduce:transition-none"
                       >
                         <LayoutDashboard className="h-4 w-4 shrink-0 opacity-90" />
                         <span className="truncate max-w-[210px] sm:max-w-[320px]">
@@ -1082,7 +1082,7 @@ export function App() {
                               ? '打开网页端后台'
                               : 'Open Web Portal'}
                         </span>
-                        <ArrowRight className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
+                        <ArrowRight className="h-4 w-4 shrink-0 transition-transform duration-[180ms] ease-out group-hover:translate-x-1 motion-reduce:transform-none motion-reduce:transition-none" />
                       </button>
 
                       <p className="mt-3.5 flex flex-wrap items-center gap-2 text-xs font-medium text-[#64748B]">
