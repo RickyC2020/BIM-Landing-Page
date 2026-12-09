@@ -32,6 +32,7 @@ export {
   evaluateLedgerAlerts,
   evaluatePreSavePriceChecks,
   extractPackSizeToken,
+  getInvoiceChronoSortMeta,
   getInvoicePriceAlertSummary,
   getItemNormKey,
   getItemPriceHikePercent,
@@ -41,6 +42,7 @@ export {
   lookupItemPriceHistory,
   resolveItemHistoryMatch,
   resolveLineValues,
+  resolveSupplierLinePricing,
   tokenizeProductName,
 } from './priceCheck';
 export {

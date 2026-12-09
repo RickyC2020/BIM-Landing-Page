@@ -24,7 +24,12 @@ import {
   convertCurrency,
   DEFAULT_USD_RATES,
 } from '../services/currencyService';
-import { getDuplicateInvoiceIds, toTimestamp } from '@bim/ledger-core';
+import {
+  getDuplicateInvoiceIds,
+  getInvoiceChronoSortMeta,
+  resolveSupplierLinePricing,
+  toTimestamp,
+} from '@bim/ledger-core';
 import {
   computeReorderForecast,
   type ReorderForecastResult,
@@ -478,7 +483,8 @@ export function SuppliersTab({
           invAny.receiptDate ??
           invAny.invoice_date ??
           inv.createdAtMs;
-        const ts = parseInvoiceMs(inv.date) || (Number(inv.createdAtMs) || 0);
+        const chronoMeta = getInvoiceChronoSortMeta(inv);
+        const ts = chronoMeta.dayTs;
         const invItems = Array.isArray(inv.items)
           ? inv.items
           : Array.isArray(invAny.lineItems)
@@ -611,12 +617,9 @@ export function SuppliersTab({
             }
             if (matchedKey) itemKey = matchedKey;
           }
-          const rawTotalNum = Number(it.totalPrice) || 0;
-          const rawQtyNum = Number(it.quantity) || 0;
-          const qty = rawQtyNum > 0 ? rawQtyNum : rawTotalNum > 0 ? 1 : 0;
-          const rawUnitPrice =
-            Number(it.unitPrice) ||
-            (rawTotalNum > 0 && qty > 0 ? rawTotalNum / qty : 0);
+          const resolvedPricing = resolveSupplierLinePricing(it);
+          const qty = resolvedPricing.qty;
+          const rawUnitPrice = resolvedPricing.unitPrice;
           const unitPrice = convertCurrency(
             rawUnitPrice,
             inv.currency,
@@ -624,7 +627,7 @@ export function SuppliersTab({
             usdRates,
           );
           const totalPrice = convertCurrency(
-            Number(it.totalPrice) || 0,
+            resolvedPricing.totalPrice,
             inv.currency,
             currency,
             usdRates,
@@ -651,7 +654,7 @@ export function SuppliersTab({
               invoiceNumber: inv.invoiceNumber,
               date: typeof invDateRaw === 'string' ? invDateRaw : inv.date,
               timestamp: ts,
-              createdAtMs: inv.createdAtMs || 0,
+              createdAtMs: chronoMeta.createdAtMs || inv.createdAtMs || 0,
               unitPrice,
               rawUnitPrice,
               quantity: qty,

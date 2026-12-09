@@ -1291,3 +1291,46 @@ export function evaluatePreSavePriceChecks({
     subtotalWarning,
   };
 }
+
+/**
+ * Canonical supplier-item line pricing used by both Web (SuppliersTab) and Mobile (aggregateSupplierItems).
+ * Preserves explicit positive unitPrice without overwriting it with totalPrice / qty.
+ */
+export function resolveSupplierLinePricing(
+  item: LedgerLineItem | null | undefined,
+): { qty: number; unitPrice: number; totalPrice: number } {
+  if (!item) return { qty: 0, unitPrice: 0, totalPrice: 0 };
+  const resolved = resolveLineValues(item);
+  const qty = resolved.qty > 0 ? resolved.qty : resolved.totalPrice > 0 ? 1 : 0;
+  const unitPrice =
+    resolved.unitPrice > 0
+      ? resolved.unitPrice
+      : resolved.totalPrice > 0 && qty > 0
+        ? resolved.totalPrice / qty
+        : 0;
+  const totalPrice =
+    resolved.totalPrice > 0
+      ? resolved.totalPrice
+      : unitPrice > 0 && qty > 0
+        ? unitPrice * qty
+        : 0;
+  return {
+    qty: Number.isFinite(qty) ? qty : 0,
+    unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
+    totalPrice: Number.isFinite(totalPrice) ? totalPrice : 0,
+  };
+}
+
+/**
+ * Canonical chronological sort metadata for supplier invoice aggregation across Web and Mobile.
+ */
+export function getInvoiceChronoSortMeta(
+  inv: LedgerInvoiceRecord | null | undefined,
+): { dayTs: number; createdAtMs: number; invoiceNumber: string } {
+  if (!inv) return { dayTs: 0, createdAtMs: 0, invoiceNumber: '' };
+  const createdAtMs = getCreatedAtMs(inv);
+  const dateSource = inv.invoiceDate ?? inv.date ?? inv.createdAt ?? createdAtMs;
+  const dayTs = toTimestamp(dateSource) || createdAtMs;
+  const invoiceNumber = String(inv.invoiceNumber || '').trim();
+  return { dayTs, createdAtMs, invoiceNumber };
+}
