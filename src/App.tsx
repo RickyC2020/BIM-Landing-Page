@@ -88,17 +88,17 @@ const StandaloneImageViewer = lazy(() =>
 );
 
 const HERO_PHRASES_EN = [
-  { text: 'Supplier Invoices', colorClass: 'text-[#2B6CB0]' },
-  { text: 'Price Hikes', colorClass: 'text-[#C2410C]' },
-  { text: 'Due Dates', colorClass: 'text-[#B45309]' },
-  { text: 'Restocks', colorClass: 'text-[#15803D]' },
+  { text: 'Stay on Top of Due Dates & Restocks.', colorClass: 'text-[#2B6CB0]' },
+  { text: 'Catch Hidden Supplier Price Hikes.', colorClass: 'text-[#C2410C]' },
+  { text: 'Sync Every Item Across iPhone & Web.', colorClass: 'text-[#15803D]' },
+  { text: 'Reorder Stock in One Tap on WhatsApp.', colorClass: 'text-[#0F766E]' },
 ] as const;
 
 const HERO_PHRASES_ZH = [
-  { text: '供应商发票', colorClass: 'text-[#2B6CB0]' },
-  { text: '价格上涨', colorClass: 'text-[#C2410C]' },
-  { text: '付款到期日', colorClass: 'text-[#B45309]' },
-  { text: '补货提醒', colorClass: 'text-[#15803D]' },
+  { text: '随时掌握付款到期日与补货时机。', colorClass: 'text-[#2B6CB0]' },
+  { text: '即时发现隐蔽的供应商涨价。', colorClass: 'text-[#C2410C]' },
+  { text: 'iPhone 与网页端实时同步每项明细。', colorClass: 'text-[#15803D]' },
+  { text: '通过 WhatsApp 一键向供应商补货。', colorClass: 'text-[#0F766E]' },
 ] as const;
 
 export function App() {
@@ -484,7 +484,7 @@ export function App() {
       if (timerId !== null || document.visibilityState !== 'visible') return;
       timerId = window.setInterval(() => {
         setPhraseIndex((prev) => (prev + 1) % HERO_PHRASES_EN.length);
-      }, 3500);
+      }, 3200);
     };
     const stopTimer = () => {
       if (timerId !== null) {
@@ -940,28 +940,28 @@ export function App() {
                 <div className="grid items-start gap-12 lg:grid-cols-12 lg:gap-8">
                   {/* Left Copy */}
                   <div className="lg:col-span-5">
-                    <h1 className="mt-2 text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-[54px] lg:leading-[1.12]">
+                    <h1 className="mt-2 text-4xl font-extrabold leading-[1.12] tracking-tight text-[#1E293B] sm:text-5xl lg:text-[54px]">
                       <span className="block animate-hero-line-1">
                         {lang === 'zh'
                           ? '轻松拍下供应商发票。'
                           : 'Snap Your Supplier Invoices.'}
                       </span>
-                      <span className="block animate-hero-line-2">
-                        <span>
-                          {lang === 'zh' ? '全面掌控 ' : 'Stay on Top of '}
-                        </span>
+                      <span className="mt-1 grid min-h-[124px] animate-hero-line-2 sm:min-h-[148px] lg:min-h-[184px]">
                         {(() => {
                           const phrases =
                             lang === 'zh' ? HERO_PHRASES_ZH : HERO_PHRASES_EN;
                           const activePhrase =
                             phrases[phraseIndex % phrases.length];
+                          const tokens = activePhrase.text.split(/(\s+)/);
+                          let charOffset = 0;
+
                           return (
-                            <span className="inline-grid align-bottom">
+                            <>
                               {phrases.map((phrase) => (
                                 <span
                                   key={phrase.text}
                                   aria-hidden="true"
-                                  className="invisible col-start-1 row-start-1 select-none whitespace-nowrap"
+                                  className="invisible col-start-1 row-start-1 select-none"
                                 >
                                   {phrase.text}
                                 </span>
@@ -969,24 +969,68 @@ export function App() {
                               <span
                                 key={`${lang}-${phraseIndex}`}
                                 aria-label={activePhrase.text}
-                                className={`col-start-1 row-start-1 whitespace-nowrap ${activePhrase.colorClass}`}
+                                className={`col-start-1 row-start-1 ${activePhrase.colorClass}`}
                               >
-                                {Array.from(activePhrase.text).map(
-                                  (char, idx) => (
+                                {tokens.map((token, tokenIdx) => {
+                                  if (/^\s+$/.test(token)) {
+                                    const spaceDelay = charOffset * 22;
+                                    charOffset += 1;
+                                    return (
+                                      <span
+                                        key={`sp-${tokenIdx}`}
+                                        aria-hidden="true"
+                                        className="animate-char-swap"
+                                        style={{
+                                          animationDelay: `${spaceDelay}ms`,
+                                        }}
+                                      >
+                                        {' '}
+                                      </span>
+                                    );
+                                  }
+
+                                  const isAsciiWord = /^[\x00-\x7F]+$/.test(token);
+                                  const chars = Array.from(token);
+                                  const startOffset = charOffset;
+                                  charOffset += chars.length;
+
+                                  if (!isAsciiWord) {
+                                    return chars.map((char, cIdx) => (
+                                      <span
+                                        key={`${tokenIdx}-${cIdx}`}
+                                        aria-hidden="true"
+                                        className="animate-char-swap"
+                                        style={{
+                                          animationDelay: `${(startOffset + cIdx) * 22}ms`,
+                                        }}
+                                      >
+                                        {char}
+                                      </span>
+                                    ));
+                                  }
+
+                                  return (
                                     <span
-                                      key={idx}
-                                      aria-hidden="true"
-                                      className="animate-char-swap"
-                                      style={{
-                                        animationDelay: `${idx * 25}ms`,
-                                      }}
+                                      key={`w-${tokenIdx}`}
+                                      className="inline-block whitespace-nowrap"
                                     >
-                                      {char === ' ' ? '\u00A0' : char}
+                                      {chars.map((char, cIdx) => (
+                                        <span
+                                          key={cIdx}
+                                          aria-hidden="true"
+                                          className="animate-char-swap"
+                                          style={{
+                                            animationDelay: `${(startOffset + cIdx) * 22}ms`,
+                                          }}
+                                        >
+                                          {char === ' ' ? '\u00A0' : char}
+                                        </span>
+                                      ))}
                                     </span>
-                                  ),
-                                )}
+                                  );
+                                })}
                               </span>
-                            </span>
+                            </>
                           );
                         })()}
                       </span>
