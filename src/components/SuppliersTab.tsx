@@ -27,6 +27,7 @@ import {
 import {
   getDuplicateInvoiceIds,
   getInvoiceChronoSortMeta,
+  normalizeSupplierItemKey,
   resolveSupplierLinePricing,
   toTimestamp,
 } from '@bim/ledger-core';
@@ -495,11 +496,26 @@ export function SuppliersTab({
               : [];
         totalLineItems += invItems.length;
         invItems.forEach((it) => {
-          const fallbackNameKey = normalizeMatchKey(it.nameEn || it.nameZh);
-          const rawItemCode = String(it.sku || it.itemCode || '').trim();
-          let cleanedSku = rawItemCode
-            ? rawItemCode.toUpperCase().replace(/[^A-Z0-9]/g, '')
-            : '';
+          const itAny = it as unknown as Record<string, unknown>;
+          const nameEn = String(
+            it.nameEn ??
+              itAny.name ??
+              itAny.description ??
+              itAny.itemName ??
+              itAny.title ??
+              '',
+          ).trim();
+          const nameZh = String(it.nameZh ?? '').trim();
+          const fallbackNameKey = normalizeMatchKey(nameEn || nameZh);
+          const unaliasedKey = normalizeSupplierItemKey(itAny, null);
+          let itemKey = normalizeSupplierItemKey(
+            itAny,
+            entry.skuAliases || null,
+          );
+          let cleanedSku = itemKey.startsWith('code:') ? itemKey.slice(5) : '';
+          const wasAliased = Boolean(
+            itemKey && unaliasedKey && itemKey !== unaliasedKey,
+          );
           const coreMatchScore = (nameA: string, nameB: string): number => {
             const packA = extractPackSizeToken(nameA);
             const packB = extractPackSizeToken(nameB);
@@ -520,46 +536,20 @@ export function SuppliersTab({
             }
             return (2 * overlap) / (coreA.length + coreB.length);
           };
-          const origCleanedSku = cleanedSku;
-          let wasAliased = false;
-          const isPlaceholderSku =
-            !cleanedSku ||
-            cleanedSku === 'NA' ||
-            cleanedSku === 'NONE' ||
-            cleanedSku === 'NULL' ||
-            cleanedSku === 'UNDEFINED' ||
-            /^0+$/.test(cleanedSku);
-          if (isPlaceholderSku) {
-            cleanedSku = '';
-          } else if (entry.skuAliases) {
-            const aliased =
-              entry.skuAliases[cleanedSku.toLowerCase()] ||
-              entry.skuAliases[rawItemCode] ||
-              '';
-            const aliasedClean = String(aliased)
-              .trim()
-              .toUpperCase()
-              .replace(/[^A-Z0-9]/g, '');
-            if (aliasedClean) {
-              const existingAliased = itemMap.get(`code:${aliasedClean}`);
-              if (!existingAliased) {
-                cleanedSku = aliasedClean;
-                wasAliased = true;
-              } else {
-                const existingName =
-                  existingAliased.nameEn || existingAliased.nameZh || '';
-                if (coreMatchScore(it.nameEn || it.nameZh, existingName) >= 0.75) {
-                  cleanedSku = aliasedClean;
-                  wasAliased = true;
-                }
+          if (wasAliased) {
+            const existingAliased = itemMap.get(itemKey);
+            if (existingAliased) {
+              const existingName =
+                existingAliased.nameEn || existingAliased.nameZh || '';
+              if (coreMatchScore(nameEn || nameZh, existingName) < 0.75) {
+                itemKey = unaliasedKey;
+                cleanedSku = itemKey.startsWith('code:') ? itemKey.slice(5) : '';
               }
             }
           }
-          let itemKey = cleanedSku
-            ? `code:${cleanedSku}`
-            : fallbackNameKey
-              ? `name:${fallbackNameKey}`
-              : '';
+          const origCleanedSku = unaliasedKey.startsWith('code:')
+            ? unaliasedKey.slice(5)
+            : '';
           if (!itemKey) return;
 
           // If an earlier item was placed into this bucket via skuAliases,
@@ -568,7 +558,7 @@ export function SuppliersTab({
           if (existingDirect && existingDirect._fromAlias) {
             const existingName =
               existingDirect.nameEn || existingDirect.nameZh || '';
-            if (coreMatchScore(it.nameEn || it.nameZh, existingName) < 0.75) {
+            if (coreMatchScore(nameEn || nameZh, existingName) < 0.75) {
               itemKey = fallbackNameKey
                 ? `name:${fallbackNameKey}`
                 : `${itemKey}:${origCleanedSku || 'unaliased'}`;
@@ -576,7 +566,7 @@ export function SuppliersTab({
           }
 
           if (!itemMap.has(itemKey)) {
-            const rawDisplayName = String(it.nameEn || it.nameZh || '').trim();
+            const rawDisplayName = String(nameEn || nameZh || '').trim();
             let matchedKey = '';
             if (cleanedSku.length >= 4 && rawDisplayName) {
               let bestSim = 0;
@@ -640,8 +630,8 @@ export function SuppliersTab({
           if (!group) {
             group = {
               key: itemKey,
-              nameEn: it.nameEn,
-              nameZh: it.nameZh,
+              nameEn: nameEn || it.nameEn,
+              nameZh: nameZh || it.nameZh,
               totalQty: 0,
               totalSpent: 0,
               history: [],
