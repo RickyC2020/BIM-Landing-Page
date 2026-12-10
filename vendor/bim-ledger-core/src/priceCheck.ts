@@ -815,7 +815,8 @@ export function buildAllInvoicesPriceAlertMap(
 
   const bySupplier = new Map<string, LedgerInvoiceRecord[]>();
   for (const inv of activeInvoices) {
-    const supKey = normKey(getInvSupplier(inv));
+    const rawSup = getInvSupplier(inv);
+    const supKey = normalizeDuplicateSupplierKey(rawSup) || normKey(rawSup);
     if (!supKey) continue;
     const list = bySupplier.get(supKey);
     if (list) list.push(inv);
@@ -826,6 +827,7 @@ export function buildAllInvoicesPriceAlertMap(
     const firstSupName = getInvSupplier(supInvoices[0]);
     const supSkuAliases =
       skuAliasesBySupplier?.get(supKey) ||
+      skuAliasesBySupplier?.get(normKey(firstSupName)) ||
       skuAliasesBySupplier?.get(normalizeDuplicateSupplierKey(firstSupName));
     supInvoices.sort(compareInvoicesChronologically);
 
