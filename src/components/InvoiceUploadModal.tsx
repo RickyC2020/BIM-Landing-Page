@@ -40,6 +40,7 @@ import {
   type InvoiceRecord,
   type SupplierProfileRecord,
 } from '../services/portalService';
+import { findMatchingSavedSupplier } from '@bim/ledger-core';
 import {
   evaluatePreSavePriceChecks,
   type PreSavePriceCheckResult,
@@ -192,6 +193,7 @@ export function InvoiceUploadModal({
   const [activeItemInputIdx, setActiveItemInputIdx] = useState<number | null>(
     null,
   );
+  const [keepAsNewSupplier, setKeepAsNewSupplier] = useState(false);
 
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const swapFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1038,7 +1040,10 @@ export function InvoiceUploadModal({
                       required
                       list="upload-supplier-suggestions"
                       value={supplier}
-                      onChange={(e) => setSupplier(e.target.value)}
+                      onChange={(e) => {
+                        setSupplier(e.target.value);
+                        setKeepAsNewSupplier(false);
+                      }}
                       placeholder={
                         lang === 'zh' ? '输入供应商名称' : 'e.g. Wisynco Group Ltd.'
                       }
@@ -1049,6 +1054,70 @@ export function InvoiceUploadModal({
                         <option key={sup.id} value={sup.name} />
                       ))}
                     </datalist>
+                    {(() => {
+                      const pool = Array.from(
+                        new Set([
+                          ...existingSuppliers.map((s) => s.name),
+                          ...allInvoices.map((inv) => inv.supplier),
+                        ]),
+                      ).filter(Boolean);
+                      const matchRes = findMatchingSavedSupplier(supplier, pool);
+                      if (
+                        !supplier.trim() ||
+                        matchRes.exactMatch ||
+                        keepAsNewSupplier ||
+                        matchRes.allSortedSuppliers.length === 0
+                      ) {
+                        return null;
+                      }
+                      return (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {matchRes.fuzzyMatch && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSupplier(matchRes.fuzzyMatch!);
+                                setKeepAsNewSupplier(false);
+                              }}
+                              className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                            >
+                              {lang === 'zh'
+                                ? `使用已存供应商: ${matchRes.fuzzyMatch}`
+                                : `Use saved supplier: ${matchRes.fuzzyMatch}`}
+                            </button>
+                          )}
+                          <select
+                            aria-label="Choose from saved suppliers"
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                setSupplier(e.target.value);
+                                setKeepAsNewSupplier(false);
+                              }
+                            }}
+                            className="rounded-full border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-[#334155] focus:border-[#3B6E9C] focus:outline-none cursor-pointer"
+                          >
+                            <option value="">
+                              {lang === 'zh'
+                                ? '选择已存供应商...'
+                                : 'Choose from saved suppliers...'}
+                            </option>
+                            {matchRes.allSortedSuppliers.map((supName) => (
+                              <option key={supName} value={supName}>
+                                {supName}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => setKeepAsNewSupplier(true)}
+                            className="px-1.5 py-0.5 text-[11px] font-medium text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                          >
+                            {lang === 'zh' ? '保留为新供应商' : 'Keep as new'}
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div>

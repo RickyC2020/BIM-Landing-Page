@@ -820,6 +820,50 @@ export function AdminDashboard({
   const currencyRef = useRef(settingsForm.currency);
   currencyRef.current = settingsForm.currency;
 
+  const [todayKey, setTodayKey] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+
+  useEffect(() => {
+    const computeKey = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const syncToday = () => {
+      const next = computeKey();
+      setTodayKey((prev) => (prev === next ? prev : next));
+    };
+    let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleMidnight = () => {
+      const now = new Date();
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        1,
+      );
+      const delay = Math.max(1000, nextMidnight.getTime() - now.getTime());
+      midnightTimer = setTimeout(() => {
+        syncToday();
+        scheduleMidnight();
+      }, delay);
+    };
+    scheduleMidnight();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncToday();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (midnightTimer) clearTimeout(midnightTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   useEffect(() => {
     if (!user?.uid || isPortalSigningOut()) return undefined;
     const unsubReceipts = subscribeToStoreReceipts(
@@ -2122,7 +2166,7 @@ export function AdminDashboard({
       dueSoonAmount,
       dueSoonCount,
     };
-  }, [kpiInvoices, storeStats, fallbackSavedCount, supplierTermsByKey, settingsForm.currency, usdRates, data?.invoices]);
+  }, [kpiInvoices, storeStats, fallbackSavedCount, supplierTermsByKey, settingsForm.currency, usdRates, data?.invoices, todayKey]);
 
   useEffect(() => {
     if (

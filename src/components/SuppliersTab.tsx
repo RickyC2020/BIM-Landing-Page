@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -283,6 +283,49 @@ export function SuppliersTab({
   const [restoringSupplierKey, setRestoringSupplierKey] = useState<
     string | null
   >(null);
+  const [todayKey, setTodayKey] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+
+  useEffect(() => {
+    const computeKey = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const syncToday = () => {
+      const next = computeKey();
+      setTodayKey((prev) => (prev === next ? prev : next));
+    };
+    let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleMidnight = () => {
+      const now = new Date();
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        1,
+      );
+      const delay = Math.max(1000, nextMidnight.getTime() - now.getTime());
+      midnightTimer = setTimeout(() => {
+        syncToday();
+        scheduleMidnight();
+      }, delay);
+    };
+    scheduleMidnight();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncToday();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (midnightTimer) clearTimeout(midnightTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const pendingLogoSupplierRef = useRef<MergedSupplier | null>(null);
   const pendingRetryMapRef = useRef<{
@@ -756,7 +799,7 @@ export function SuppliersTab({
           }
 
           const tForecastStart = performance.now();
-          const forecast = computeReorderForecast(sortedHist);
+          const forecast = computeReorderForecast(sortedHist, new Date());
           forecastMsTotal += performance.now() - tForecastStart;
           forecastCount += 1;
 
@@ -799,7 +842,7 @@ export function SuppliersTab({
       forecastCount,
     });
     return result;
-  }, [invoices, savedSuppliers, deletedSuppliers, currency, usdRates, dismissedPriceHikes]);
+  }, [invoices, savedSuppliers, deletedSuppliers, currency, usdRates, dismissedPriceHikes, todayKey]);
 
   const summaryMetrics = useMemo(() => {
     let suppliersWithBalance = 0;

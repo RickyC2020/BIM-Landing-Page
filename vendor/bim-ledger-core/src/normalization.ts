@@ -1,3 +1,4 @@
+import { LEDGER_RULES } from './rules';
 import type { LedgerInvoiceRecord, LedgerLineItem } from './types';
 
 const SKU_PLACEHOLDER_VALUES = new Set([
@@ -357,4 +358,64 @@ export function normalizeLedgerReceipt(
       : {}),
     items,
   };
+}
+
+export interface SavedSupplierMatchResult {
+  exactMatch: string | null;
+  fuzzyMatch: string | null;
+  allSortedSuppliers: string[];
+}
+
+function toCanonicalSupplierKey(raw: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(LEDGER_RULES.DUP_SUPPLIER_SUFFIX_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+  if (cleaned) return cleaned;
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+}
+
+export function findMatchingSavedSupplier(
+  extractedName: string,
+  savedSupplierNames: string[],
+): SavedSupplierMatchResult {
+  const seen = new Map<string, string>();
+  if (Array.isArray(savedSupplierNames)) {
+    for (const raw of savedSupplierNames) {
+      const trimmed = String(raw || '').trim().replace(/\s+/g, ' ');
+      if (!trimmed) continue;
+      const lower = trimmed.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.set(lower, trimmed);
+      }
+    }
+  }
+  const allSortedSuppliers = Array.from(seen.values()).sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }),
+  );
+  const query = String(extractedName || '').trim().replace(/\s+/g, ' ');
+  if (!query) {
+    return { exactMatch: null, fuzzyMatch: null, allSortedSuppliers };
+  }
+  const exactMatch = seen.get(query.toLowerCase()) ?? null;
+  if (exactMatch) {
+    return { exactMatch, fuzzyMatch: null, allSortedSuppliers };
+  }
+  const queryCanonical = toCanonicalSupplierKey(query);
+  let fuzzyMatch: string | null = null;
+  if (queryCanonical) {
+    for (const candidate of allSortedSuppliers) {
+      if (toCanonicalSupplierKey(candidate) === queryCanonical) {
+        fuzzyMatch = candidate;
+        break;
+      }
+    }
+  }
+  return { exactMatch: null, fuzzyMatch, allSortedSuppliers };
 }

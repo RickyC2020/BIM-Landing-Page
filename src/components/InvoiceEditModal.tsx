@@ -28,6 +28,10 @@ import {
 } from '../services/portalService';
 import { ScannedInvoiceViewer } from './ScannedInvoiceViewer';
 import { recordExtractionCorrections } from '../services/extractionMemoryService';
+import {
+  evaluatePreSavePriceChecks,
+  type PreSavePriceCheckResult,
+} from '../utils/priceCheck';
 
 interface InvoiceEditModalProps {
   invoice: InvoiceRecord | null;
@@ -63,6 +67,8 @@ export function InvoiceEditModal({
   const [markupOverride, setMarkupOverride] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [priceCheckPrompt, setPriceCheckPrompt] =
+    useState<PreSavePriceCheckResult | null>(null);
   const [showScanPane, setShowScanPane] = useState(false);
   const [splitQtyDrafts, setSplitQtyDrafts] = useState<Record<number, string>>({});
   const [duplicateMatch, setDuplicateMatch] = useState<InvoiceRecord | null>(null);
@@ -323,7 +329,7 @@ export function InvoiceEditModal({
     );
   };
 
-  const executePersist = async (allowDuplicate: boolean) => {
+  const executePersist = async (allowDuplicate: boolean, skipPriceCheck = false) => {
     if (!invoice) return;
     const trimmedConfirmation = normalizePaymentRef(paymentConfirmationNumber) || '';
     const cleanSupplier = supplier.trim() || 'Unknown Supplier';
@@ -359,6 +365,26 @@ export function InvoiceEditModal({
       Number.isFinite(Number(markupOverride))
         ? Math.max(0, Number(markupOverride))
         : null;
+
+    if (!skipPriceCheck && cleanItems.length > 0) {
+      const otherInvoices = (allInvoices || []).filter(
+        (inv) => !(mode === 'edit' && inv.id === invoice.id),
+      );
+      const saveTimeCheck = evaluatePreSavePriceChecks({
+        items: cleanItems,
+        supplier: cleanSupplier,
+        existingInvoices: otherInvoices,
+        currency: invoice.currency,
+        lang,
+        subtotal: computedSubtotal,
+        taxAmount: parsedTax,
+        invoiceTotal: netTotal,
+      });
+      if (saveTimeCheck.hasIssues) {
+        setPriceCheckPrompt(saveTimeCheck);
+        return;
+      }
+    }
 
     setSaving(true);
     setError(null);
@@ -1198,6 +1224,78 @@ export function InvoiceEditModal({
                 disabled={saving}
                 onClick={() => executePersist(true)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#1E293B] cursor-pointer disabled:opacity-60"
+              >
+                <span>{lang === 'zh' ? '仍然保存' : 'Save Anyway'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {priceCheckPrompt && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-amber-200 bg-white p-5 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h4 className="text-sm font-bold text-[#0F172A]">
+                  {lang === 'zh' ? '价格核对提醒' : 'Price Check Alert'}
+                </h4>
+                <p className="mt-1 text-xs text-[#64748B]">
+                  {lang === 'zh'
+                    ? '保存前检测到以下金额或单价异常，请确认是否继续保存：'
+                    : 'Detected line-item math or price discrepancies before saving:'}
+                </p>
+              </div>
+            </div>
+
+            {priceCheckPrompt.subtotalWarning && (
+              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                {priceCheckPrompt.subtotalWarning}
+              </div>
+            )}
+
+            <div className="mt-3 max-h-60 space-y-2 overflow-y-auto">
+              {priceCheckPrompt.issues.map((issue) => (
+                <div
+                  key={issue.itemIndex}
+                  className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs"
+                >
+                  <div className="font-semibold text-[#0F172A]">
+                    {issue.itemName || `Item #${issue.itemIndex + 1}`}
+                  </div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[#475569]">
+                    {issue.reasons.map((reason, rIdx) => (
+                      <li key={rIdx}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setPriceCheckPrompt(null)}
+                className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#475569] transition hover:bg-[#F1F5F9] cursor-pointer disabled:opacity-50"
+              >
+                {lang === 'zh' ? '返回修改' : 'Review Items'}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setPriceCheckPrompt(null);
+                  executePersist(true, true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700 cursor-pointer disabled:opacity-60"
               >
                 <span>{lang === 'zh' ? '仍然保存' : 'Save Anyway'}</span>
               </button>

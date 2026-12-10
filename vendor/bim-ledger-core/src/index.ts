@@ -48,11 +48,13 @@ export {
   tokenizeProductName,
 } from './priceCheck';
 export {
+  findMatchingSavedSupplier,
   normalizeLedgerLineItem,
   normalizeLedgerReceipt,
 } from './normalization';
 export type {
   NormalizedLedgerLineItem,
   NormalizedLedgerReceipt,
+  SavedSupplierMatchResult,
 } from './normalization';
 export { computeReorderForecast, toTimestamp } from './reorderForecast';
