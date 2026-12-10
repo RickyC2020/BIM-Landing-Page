@@ -155,6 +155,7 @@ interface AggregatedItem {
   amountIncrease: number;
   percentIncrease: number;
   hasPriceHike: boolean;
+  hasCheckPrice?: boolean;
   totalSpent: number;
   forecast: ReorderForecastResult;
 }
@@ -262,6 +263,8 @@ export function SuppliersTab({
   const [showHikesOnlyBySupplier, setShowHikesOnlyBySupplier] = useState<
     Record<string, boolean>
   >({});
+  const [showCheckPriceOnlyBySupplier, setShowCheckPriceOnlyBySupplier] =
+    useState<Record<string, boolean>>({});
   const [selectedOrderItems, setSelectedOrderItems] = useState<
     Record<string, { selected: boolean; quantity: string }>
   >({});
@@ -788,6 +791,7 @@ export function SuppliersTab({
           const amountIncrease = hikeEval.amountIncrease;
           const percentIncrease = hikeEval.percentIncrease;
           let hasPriceHike = false;
+          const hasCheckPrice = Boolean(hikeEval.isExtremeOutlier);
           const rawLatestUnitPrice = latest ? latest.rawUnitPrice : 0;
           if (!hikeEval.isExtremeOutlier && amountIncrease > 0 && percentIncrease >= 3) {
             const ackKey = getPriceHikeAckKey(
@@ -819,6 +823,7 @@ export function SuppliersTab({
             amountIncrease,
             percentIncrease,
             hasPriceHike,
+            hasCheckPrice,
             totalSpent: group.totalSpent,
             forecast,
           };
@@ -1835,9 +1840,13 @@ export function SuppliersTab({
             const isExpanded = Boolean(expandedKeys[sup.key]);
             const activeSubTab = detailSubTab[sup.key] || 'items';
             const showHikesOnly = Boolean(showHikesOnlyBySupplier[sup.key]);
+            const showCheckPriceOnly = Boolean(showCheckPriceOnlyBySupplier[sup.key]);
+            const checkPriceItems = sup.items.filter((it) => Boolean(it.hasCheckPrice));
             const baseItems = showHikesOnly
               ? sup.items.filter((it) => it.hasPriceHike)
-              : sup.items;
+              : showCheckPriceOnly && checkPriceItems.length > 0
+                ? checkPriceItems
+                : sup.items;
             const visibleItems = [...baseItems].sort((a, b) => {
               const pausedA = isItemPaused(sup.name, a.key);
               const pausedB = isItemPaused(sup.name, b.key);
@@ -2145,18 +2154,48 @@ export function SuppliersTab({
                             {hikedItems.length > 0 && (
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  setShowCheckPriceOnlyBySupplier((prev) => ({
+                                    ...prev,
+                                    [sup.key]: false,
+                                  }));
                                   setShowHikesOnlyBySupplier((prev) => ({
                                     ...prev,
                                     [sup.key]: !prev[sup.key],
-                                  }))
-                                }
+                                  }));
+                                }}
                                 className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer ${showHikesOnly
                                   ? 'border-rose-300 bg-rose-600 text-white'
                                   : 'border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
                                   }`}
                               >
                                 {s.showPriceHikesOnlyBtn} ({hikedItems.length})
+                              </button>
+                            )}
+                            {checkPriceItems.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowHikesOnlyBySupplier((prev) => ({
+                                    ...prev,
+                                    [sup.key]: false,
+                                  }));
+                                  setShowCheckPriceOnlyBySupplier((prev) => ({
+                                    ...prev,
+                                    [sup.key]: !prev[sup.key],
+                                  }));
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer ${showCheckPriceOnly
+                                  ? 'border-amber-400 bg-amber-600 text-white'
+                                  : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                  }`}
+                              >
+                                <AlertTriangle className="h-3 w-3" />
+                                <span>
+                                  {lang === 'zh'
+                                    ? `仅看核对单价 (${checkPriceItems.length})`
+                                    : `Check Price Only (${checkPriceItems.length})`}
+                                </span>
                               </button>
                             )}
                             <button
@@ -2549,6 +2588,14 @@ export function SuppliersTab({
                                             {lang === 'zh'
                                               ? '数量=1 且单价偏高'
                                               : 'Check Qty=1 / Unit Price'}
+                                          </span>
+                                        </span>
+                                      )}
+                                      {!paused && it.hasCheckPrice && (
+                                        <span className="inline-flex w-fit items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 whitespace-nowrap">
+                                          <AlertTriangle className="h-3 w-3" />
+                                          <span>
+                                            {lang === 'zh' ? '核对单价' : 'Check price'}
                                           </span>
                                         </span>
                                       )}
