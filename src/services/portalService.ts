@@ -5182,9 +5182,10 @@ export async function createInvoiceRecord(
   if (!cleanUid) {
     throw new Error('User ID is required to create an invoice.');
   }
-  const isPaid = payload.status === 'paid';
+  const isImmediateTerms = isImmediatePaymentTerms(payload.creditTerms);
+  const isPaid = payload.status === 'paid' || isImmediateTerms;
   const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
-  if (isPaid && !cleanConfirmation) {
+  if (isPaid && !isImmediateTerms && !cleanConfirmation) {
     throw new Error('Payment confirmation number is required.');
   }
   const serializedItems = payload.items.map((item) => ({
@@ -5370,9 +5371,10 @@ export async function saveScannedInvoiceWithImage(
   if (!cleanUid) {
     throw new Error('User ID is required to save a scanned invoice.');
   }
-  const isPaid = payload.status === 'paid';
+  const isImmediateTerms = isImmediatePaymentTerms(payload.creditTerms);
+  const isPaid = payload.status === 'paid' || isImmediateTerms;
   const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
-  if (isPaid && !cleanConfirmation) {
+  if (isPaid && !isImmediateTerms && !cleanConfirmation) {
     throw new Error('Payment confirmation number is required.');
   }
 
@@ -6463,9 +6465,10 @@ export async function updateInvoiceRecord(
   invoiceId: string,
   payload: UpdateInvoicePayload,
 ): Promise<void> {
-  const isPaid = payload.status === 'paid';
+  const isImmediateTerms = isImmediatePaymentTerms(payload.creditTerms);
+  const isPaid = payload.status === 'paid' || isImmediateTerms;
   const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
-  if (isPaid && !cleanConfirmation) {
+  if (isPaid && !isImmediateTerms && !cleanConfirmation) {
     throw new Error('Payment confirmation number is required.');
   }
   const serializedItems = payload.items.map((item) => ({

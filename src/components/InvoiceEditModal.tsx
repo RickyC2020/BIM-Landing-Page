@@ -428,8 +428,14 @@ export function InvoiceEditModal({
             : `${customCreditDays.trim()} Days`
           : ''
         : creditTerms;
+    const isImmediateTerms = Boolean(
+      effectiveCreditTerms && isImmediatePaymentTerms(effectiveCreditTerms),
+    );
+    const effectiveStatus: 'paid' | 'due' | 'overdue' = isImmediateTerms
+      ? 'paid'
+      : status;
     const computedDueDate = (() => {
-      if (!effectiveCreditTerms || isImmediatePaymentTerms(effectiveCreditTerms)) {
+      if (!effectiveCreditTerms || isImmediateTerms) {
         return null;
       }
       const days = resolveCreditDays(effectiveCreditTerms);
@@ -501,10 +507,10 @@ export function InvoiceEditModal({
         supplier: cleanSupplier,
         invoiceNumber: cleanInvoiceNo,
         date: cleanDate,
-        status,
+        status: effectiveStatus,
         creditTerms: effectiveCreditTerms,
         dueDate: computedDueDate,
-        paymentConfirmationNumber: status === 'paid' ? trimmedConfirmation : null,
+        paymentConfirmationNumber: effectiveStatus === 'paid' ? trimmedConfirmation : null,
         items: cleanItems,
         subtotal: computedSubtotal,
         taxAmount: parsedTax,
@@ -535,10 +541,10 @@ export function InvoiceEditModal({
         supplier: cleanSupplier,
         invoiceNumber: cleanInvoiceNo,
         date: cleanDate,
-        status,
+        status: effectiveStatus,
         creditTerms: effectiveCreditTerms,
         dueDate: computedDueDate || '—',
-        paymentConfirmationNumber: status === 'paid' ? trimmedConfirmation : null,
+        paymentConfirmationNumber: effectiveStatus === 'paid' ? trimmedConfirmation : null,
         items: cleanItems,
         subtotal: computedSubtotal,
         taxAmount: parsedTax,
@@ -762,8 +768,12 @@ export function InvoiceEditModal({
                 <select
                   value={creditTerms}
                   onChange={(e) => {
-                    setCreditTerms(e.target.value);
-                    if (e.target.value !== 'Custom') setCustomCreditDays('');
+                    const nextVal = e.target.value;
+                    setCreditTerms(nextVal);
+                    if (nextVal !== 'Custom') setCustomCreditDays('');
+                    if (isImmediatePaymentTerms(nextVal)) {
+                      setStatus('paid');
+                    }
                   }}
                   className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                 >
@@ -809,7 +819,9 @@ export function InvoiceEditModal({
                         : creditTerms;
                     if (!eff) return '—';
                     if (isImmediatePaymentTerms(eff)) {
-                      return lang === 'zh' ? `无到期日 (${eff})` : `No due date (${eff})`;
+                      return lang === 'zh'
+                        ? `无到期日 (${eff} · 已标记付款)`
+                        : `No due date (${eff} · Marked Paid)`;
                     }
                     const days = resolveCreditDays(eff);
                     const baseMs = Date.parse(date);
