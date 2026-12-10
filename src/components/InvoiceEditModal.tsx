@@ -29,6 +29,7 @@ import {
 } from '../services/portalService';
 import { ScannedInvoiceViewer } from './ScannedInvoiceViewer';
 import { recordExtractionCorrections } from '../services/extractionMemoryService';
+import { findMatchingSavedSupplier } from '@bim/ledger-core';
 import {
   evaluatePreSavePriceChecks,
   type PreSavePriceCheckResult,
@@ -65,6 +66,9 @@ export function InvoiceEditModal({
   const [items, setItems] = useState<InvoiceLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
   const [total, setTotal] = useState('0');
+  const [keepAsNewSupplier, setKeepAsNewSupplier] = useState(false);
+  const [showSupplierDropdown, setShowSupplierDropdown] = useState(false);
+  const [supplierSearch, setSupplierSearch] = useState('');
   const [creditTerms, setCreditTerms] = useState('');
   const [customCreditDays, setCustomCreditDays] = useState('');
   const [markupOverride, setMarkupOverride] = useState('');
@@ -140,6 +144,9 @@ export function InvoiceEditModal({
       return;
     }
     setDuplicateMatch(null);
+    setKeepAsNewSupplier(false);
+    setShowSupplierDropdown(false);
+    setSupplierSearch('');
     setSupplier(invoice.supplier === 'Unknown Supplier' ? '' : invoice.supplier);
     const normInvNo = normalizeInvoiceNumberDisplay(invoice.invoiceNumber);
     setInvoiceNumber(normInvNo === '—' ? '' : normInvNo);
@@ -694,9 +701,109 @@ export function InvoiceEditModal({
                   type="text"
                   required
                   value={supplier}
-                  onChange={(e) => setSupplier(e.target.value)}
+                  onChange={(e) => {
+                    setSupplier(e.target.value);
+                    setKeepAsNewSupplier(false);
+                  }}
                   className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                 />
+                {(() => {
+                  const pool = Array.from(
+                    new Set(
+                      (allInvoices || [])
+                        .map((inv) => String(inv.supplier || '').trim())
+                        .filter((n) => n && n !== 'Unknown Supplier'),
+                    ),
+                  );
+                  const matchRes = findMatchingSavedSupplier(supplier, pool);
+                  if (matchRes.allSortedSuppliers.length === 0) return null;
+                  const q = supplierSearch.trim().toLowerCase();
+                  const filtered = q
+                    ? matchRes.allSortedSuppliers.filter((s) =>
+                        s.toLowerCase().includes(q),
+                      )
+                    : matchRes.allSortedSuppliers;
+                  return (
+                    <div className="mt-1.5 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {matchRes.fuzzyMatch && !keepAsNewSupplier && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSupplier(matchRes.fuzzyMatch!);
+                              setKeepAsNewSupplier(false);
+                              setShowSupplierDropdown(false);
+                            }}
+                            className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                          >
+                            {lang === 'zh'
+                              ? `使用已存供应商: ${matchRes.fuzzyMatch}`
+                              : `Use saved supplier: ${matchRes.fuzzyMatch}`}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowSupplierDropdown((prev) => !prev)}
+                          className="rounded-full border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-[#334155] hover:bg-[#F1F5F9] cursor-pointer"
+                        >
+                          {lang === 'zh' ? '已存供应商 ▾' : 'Saved suppliers ▾'}
+                        </button>
+                        {supplier.trim() && !matchRes.exactMatch && !keepAsNewSupplier && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKeepAsNewSupplier(true);
+                              setShowSupplierDropdown(false);
+                            }}
+                            className="px-1.5 py-0.5 text-[11px] font-medium text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                          >
+                            {lang === 'zh' ? '保留自定义名称' : 'Keep custom name'}
+                          </button>
+                        )}
+                      </div>
+                      {showSupplierDropdown && (
+                        <div className="overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-sm">
+                          <input
+                            type="text"
+                            value={supplierSearch}
+                            onChange={(e) => setSupplierSearch(e.target.value)}
+                            placeholder={
+                              lang === 'zh' ? '搜索已存供应商...' : 'Search saved suppliers...'
+                            }
+                            className="w-full border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs text-[#0F172A] focus:outline-none"
+                          />
+                          <div className="max-h-36 overflow-y-auto">
+                            {filtered.map((supName) => (
+                              <button
+                                key={supName}
+                                type="button"
+                                onClick={() => {
+                                  setSupplier(supName);
+                                  setKeepAsNewSupplier(false);
+                                  setShowSupplierDropdown(false);
+                                  setSupplierSearch('');
+                                }}
+                                className="block w-full border-b border-[#F1F5F9] px-3 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] cursor-pointer"
+                              >
+                                {supName}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setKeepAsNewSupplier(true);
+                                setShowSupplierDropdown(false);
+                              }}
+                              className="block w-full bg-[#F8FAFC] px-3 py-1.5 text-left text-[11px] font-semibold text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                            >
+                              {lang === 'zh' ? '保留自定义名称' : 'Keep custom name'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div>
