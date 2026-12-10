@@ -20,6 +20,7 @@ import {
   isImmediatePaymentTerms,
   normalizeInvoiceNumberDisplay,
   normalizePaymentRef,
+  resolveCreditDays,
   resolveEffectiveMarkupPercent,
   resolvePreTaxSubtotal,
   updateInvoiceRecord,
@@ -64,6 +65,8 @@ export function InvoiceEditModal({
   const [items, setItems] = useState<InvoiceLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
   const [total, setTotal] = useState('0');
+  const [creditTerms, setCreditTerms] = useState('');
+  const [customCreditDays, setCustomCreditDays] = useState('');
   const [markupOverride, setMarkupOverride] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +145,37 @@ export function InvoiceEditModal({
     setInvoiceNumber(normInvNo === '—' ? '' : normInvNo);
     setDate(invoice.date === '—' ? new Date().toISOString().slice(0, 10) : invoice.date);
     setStatus(invoice.status);
+    const rawT = String(invoice.creditTerms || '').trim().toUpperCase();
+    const presetDays = ['7', '14', '21', '30', '45', '60'];
+    if (
+      !rawT ||
+      rawT === 'COD' ||
+      rawT.includes('CASH ON DELIVERY') ||
+      rawT === 'DUE ON RECEIPT' ||
+      rawT === 'UPON RECEIPT' ||
+      rawT === 'IMMEDIATE'
+    ) {
+      setCreditTerms(rawT ? 'COD' : '');
+      setCustomCreditDays('');
+    } else if (rawT === 'CBD' || rawT.includes('CASH BEFORE DELIVERY')) {
+      setCreditTerms('CBD');
+      setCustomCreditDays('');
+    } else {
+      const digits = rawT.replace(/[^0-9]/g, '');
+      if (digits === '0') {
+        setCreditTerms('COD');
+        setCustomCreditDays('');
+      } else if (presetDays.includes(digits)) {
+        setCreditTerms(`${digits} Days`);
+        setCustomCreditDays('');
+      } else if (digits) {
+        setCreditTerms('Custom');
+        setCustomCreditDays(digits);
+      } else {
+        setCreditTerms('');
+        setCustomCreditDays('');
+      }
+    }
     setPaymentConfirmationNumber(
       normalizePaymentRef(invoice.paymentConfirmationNumber) || '',
     );
@@ -386,6 +420,30 @@ export function InvoiceEditModal({
       }
     }
 
+    const effectiveCreditTerms =
+      creditTerms === 'Custom'
+        ? customCreditDays.trim()
+          ? customCreditDays.trim() === '0'
+            ? 'COD'
+            : `${customCreditDays.trim()} Days`
+          : ''
+        : creditTerms;
+    const computedDueDate = (() => {
+      if (!effectiveCreditTerms || isImmediatePaymentTerms(effectiveCreditTerms)) {
+        return null;
+      }
+      const days = resolveCreditDays(effectiveCreditTerms);
+      if (!days || days <= 0) return null;
+      const baseMs = Date.parse(cleanDate);
+      if (!Number.isFinite(baseMs)) return null;
+      const dt = new Date(baseMs);
+      dt.setDate(dt.getDate() + days);
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    })();
+
     setSaving(true);
     setError(null);
     try {
@@ -444,6 +502,8 @@ export function InvoiceEditModal({
         invoiceNumber: cleanInvoiceNo,
         date: cleanDate,
         status,
+        creditTerms: effectiveCreditTerms,
+        dueDate: computedDueDate,
         paymentConfirmationNumber: status === 'paid' ? trimmedConfirmation : null,
         items: cleanItems,
         subtotal: computedSubtotal,
@@ -476,6 +536,8 @@ export function InvoiceEditModal({
         invoiceNumber: cleanInvoiceNo,
         date: cleanDate,
         status,
+        creditTerms: effectiveCreditTerms,
+        dueDate: computedDueDate || '—',
         paymentConfirmationNumber: status === 'paid' ? trimmedConfirmation : null,
         items: cleanItems,
         subtotal: computedSubtotal,
@@ -691,6 +753,73 @@ export function InvoiceEditModal({
                   <option value="due">{cStatus.due}</option>
                   <option value="overdue">{cStatus.overdue}</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#475569]">
+                  {lang === 'zh' ? '付款账期' : 'Credit Terms'}
+                </label>
+                <select
+                  value={creditTerms}
+                  onChange={(e) => {
+                    setCreditTerms(e.target.value);
+                    if (e.target.value !== 'Custom') setCustomCreditDays('');
+                  }}
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                >
+                  <option value="">{lang === 'zh' ? '选择账期' : 'Select Credit Terms'}</option>
+                  <option value="COD">COD</option>
+                  <option value="CBD">CBD</option>
+                  <option value="7 Days">7 Days</option>
+                  <option value="14 Days">14 Days</option>
+                  <option value="21 Days">21 Days</option>
+                  <option value="30 Days">30 Days</option>
+                  <option value="45 Days">45 Days</option>
+                  <option value="60 Days">60 Days</option>
+                  <option value="Custom">{lang === 'zh' ? '自定义天数' : 'Custom'}</option>
+                </select>
+                {creditTerms === 'Custom' && (
+                  <input
+                    type="number"
+                    min="0"
+                    max="3650"
+                    value={customCreditDays}
+                    onChange={(e) => setCustomCreditDays(e.target.value.replace(/[^0-9]/g, ''))}
+                    placeholder={lang === 'zh' ? '输入天数 (例如 90)' : 'Days (e.g. 90)'}
+                    className="mt-2 h-9 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#475569]">
+                  {lang === 'zh' ? '到期日 (自动计算)' : 'Due Date (Auto-calculated)'}
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={(() => {
+                    const eff =
+                      creditTerms === 'Custom'
+                        ? customCreditDays.trim()
+                          ? customCreditDays.trim() === '0'
+                            ? 'COD'
+                            : `${customCreditDays.trim()} Days`
+                          : ''
+                        : creditTerms;
+                    if (!eff) return '—';
+                    if (isImmediatePaymentTerms(eff)) {
+                      return lang === 'zh' ? `无到期日 (${eff})` : `No due date (${eff})`;
+                    }
+                    const days = resolveCreditDays(eff);
+                    const baseMs = Date.parse(date);
+                    if (!days || !Number.isFinite(baseMs)) return '—';
+                    const dt = new Date(baseMs);
+                    dt.setDate(dt.getDate() + days);
+                    return formatDisplayDate(dt.toISOString().slice(0, 10));
+                  })()}
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] px-3.5 text-sm text-[#64748B] focus:outline-none"
+                />
               </div>
 
               {status === 'paid' && (

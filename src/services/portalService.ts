@@ -5145,12 +5145,14 @@ export interface UpdateInvoicePayload {
   originalTotal?: number;
   creditNoteAmount?: number;
   total: number;
+  creditTerms?: string;
+  dueDate?: string | null;
   markupPercent?: number | null;
   defaultMinMarkupPercent?: number;
 }
 
 export interface CreateInvoicePayload extends UpdateInvoicePayload {
-  dueDate?: string;
+  dueDate?: string | null;
   currency?: string;
   imageUrl?: string | null;
   imageUrls?: string[];
@@ -6498,6 +6500,12 @@ export async function updateInvoiceRecord(
     supplierName: payload.supplier.trim(),
     invoiceNumber: payload.invoiceNumber.trim(),
     invoiceDate: payload.date.trim(),
+    ...(payload.creditTerms !== undefined
+      ? {
+          creditTerms: payload.creditTerms.trim(),
+          dueDate: payload.dueDate ? payload.dueDate.trim() : null,
+        }
+      : {}),
     isPaid,
     paid: isPaid,
     status: isPaid ? 'paid' : 'VERIFIED',
