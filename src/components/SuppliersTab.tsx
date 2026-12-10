@@ -110,12 +110,43 @@ interface ItemPriceEntry {
   quantity: number;
 }
 
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+function formatShortMonthDay(rawDate: unknown): string {
+  const str = String(rawDate ?? '').trim();
+  if (!str || str === '—') return '—';
+  const currentYear = new Date().getFullYear();
+  const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    const yr = Number(iso[1]);
+    const mo = Number(iso[2]) - 1;
+    const dy = Number(iso[3]);
+    if (mo >= 0 && mo < 12 && dy >= 1 && dy <= 31) {
+      return yr === currentYear
+        ? `${SHORT_MONTHS[mo]} ${dy}`
+        : `${SHORT_MONTHS[mo]} ${dy}, ${yr}`;
+    }
+  }
+  const parsed = Date.parse(str);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    const d = new Date(parsed);
+    return d.getFullYear() === currentYear
+      ? `${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`
+      : `${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  }
+  return str;
+}
+
 interface AggregatedItem {
   key: string;
   nameEn: string;
   nameZh: string;
   orderCount: number;
   totalQty: number;
+  firstOrderDate?: string;
   lastOrderDate: string;
   lastOrderQty: number;
   lastUnitPrice: number;
@@ -729,12 +760,14 @@ export function SuppliersTab({
           forecastMsTotal += performance.now() - tForecastStart;
           forecastCount += 1;
 
+          const earliest = sortedHist[sortedHist.length - 1];
           return {
             key: group.key,
             nameEn: group.nameEn,
             nameZh: group.nameZh,
             orderCount: sortedHist.length,
             totalQty: group.totalQty,
+            firstOrderDate: earliest?.date || latest?.date || '—',
             lastOrderDate: latest?.date || '—',
             lastOrderQty: latest ? latest.quantity : 1,
             lastUnitPrice: latest ? latest.unitPrice : 0,
@@ -2461,6 +2494,11 @@ export function SuppliersTab({
                                           ? it.nameZh || it.nameEn
                                           : it.nameEn || it.nameZh}
                                       </span>
+                                      <span className="text-[11px] font-normal text-[#64748B]">
+                                        {lang === 'zh'
+                                          ? `上次: ${it.lastOrderQty} · ${formatShortMonthDay(it.lastOrderDate)}`
+                                          : `Last: ${it.lastOrderQty} · ${formatShortMonthDay(it.lastOrderDate)}`}
+                                      </span>
                                       {!paused && hasSuspiciousQty1 && (
                                         <span className="inline-flex w-fit items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 whitespace-nowrap">
                                           <AlertTriangle className="h-3 w-3" />
@@ -2507,7 +2545,7 @@ export function SuppliersTab({
                                       </span>
                                     ) : !it.forecast.meetsForecastThreshold ? (
                                       <span className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-0.5 text-[10.5px] font-medium text-[#64748B] whitespace-nowrap">
-                                        {s.forecastPendingLabel} ({it.forecast.distinctDateCount}/2)
+                                        {s.forecastPendingLabel} ({Math.min(it.forecast.distinctDateCount, 3)}/3)
                                       </span>
                                     ) : (
                                       <div className="flex flex-col items-start gap-0.5">
@@ -2537,8 +2575,8 @@ export function SuppliersTab({
                                         {it.forecast.cadenceDays ? (
                                           <span className="text-[10px] text-[#64748B] tabular-nums">
                                             {lang === 'zh'
-                                              ? `${it.forecast.distinctDateCount}次 · 每${it.forecast.cadenceDays}天${it.forecast.nextRestockDate ? ` · ${it.forecast.nextRestockDate}` : ''}`
-                                              : `${it.forecast.distinctDateCount} orders · Every ${it.forecast.cadenceDays}d${it.forecast.nextRestockDate ? ` · ${it.forecast.nextRestockDate}` : ''}`}
+                                              ? `${it.forecast.distinctDateCount}次 · 自${formatShortMonthDay(it.firstOrderDate || it.lastOrderDate)}`
+                                              : `${it.forecast.distinctDateCount} orders since ${formatShortMonthDay(it.firstOrderDate || it.lastOrderDate)}`}
                                           </span>
                                         ) : null}
                                       </div>

@@ -391,7 +391,7 @@ export function computeReorderForecast(
             MS_PER_DAY,
         )
       : 0;
-  const meetsForecastThreshold = distinctDateCount >= 2;
+  const meetsForecastThreshold = distinctDateCount >= 3;
   const latestTs =
     validTimestamps.length > 0
       ? validTimestamps[validTimestamps.length - 1]
