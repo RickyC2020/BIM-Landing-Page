@@ -743,22 +743,59 @@ function getCreatedAtMs(inv: LedgerInvoiceRecord): number {
   return parseDateMs(inv.scannedAt);
 }
 
-function getInvoiceDayTs(inv: LedgerInvoiceRecord): number {
-  const dateTs = toTimestamp(getInvDate(inv));
-  if (dateTs > 0) return dateTs;
-  return toTimestamp(inv.createdAtMs ?? inv.createdAt ?? inv.scannedAt);
+function coreMatchScoreForLedger(nameA: string, nameB: string): number {
+  const packA = extractPackSizeToken(nameA);
+  const packB = extractPackSizeToken(nameB);
+  if (packA && packB && packA !== packB) return 0;
+  const stripPack = (toks: string[]) =>
+    toks.filter(
+      (t) =>
+        !/^\d+[X×]\d+/.test(t) &&
+        !/^\d+(?:\.\d+)?(?:ML|L|G|KG|OZ|LB|PK|CT|PCS)$/.test(t),
+    );
+  const coreA = stripPack(tokenizeProductName(nameA));
+  const coreB = stripPack(tokenizeProductName(nameB));
+  if (coreA.length === 0 || coreB.length === 0) return 0;
+  const setB = new Set(coreB);
+  let overlap = 0;
+  for (const t of coreA) {
+    if (setB.has(t)) overlap += 1;
+  }
+  return (2 * overlap) / (coreA.length + coreB.length);
+}
+
+function areSkuKeysCompatibleForNameFallback(
+  skuKeyA: string,
+  skuKeyB: string,
+  nameA: string,
+  nameB: string,
+): boolean {
+  if (!skuKeyA || !skuKeyB || skuKeyA === skuKeyB) return true;
+  const sA = skuKeyA.replace(/^sku:/, '').toUpperCase();
+  const sB = skuKeyB.replace(/^sku:/, '').toUpperCase();
+  if (
+    sA.length >= 4 &&
+    sB.length >= 4 &&
+    (sA.startsWith(sB) || sA.endsWith(sB) || sB.startsWith(sA) || sB.endsWith(sA))
+  ) {
+    return true;
+  }
+  return (
+    computeNameTokenSimilarity(nameA, nameB) >= 0.95 &&
+    coreMatchScoreForLedger(nameA, nameB) >= 0.95
+  );
 }
 
 function compareInvoicesChronologically(
   a: LedgerInvoiceRecord,
   b: LedgerInvoiceRecord,
 ): number {
-  const tsA = getInvoiceDayTs(a);
-  const tsB = getInvoiceDayTs(b);
-  if (tsA !== tsB) return tsA - tsB;
-  const cA = getCreatedAtMs(a);
-  const cB = getCreatedAtMs(b);
-  if (cA !== cB) return cA - cB;
+  const mA = getInvoiceChronoSortMeta(a);
+  const mB = getInvoiceChronoSortMeta(b);
+  if (mA.dayTs !== mB.dayTs) return mA.dayTs - mB.dayTs;
+  if (mA.createdAtMs !== mB.createdAtMs) return mA.createdAtMs - mB.createdAtMs;
+  const invDiff = mA.invoiceNumber.localeCompare(mB.invoiceNumber);
+  if (invDiff !== 0) return invDiff;
   return String(a.id || '').localeCompare(String(b.id || ''));
 }
 
@@ -796,6 +833,7 @@ export function buildAllInvoicesPriceAlertMap(
       string,
       Array<{
         invoiceId: string;
+        invoiceNumber: string;
         price: number;
         date: string;
         ts: number;
@@ -816,19 +854,35 @@ export function buildAllInvoicesPriceAlertMap(
         continue;
       }
       const rawDate = getInvDate(inv);
-      const ts = getInvoiceDayTs(inv);
-      const createdAtMs = getCreatedAtMs(inv);
+      const chronoMeta = getInvoiceChronoSortMeta(inv);
+      const ts = chronoMeta.dayTs;
+      const createdAtMs = chronoMeta.createdAtMs;
       const cleanDate = rawDate && rawDate !== '—' ? rawDate : '';
       const invItems = Array.isArray(inv.items) ? inv.items : [];
       for (const it of invItems) {
         if (isNonProductLine(it) || isMathMismatchedHistoryLine(it)) continue;
         const { qty: q, unitPrice: up, totalPrice: tp } = resolveLineValues(it);
         if (q <= 0 || up <= 0 || tp <= 0) continue;
-        const skuKey = normSkuKey(it);
+        const rawSkuClean = normSkuKey(it).replace(/^sku:/, '');
+        const rawSkuText = getRawItemSku(it);
+        const aliasedRaw =
+          rawSkuClean && supSkuAliases
+            ? supSkuAliases[rawSkuClean] || supSkuAliases[rawSkuText] || ''
+            : '';
+        const aliasedClean = String(aliasedRaw)
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+        const skuKey = aliasedClean
+          ? `sku:${aliasedClean}`
+          : rawSkuClean
+            ? `sku:${rawSkuClean}`
+            : '';
         const rawName = getRawItemName(it);
         const nameKey = normalizeOcrProductName(rawName);
         const entry = {
           invoiceId: invId,
+          invoiceNumber: chronoMeta.invoiceNumber,
           price: up,
           date: cleanDate,
           ts,
@@ -852,7 +906,10 @@ export function buildAllInvoicesPriceAlertMap(
     entriesByItem.forEach((arr) => {
       arr.sort((a, b) => {
         if (b.ts !== a.ts) return b.ts - a.ts;
-        return b.createdAtMs - a.createdAtMs;
+        if (b.createdAtMs !== a.createdAtMs) return b.createdAtMs - a.createdAtMs;
+        const invDiff = b.invoiceNumber.localeCompare(a.invoiceNumber);
+        if (invDiff !== 0) return invDiff;
+        return b.invoiceId.localeCompare(a.invoiceId);
       });
     });
 
@@ -900,11 +957,14 @@ export function buildAllInvoicesPriceAlertMap(
         const currName = getRawItemName(item);
         const nameKey = normalizeOcrProductName(currName);
         const skuEntries = skuKey ? entriesByItem.get(skuKey) : undefined;
-        const invTs = getInvoiceDayTs(inv);
-        const invCreatedAtMs = getCreatedAtMs(inv);
+        const currChrono = getInvoiceChronoSortMeta(inv);
+        const invTs = currChrono.dayTs;
+        const invCreatedAtMs = currChrono.createdAtMs;
+        const invNumberStr = currChrono.invoiceNumber;
 
         const isPriorEntry = (e: {
           invoiceId: string;
+          invoiceNumber: string;
           ts: number;
           createdAtMs: number;
         }) => {
@@ -916,6 +976,8 @@ export function buildAllInvoicesPriceAlertMap(
               if (e.createdAtMs < invCreatedAtMs) return true;
               if (e.createdAtMs > invCreatedAtMs) return false;
             }
+            const invDiff = e.invoiceNumber.localeCompare(invNumberStr);
+            if (invDiff !== 0) return invDiff < 0;
             return e.invoiceId.localeCompare(invId) < 0;
           }
           return true;
@@ -934,16 +996,38 @@ export function buildAllInvoicesPriceAlertMap(
             ? entriesByItem.get(nameKey)
             : undefined;
         let historyEntry: ItemPriceHistoryEntry | undefined;
+        const matchedPriorHist: Array<{
+          invoiceId: string;
+          timestamp: number;
+          unitPrice: number;
+        }> = [];
 
         if (allEntries && allEntries.length > 0) {
           const otherPrices: number[] = [];
           let latestOther: { price: number; date: string } | undefined;
           for (const e of allEntries) {
             if (!isPriorEntry(e)) continue;
-            if (skuKey && e.skuKey && e.skuKey !== skuKey) continue;
+            if (
+              !hasPriorSkuEntry &&
+              skuKey &&
+              e.skuKey &&
+              !areSkuKeysCompatibleForNameFallback(
+                skuKey,
+                e.skuKey,
+                currName,
+                e.rawName,
+              )
+            ) {
+              continue;
+            }
             if (!areDescriptionsCompatible(currName, e.rawName)) continue;
             if (!latestOther) latestOther = { price: e.price, date: e.date };
             otherPrices.push(e.price);
+            matchedPriorHist.push({
+              invoiceId: e.invoiceId,
+              timestamp: e.ts,
+              unitPrice: e.price,
+            });
           }
           if (otherPrices.length > 0) {
             otherPrices.sort((a, b) => a - b);
@@ -983,8 +1067,16 @@ export function buildAllInvoicesPriceAlertMap(
           const { unitPrice: currPrice } = resolveLineValues(item);
           const prevPrice = Number(historyEntry?.prevPrice) || 0;
           const prevDate = String(historyEntry?.prevDate || '').trim();
+          const outlierCheck =
+            hikePct > 0 && matchedPriorHist.length > 0
+              ? evaluateSupplierItemPriceHike([
+                  { invoiceId: invId, timestamp: invTs, unitPrice: currPrice },
+                  ...matchedPriorHist,
+                ])
+              : { isExtremeOutlier: false };
           if (
             hikePct > 0 &&
+            !outlierCheck.isExtremeOutlier &&
             Number.isFinite(currPrice) &&
             currPrice > 0 &&
             Number.isFinite(prevPrice) &&
