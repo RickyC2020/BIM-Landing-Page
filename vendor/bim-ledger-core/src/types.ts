@@ -18,6 +18,12 @@ export interface LedgerLineItem {
   price?: number | string | null;
   mathResolved?: boolean;
   skuLinked?: boolean;
+  uom?: string | null;
+  gctAmount?: number | null;
+  isPromotional?: boolean;
+  isSample?: boolean;
+  isCasePackPricing?: boolean;
+  casePackMultiplier?: number | null;
 }
 
 export interface LedgerInvoiceRecord {

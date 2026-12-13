@@ -319,7 +319,10 @@ export function InvoiceUploadModal({
         prepared,
         defaultCurrency || 'JMD',
         controller.signal,
-        { knownSuppliersHint },
+        {
+          knownSuppliersHint,
+          knownSuppliers: existingSuppliers.map((s) => s.name).filter(Boolean),
+        },
       );
       if (controller.signal.aborted) return;
       const extracted = applyExtractionMemory(rawExtracted, rules);
@@ -348,6 +351,17 @@ export function InvoiceUploadModal({
         quantity: it.quantity,
         unitPrice: it.unitPrice,
         totalPrice: it.totalPrice,
+        ...(it.uom ? { uom: it.uom } : {}),
+        ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+        ...(it.isPromotional ? { isPromotional: true } : {}),
+        ...(it.isSample ? { isSample: true } : {}),
+        ...(it.isCasePackPricing
+          ? {
+              isCasePackPricing: true,
+              casePackMultiplier: it.casePackMultiplier ?? null,
+            }
+          : {}),
+        ...(it.mathResolved ? { mathResolved: true } : {}),
       }));
       originalItemsRef.current = mappedExtracted.map((it) => ({ ...it }));
       setItems(mappedExtracted);
@@ -355,6 +369,13 @@ export function InvoiceUploadModal({
       const ocrTotal = Math.max(0, Number(extracted.total) || 0);
       setGrossTotal(ocrTotal);
       setTotal(ocrTotal.toFixed(2));
+      if (extracted.needsTotalReview) {
+        setScanWarning(
+          lang === 'zh'
+            ? '发票总额未识别（可能为手写），已根据明细自动推算，请核对后保存。'
+            : 'Invoice total was missing on the receipt and has been estimated from line items — please verify before saving.',
+        );
+      }
       if (!hasConsumedScanQuotaRef.current) {
         hasConsumedScanQuotaRef.current = true;
         void incrementScanUsage(ownerUid).catch(() => { });

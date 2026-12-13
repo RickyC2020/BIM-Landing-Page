@@ -1,4 +1,8 @@
 import { getDuplicateInvoiceIds, normalizeDuplicateSupplierKey } from './duplicates';
+import {
+  parseSafeNumber,
+  reconcileCasePackLineMath,
+} from './documentAiPipeline';
 import { toTimestamp } from './reorderForecast';
 import { LEDGER_RULES } from './rules';
 import type {
@@ -30,13 +34,7 @@ const NON_PRODUCT_LINE_PATTERNS: RegExp[] = [
 const SKU_PLACEHOLDER_RE = /^(n\/?a|null|undefined|none|-+|—)$/i;
 
 function parseNum(v: unknown): number {
-  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
-  if (typeof v === 'string') {
-    const cleaned = v.replace(/[$,\s]/g, '');
-    const n = Number(cleaned);
-    return Number.isFinite(n) ? n : 0;
-  }
-  return 0;
+  return parseSafeNumber(v, 0);
 }
 
 function getInvSupplier(inv: LedgerInvoiceRecord): string {
@@ -352,7 +350,17 @@ export function getLineItemCheckDetails({
 
   const expectedTotal = qty * unitPrice;
   const diff = lineTotal - expectedTotal;
+  const isPromoOrCasePack =
+    Boolean(item?.isPromotional || item?.isSample || item?.isCasePackPricing) ||
+    reconcileCasePackLineMath({
+      quantity: qty,
+      unitPrice,
+      totalAmount: lineTotal,
+      description: getRawItemName(item),
+      requireDescriptionMatch: true,
+    }).mode === 'case_pack';
   const mathMismatch =
+    !isPromoOrCasePack &&
     qty > 0 &&
     unitPrice > 0 &&
     lineTotal > 0 &&
@@ -1239,8 +1247,21 @@ export function evaluatePreSavePriceChecks({
     const historyEntry = resolvedMatch?.entry;
     const prevPrice = historyEntry?.prevPrice ?? historyEntry?.median ?? 0;
 
+    const isPromoLine = Boolean(it?.isPromotional || it?.isSample);
+    const isCasePackValid =
+      Boolean(it?.isCasePackPricing) ||
+      reconcileCasePackLineMath({
+        quantity: qty,
+        unitPrice,
+        totalAmount: lineTotal,
+        description: rawName,
+        requireDescriptionMatch: true,
+      }).mode === 'case_pack';
+
     const lineTotalAsUnitPrice =
       !it?.mathResolved &&
+      !isPromoLine &&
+      !isCasePackValid &&
       qty > 1 &&
       unitPrice > 0 &&
       ((lineTotal > 0 && Math.abs(unitPrice - lineTotal) < 0.01) ||
@@ -1258,6 +1279,8 @@ export function evaluatePreSavePriceChecks({
 
     const mathMismatch =
       !it?.mathResolved &&
+      !isPromoLine &&
+      !isCasePackValid &&
       qty > 0 &&
       unitPrice > 0 &&
       lineTotal > 0 &&

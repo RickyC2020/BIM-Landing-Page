@@ -1,3 +1,7 @@
+import {
+  isPromotionalText,
+  parseFuzzyNumber,
+} from './documentAiPipeline';
 import { LEDGER_RULES } from './rules';
 import type { LedgerInvoiceRecord, LedgerLineItem } from './types';
 
@@ -212,25 +216,48 @@ export function normalizeLedgerLineItem(raw: unknown): NormalizedLedgerLineItem 
     sku = extractLeadingSkuFromName(it.nameEn || it.name || it.description || it.itemName || '');
   }
 
-  const parsedQty = Number(it.qty ?? it.quantity ?? it.count ?? 1);
-  const qty = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1;
+  const parsedQty = parseFuzzyNumber(it.qty ?? it.quantity ?? it.count ?? 1);
+  const qty = parsedQty !== null && parsedQty > 0 ? Number(parsedQty.toFixed(3)) : 1;
 
   const rawTotal = it.totalPrice ?? it.total ?? it.lineTotal ?? it.price;
+  const rawUnitPrice = it.unitPrice ?? it.unit_price ?? it.rate;
+  const isPromo =
+    Boolean(it.isPromotional || it.isSample) ||
+    isPromotionalText(rawTotal) ||
+    isPromotionalText(rawUnitPrice);
+
+  if (isPromo) {
+    return {
+      ...it,
+      sku,
+      itemCode: sku || cleanSkuCandidate(it.itemCode) || '',
+      nameEn,
+      nameZh,
+      qty,
+      quantity: qty,
+      unitPrice: 0,
+      totalPrice: 0,
+      isPromotional: true,
+      isSample: true,
+    };
+  }
+
   const parsedTotal =
-    rawTotal !== undefined && rawTotal !== null && rawTotal !== '' ? Number(rawTotal) : NaN;
-  const hasExplicitTotal = Number.isFinite(parsedTotal) && parsedTotal >= 0;
+    rawTotal !== undefined && rawTotal !== null && rawTotal !== ''
+      ? parseFuzzyNumber(rawTotal)
+      : null;
+  const hasExplicitTotal = parsedTotal !== null && parsedTotal >= 0;
 
   // Preserve explicit unitPrice when present; only fall back to totalPrice / qty if missing/zero.
-  const rawUnitPrice = it.unitPrice ?? it.unit_price ?? it.rate;
   const parsedUnitPrice =
     rawUnitPrice !== undefined && rawUnitPrice !== null && rawUnitPrice !== ''
-      ? Number(rawUnitPrice)
-      : NaN;
-  const hasExplicitUnitPrice = Number.isFinite(parsedUnitPrice) && parsedUnitPrice >= 0;
+      ? parseFuzzyNumber(rawUnitPrice)
+      : null;
+  const hasExplicitUnitPrice = parsedUnitPrice !== null && parsedUnitPrice >= 0;
 
-  let totalPrice = hasExplicitTotal ? parsedTotal : 0;
+  let totalPrice = hasExplicitTotal ? (parsedTotal as number) : 0;
   let unitPrice = hasExplicitUnitPrice
-    ? parsedUnitPrice
+    ? (parsedUnitPrice as number)
     : qty > 0
       ? totalPrice / qty
       : totalPrice;
@@ -290,14 +317,16 @@ export function normalizeLedgerReceipt(
           : [];
   const items = rawItems.map(normalizeLedgerLineItem);
 
-  const parsedTotal = Number(data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0);
-  const total = Number.isFinite(parsedTotal) ? parsedTotal : 0;
-  const parsedTax = Number(data.taxAmount ?? data.gctAmount ?? 0);
-  const taxAmount = Number.isFinite(parsedTax) ? parsedTax : 0;
-  const parsedSubtotal = Number(data.subtotal ?? Math.max(0, total - taxAmount));
-  const subtotal = Number.isFinite(parsedSubtotal) ? parsedSubtotal : 0;
-  const parsedCredit = Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0);
-  const creditNoteAmount = Number.isFinite(parsedCredit) ? Math.max(0, parsedCredit) : 0;
+  const parsedTotal = parseFuzzyNumber(data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0);
+  const total = parsedTotal !== null ? parsedTotal : 0;
+  const parsedTax = parseFuzzyNumber(data.taxAmount ?? data.gctAmount ?? 0);
+  const taxAmount = parsedTax !== null ? parsedTax : 0;
+  const parsedSubtotal = parseFuzzyNumber(data.subtotal ?? Math.max(0, total - taxAmount));
+  const subtotal = parsedSubtotal !== null ? parsedSubtotal : 0;
+  const parsedCredit = parseFuzzyNumber(
+    data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0,
+  );
+  const creditNoteAmount = parsedCredit !== null ? Math.max(0, parsedCredit) : 0;
   const isCreditNote = Boolean(data.isCreditNote || data.hasCreditNote || creditNoteAmount > 0);
 
   const createdAtMs =

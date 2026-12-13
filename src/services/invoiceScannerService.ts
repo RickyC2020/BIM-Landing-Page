@@ -1,4 +1,8 @@
 import { httpsCallable } from 'firebase/functions';
+import {
+  normalizeExtractedInvoicePayload,
+  type DocumentAiValidationDiagnostics,
+} from '@bim/ledger-core';
 import { functions } from '../firebase';
 
 export interface ExtractedLineItem {
@@ -8,6 +12,13 @@ export interface ExtractedLineItem {
   quantity: number;
   unitPrice: number;
   totalPrice: number;
+  uom?: string;
+  gctAmount?: number | null;
+  isPromotional?: boolean;
+  isSample?: boolean;
+  isCasePackPricing?: boolean;
+  casePackMultiplier?: number | null;
+  mathResolved?: boolean;
 }
 
 export interface ExtractedInvoiceData {
@@ -17,11 +28,17 @@ export interface ExtractedInvoiceData {
   creditTerms: string;
   dueDate: string;
   currency: string;
+  subtotal?: number;
   total: number;
   taxAmount: number;
   taxLabel: string;
   taxRate: number;
   items: ExtractedLineItem[];
+  needsTotalReview?: boolean;
+  inferredTotal?: boolean;
+  reviewFlags?: string[];
+  extractionSource?: 'document_ai' | 'gemini_fallback' | 'gemini';
+  extractionDiagnostics?: DocumentAiValidationDiagnostics;
 }
 
 export interface PreparedReceiptImage {
@@ -267,7 +284,7 @@ export async function extractInvoiceFromImage(
   prepared: PreparedReceiptImage,
   defaultCurrency = 'JMD',
   signal?: AbortSignal,
-  options?: { knownSuppliersHint?: string },
+  options?: { knownSuppliersHint?: string; knownSuppliers?: string[] },
 ): Promise<ExtractedInvoiceData> {
   if (signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError');
@@ -297,6 +314,10 @@ export async function extractInvoiceFromImage(
       maxOutputTokens: 8192,
       temperature: 0.1,
     },
+    defaultCurrency,
+    ...(Array.isArray(options?.knownSuppliers) && options.knownSuppliers.length > 0
+      ? { knownSuppliers: options.knownSuppliers }
+      : {}),
   };
 
   const scanCallable = httpsCallable<
@@ -383,44 +404,57 @@ export async function extractInvoiceFromImage(
     .replace(/```\s*$/i, '')
     .trim();
   const parsed = JSON.parse(cleaned) as Record<string, unknown>;
-
-  const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
-  const items: ExtractedLineItem[] = rawItems.map((raw) => {
-    const it = (raw || {}) as Record<string, unknown>;
-    const qty = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
-    const totalPrice = Number(it.totalPrice ?? it.price) || 0;
-    const unitPrice =
-      Number(it.unitPrice) > 0
-        ? Number(it.unitPrice)
-        : qty > 0 && totalPrice > 0
-          ? Number((totalPrice / qty).toFixed(2))
-          : 0;
-    return {
-      itemCode: String(it.itemCode || '').trim(),
-      nameEn: String(it.nameEn || '').trim(),
-      nameZh: String(it.nameZh || it.nameEn || '').trim(),
-      quantity: qty,
-      unitPrice,
-      totalPrice,
-    };
+  const normalized = normalizeExtractedInvoicePayload(parsed, {
+    defaultCurrency,
   });
 
-  const rawCurrency = String(parsed.currency || '').trim().toUpperCase();
-  const currency = /^[A-Z]{3}$/.test(rawCurrency)
-    ? rawCurrency
-    : defaultCurrency;
+  const items: ExtractedLineItem[] = normalized.items.map((it) => ({
+    itemCode: it.itemCode,
+    nameEn: it.nameEn,
+    nameZh: it.nameZh || it.nameEn,
+    quantity: it.quantity,
+    unitPrice: it.unitPrice,
+    totalPrice: it.totalPrice,
+    ...(it.uom ? { uom: it.uom } : {}),
+    ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+    ...(it.isPromotional ? { isPromotional: true } : {}),
+    ...(it.isSample ? { isSample: true } : {}),
+    ...(it.isCasePackPricing
+      ? {
+          isCasePackPricing: true,
+          casePackMultiplier: it.casePackMultiplier ?? null,
+        }
+      : {}),
+    ...(it.mathResolved ? { mathResolved: true } : {}),
+  }));
 
   return {
-    companyName: String(parsed.companyName || '').trim(),
-    invoiceNumber: String(parsed.invoiceNumber || '').trim(),
-    invoiceDate: normalizeExtractedDate(String(parsed.invoiceDate || '')),
-    creditTerms: String(parsed.creditTerms || '').trim(),
-    dueDate: normalizeOptionalDate(String(parsed.dueDate || '')),
-    currency,
-    total: Number(parsed.total) || 0,
-    taxAmount: Number(parsed.taxAmount) || 0,
-    taxLabel: String(parsed.taxLabel || '').trim(),
-    taxRate: Number(parsed.taxRate) || 0,
+    companyName: normalized.companyName,
+    invoiceNumber: normalized.invoiceNumber,
+    invoiceDate: normalizeExtractedDate(normalized.invoiceDate),
+    creditTerms: normalized.creditTerms,
+    dueDate: normalizeOptionalDate(normalized.dueDate),
+    currency: normalized.currency,
+    ...(normalized.subtotal !== undefined
+      ? { subtotal: normalized.subtotal }
+      : {}),
+    total: normalized.total,
+    taxAmount: normalized.taxAmount,
+    taxLabel: normalized.taxLabel,
+    taxRate: normalized.taxRate,
     items,
+    ...(normalized.needsTotalReview
+      ? {
+          needsTotalReview: true,
+          inferredTotal: true,
+          reviewFlags: normalized.reviewFlags,
+        }
+      : {}),
+    ...(normalized.extractionSource
+      ? { extractionSource: normalized.extractionSource }
+      : {}),
+    ...(normalized.extractionDiagnostics
+      ? { extractionDiagnostics: normalized.extractionDiagnostics }
+      : {}),
   };
 }

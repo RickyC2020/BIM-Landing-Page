@@ -87,7 +87,13 @@ export interface InvoiceLineItem {
   totalPrice: number;
   itemCode?: string;
   sku?: string;
+  uom?: string;
+  gctAmount?: number | null;
   isSample?: boolean;
+  isPromotional?: boolean;
+  isCasePackPricing?: boolean;
+  casePackMultiplier?: number | null;
+  mathResolved?: boolean;
 }
 
 export interface InvoiceRecord {

@@ -421,7 +421,10 @@ export function BatchUploadModal({
               prep,
               defaultCurrency || 'JMD',
               controller.signal,
-              { knownSuppliersHint },
+              {
+                knownSuppliersHint,
+                knownSuppliers: existingSuppliers.map((s) => s.name).filter(Boolean),
+              },
             );
             if (controller.signal.aborted || !mountedRef.current) break;
 
@@ -444,6 +447,17 @@ export function BatchUploadModal({
               quantity: it.quantity,
               unitPrice: it.unitPrice,
               totalPrice: it.totalPrice,
+              ...(it.uom ? { uom: it.uom } : {}),
+              ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+              ...(it.isPromotional ? { isPromotional: true } : {}),
+              ...(it.isSample ? { isSample: true } : {}),
+              ...(it.isCasePackPricing
+                ? {
+                    isCasePackPricing: true,
+                    casePackMultiplier: it.casePackMultiplier ?? null,
+                  }
+                : {}),
+              ...(it.mathResolved ? { mathResolved: true } : {}),
             }));
             const ocrTotal = Math.max(0, Number(extracted.total) || 0);
 
@@ -478,7 +492,12 @@ export function BatchUploadModal({
                   total: ocrTotal.toFixed(2),
                 };
                 const flags = evaluateItemFlags(updated, prior);
-                return { ...updated, ...flags };
+                return {
+                  ...updated,
+                  ...flags,
+                  hasDiscrepancy:
+                    flags.hasDiscrepancy || Boolean(extracted.needsTotalReview),
+                };
               });
             });
           } catch (err) {

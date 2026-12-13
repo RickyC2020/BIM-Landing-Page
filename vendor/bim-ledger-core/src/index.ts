@@ -58,3 +58,34 @@ export type {
   SavedSupplierMatchResult,
 } from './normalization';
 export { computeReorderForecast, toTimestamp } from './reorderForecast';
+export {
+  BIM_V1_THRESHOLDS,
+  DOCUMENT_AI_DEFAULT_LOCATION,
+  DOCUMENT_AI_DEFAULT_PROCESSOR_NAME,
+  KNOWN_SUPPLIER_SIGNATURES,
+  extractPackMultipliersFromDescription,
+  isPromotionalText,
+  normalizeExtractedInvoicePayload,
+  normalizeQuantityValue,
+  parseFuzzyNumber,
+  parseSafeNumber,
+  processDocumentAiInvoice,
+  reconcileCasePackLineMath,
+  resolveDocumentAiProcessorUrl,
+  resolveMerchantNameFromHeader,
+} from './documentAiPipeline';
+export type {
+  CasePackMathResult,
+  DocumentAiDateValue,
+  DocumentAiDocumentInput,
+  DocumentAiEntity,
+  DocumentAiMoneyValue,
+  DocumentAiNormalizedValue,
+  DocumentAiPostProcessOptions,
+  DocumentAiPostProcessResult,
+  DocumentAiTextSegment,
+  DocumentAiValidationDiagnostics,
+  NormalizedExtractedInvoice,
+  NormalizedExtractedLineItem,
+  SupplierSignature,
+} from './documentAiPipeline';
