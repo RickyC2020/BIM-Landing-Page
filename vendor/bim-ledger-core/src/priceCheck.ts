@@ -1,5 +1,6 @@
 import { getDuplicateInvoiceIds, normalizeDuplicateSupplierKey } from './duplicates';
 import {
+  extractPackMultipliersFromDescription,
   parseSafeNumber,
   reconcileCasePackLineMath,
 } from './documentAiPipeline';
@@ -32,6 +33,34 @@ const NON_PRODUCT_LINE_PATTERNS: RegExp[] = [
 ];
 
 const SKU_PLACEHOLDER_RE = /^(n\/?a|null|undefined|none|-+|—)$/i;
+
+const STANDARD_PACK_CASE_MULTIPLIERS = new Set<number>([
+  4, 6, 8, 10, 12, 15, 16, 18, 20, 24, 25, 30, 32, 36, 40, 48, 50, 60, 72, 96, 100,
+]);
+
+function isPackCaseUomTransition(
+  unitPrice: number,
+  prevPrice: number,
+  description?: string | null,
+  prevDescription?: string | null,
+): boolean {
+  if (unitPrice <= 0 || prevPrice <= 0) return false;
+  const ratio =
+    unitPrice >= prevPrice ? unitPrice / prevPrice : prevPrice / unitPrice;
+  if (!Number.isFinite(ratio) || ratio < 1.96 || ratio > 102) return false;
+
+  const rounded = Math.round(ratio);
+  if (rounded < 2 || rounded > 100) return false;
+  if (Math.abs(ratio - rounded) / rounded > 0.02) return false;
+
+  const descMultipliers = [
+    ...extractPackMultipliersFromDescription(String(description || '')),
+    ...extractPackMultipliersFromDescription(String(prevDescription || '')),
+  ];
+  if (descMultipliers.includes(rounded)) return true;
+  if (STANDARD_PACK_CASE_MULTIPLIERS.has(rounded)) return true;
+  return false;
+}
 
 function parseNum(v: unknown): number {
   return parseSafeNumber(v, 0);
@@ -1308,7 +1337,16 @@ export function evaluatePreSavePriceChecks({
       prevPrice > 0 && unitPrice > 0
         ? ((unitPrice - prevPrice) / prevPrice) * 100
         : 0;
+    const isUomTransition =
+      !lineTotalAsUnitPrice &&
+      isPackCaseUomTransition(
+        unitPrice,
+        prevPrice,
+        rawName,
+        historyEntry?.nameNorm,
+      );
     const priceSpike =
+      !isUomTransition &&
       prevPrice > 0 &&
       unitPrice > 0 &&
       Math.abs(unitPrice - prevPrice) >= 0.01 &&
@@ -1332,9 +1370,14 @@ export function evaluatePreSavePriceChecks({
           mathMismatch ||
           (priceSpike && unitPrice > prevPrice * 1.5));
       const baseForDivide = lineTotal > 0 ? lineTotal : unitPrice;
-      const suggestedUnitPrice = canDivideByQty
+      const rawSuggestedUnitPrice = canDivideByQty
         ? Math.round((baseForDivide / qty) * 100) / 100
         : null;
+      const suggestedUnitPrice =
+        rawSuggestedUnitPrice !== null &&
+        Math.abs(rawSuggestedUnitPrice - unitPrice) >= 0.01
+          ? rawSuggestedUnitPrice
+          : null;
       const suggestedTotalPrice = mathMismatch
         ? Math.round(qty * unitPrice * 100) / 100
         : null;
