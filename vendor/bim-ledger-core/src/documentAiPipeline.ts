@@ -255,9 +255,18 @@ export interface DocumentAiPostProcessResult {
 
 const PROMO_TEXT_RE = /no\s*charge|free|bonus|foc/i;
 const ZERO_SAMPLE_DESC_RE = /\b(no\s*charge|free|bonus|foc|samples?)\b/i;
-const RETURNS_HEADER_LINE_RE = /^\s*[-=*]*\s*R\s*E\s*T\s*U\s*R\s*N\s*S\s*:?\s*[-=*]*\s*$/im;
+const RETURNS_HEADER_LINE_RE =
+  /^\s*[-=*]*\s*R\s*E\s*T\s*U\s*R\s*N\s*S(?:\s*[:\-–—]\s*.*)?\s*[-=*]*\s*$/i;
+const RETURNS_ALT_HEADER_RE =
+  /^\s*(?:CREDIT\s*\/\s*RETURNS\b.*|RETURNED\s+(?:GOODS|ITEMS|PRODUCTS)\b.*)$/i;
 const RETURNS_HEADER_LOOSE_RE = /\bR\s*E\s*T\s*U\s*R\s*N\s*S\b/i;
 const TOTAL_RETURNS_RE = /\bT\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S\b/i;
+const AMOUNT_FIRST_SUMMARY_RE =
+  /^\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}\)?\s+(?:Sales|Returns|Sub[\-\s]?Total|GCT|Taxes|Tax|Grand\s*Total|Net\s*Total|Total)\b/i;
+const LABEL_FIRST_RETURNS_AMOUNT_RE =
+  /^\s*(?:T\s*O\s*T\s*A\s*L\s+)?R\s*E\s*T\s*U\s*R\s*N\s*S\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}\)?\s*$/i;
+const LABEL_FIRST_SUMMARY_RE =
+  /^\s*(?:(?:T\s*O\s*T\s*A\s*L\s+)?(?:S\s*A\s*L\s*E\s*S|R\s*E\s*T\s*U\s*R\s*N\s*S)|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|GCT(?:\s*\d+%?)?|TAX(?:ES)?)\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}\)?\s*$/i;
 const TOTAL_SALES_LINE_RE = /\bT\s*O\s*T\s*A\s*L\s+S\s*A\s*L\s*E\s*S\b/im;
 const RETURNS_STOP_LINE_RE =
   /\b(?:T\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L)\b/im;
@@ -267,12 +276,29 @@ function isReturnsSectionHeaderText(lineText: string): boolean {
   const clean = String(lineText || '').trim();
   if (!clean) return false;
   if (TOTAL_RETURNS_RE.test(clean)) return false;
+  if (AMOUNT_FIRST_SUMMARY_RE.test(clean)) return false;
+  if (LABEL_FIRST_RETURNS_AMOUNT_RE.test(clean)) return false;
   if (RETURNS_HEADER_LINE_RE.test(clean)) return true;
-  // Also match lines like "--- R E T U R N S ---" or "R E T U R N S (CREDIT)"
-  if (clean.length <= 40 && RETURNS_HEADER_LOOSE_RE.test(clean)) {
+  if (RETURNS_ALT_HEADER_RE.test(clean)) return true;
+  // Also match short decorative lines like "--- R E T U R N S ---"
+  if (
+    clean.length <= 48 &&
+    RETURNS_HEADER_LOOSE_RE.test(clean) &&
+    !/[\d,]+\.\d{2}/.test(clean)
+  ) {
     return true;
   }
   return false;
+}
+
+function isReturnsStopLineText(lineText: string): boolean {
+  const clean = String(lineText || '').trim();
+  if (!clean) return false;
+  return (
+    RETURNS_STOP_LINE_RE.test(clean) ||
+    AMOUNT_FIRST_SUMMARY_RE.test(clean) ||
+    LABEL_FIRST_SUMMARY_RE.test(clean)
+  );
 }
 
 const MONTH_NAME_MAP: Record<string, number> = {
@@ -972,18 +998,28 @@ function detectReturnsSectionBounds(
   document: DocumentAiDocumentInput | null | undefined,
 ): ReturnsSectionBounds {
   const fullText = String(document?.text || '');
-  const returnsMatch = RETURNS_HEADER_LINE_RE.exec(fullText);
   const totalSalesMatch = TOTAL_SALES_LINE_RE.exec(fullText);
 
   let textStart = -1;
   let textEnd = -1;
-  if (returnsMatch) {
-    textStart = returnsMatch.index;
-    const afterReturns = fullText.slice(textStart + returnsMatch[0].length);
-    const stopMatch = RETURNS_STOP_LINE_RE.exec(afterReturns);
-    textEnd = stopMatch
-      ? textStart + returnsMatch[0].length + stopMatch.index
-      : fullText.length;
+  if (fullText) {
+    const lines = fullText.split('\n');
+    let offset = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (textStart < 0) {
+        if (isReturnsSectionHeaderText(line)) {
+          textStart = offset;
+        }
+      } else if (isReturnsStopLineText(line)) {
+        textEnd = offset;
+        break;
+      }
+      offset += line.length + 1;
+    }
+    if (textStart >= 0 && textEnd < 0) {
+      textEnd = fullText.length;
+    }
   }
 
   const totalSalesTextStart = totalSalesMatch ? totalSalesMatch.index : -1;
@@ -1013,11 +1049,12 @@ function detectReturnsSectionBounds(
       if (isReturnsSectionHeaderText(lineText)) {
         hasPageReturnsHeader = true;
         if (returnsMinY === null || y < returnsMinY) returnsMinY = y;
-      } else if (RETURNS_STOP_LINE_RE.test(lineText)) {
-        // Track bottom stop markers (TOTAL RETURNS / SUB-TOTAL / GRAND TOTAL)
+      } else if (isReturnsStopLineText(lineText)) {
+        // Track bottom stop markers (TOTAL RETURNS / Sub Total / GCT / Sales / Returns summary)
         if (
           (returnsMinY !== null && y > returnsMinY) ||
-          TOTAL_RETURNS_RE.test(lineText)
+          TOTAL_RETURNS_RE.test(lineText) ||
+          AMOUNT_FIRST_SUMMARY_RE.test(lineText)
         ) {
           if (returnsMaxY === null || y < returnsMaxY) returnsMaxY = y;
         }
@@ -1079,7 +1116,7 @@ function detectReturnsSectionBounds(
   }
 
   return {
-    hasReturnsHeader: Boolean(returnsMatch) || hasPageReturnsHeader,
+    hasReturnsHeader: textStart >= 0 || hasPageReturnsHeader,
     textStart,
     textEnd,
     totalSalesTextStart,
@@ -1145,7 +1182,7 @@ function isLineItemInReturnsSection(
 function extractSalesAndReturnsTotalsFromText(
   fullText: string,
   headerEntities: DocumentAiEntity[],
-): { salesTotal: number; returnsTotal: number } {
+): { salesTotal: number; returnsTotal: number; subtotalFromText: number } {
   const salesEntity = pickBestEntity(headerEntities, [
     'totals/total_sales',
     'total_sales',
@@ -1159,6 +1196,7 @@ function extractSalesAndReturnsTotalsFromText(
 
   let salesTotal = 0;
   let returnsTotal = 0;
+  let subtotalFromText = 0;
 
   const salesEntVal = getEntityNumericValue(salesEntity, fullText);
   if (salesEntVal !== null && salesEntVal > 0) {
@@ -1170,30 +1208,67 @@ function extractSalesAndReturnsTotalsFromText(
   }
 
   if (salesTotal <= 0 && fullText) {
-    const m =
-      /\bT\s*O\s*T\s*A\s*L\s+S\s*A\s*L\s*E\s*S\b[^\d\-(\n]*([\(\-]?\s*(?:JMD|USD|J?\$)?\s*\d[\d,]*(?:\.\d{1,2})?\)?)/i.exec(
+    // 1a. Label-first: "TOTAL SALES: 138,531.84" or "Sales: $9,456.54"
+    const labelSales =
+      /(?:^|\n)[ \t]*(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L[ \t]+)?S[ \t]*A[ \t]*L[ \t]*E[ \t]*S\b[^\d\-(\n]*([\(\-]?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}\)?)/i.exec(
         fullText,
       );
-    if (m) {
-      const parsed = parseFuzzyNumber(m[1]);
+    if (labelSales) {
+      const parsed = parseFuzzyNumber(labelSales[1]);
       if (parsed !== null && parsed > 0) salesTotal = round2(parsed);
     }
-  }
-
-  if (returnsTotal <= 0 && fullText) {
-    const m =
-      /\bT\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S\b[^\d\-(\n]*([\(\-]?\s*(?:JMD|USD|J?\$)?\s*\d[\d,]*(?:\.\d{1,2})?\)?)/i.exec(
-        fullText,
-      );
-    if (m) {
-      const parsed = parseFuzzyNumber(m[1]);
-      if (parsed !== null && parsed !== 0) {
-        returnsTotal = round2(Math.abs(parsed));
+    // 1b. Amount-first (Kiss Baking style): "9,456.54 Sales" (same line only)
+    if (salesTotal <= 0) {
+      const amtFirstSales =
+        /(?:^|\n|[ \t])(?:JMD|USD|J?\$)?[ \t]*([\d,]+\.\d{2})[ \t]+Sales\b(?![ \t]*:)/i.exec(
+          fullText,
+        );
+      if (amtFirstSales) {
+        const parsed = parseFuzzyNumber(amtFirstSales[1]);
+        if (parsed !== null && parsed > 0) salesTotal = round2(parsed);
       }
     }
   }
 
-  return { salesTotal, returnsTotal };
+  if (returnsTotal <= 0 && fullText) {
+    // 2a. Label-first: "TOTAL RETURNS: -568.40" or "Returns: (1,415.71)"
+    const labelReturns =
+      /(?:^|\n)[ \t]*(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L[ \t]+)?R[ \t]*E[ \t]*T[ \t]*U[ \t]*R[ \t]*N[ \t]*S[ \t]*:?[ \t]*(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}\)?)/i.exec(
+        fullText,
+      );
+    if (labelReturns) {
+      const parsed = parseFuzzyNumber(labelReturns[1]);
+      if (parsed !== null && parsed !== 0) {
+        returnsTotal = round2(Math.abs(parsed));
+      }
+    }
+    // 2b. Amount-first (Kiss Baking style): "1,415.71 Returns" (same line only)
+    if (returnsTotal <= 0) {
+      const amtFirstReturns =
+        /(?:^|\n|[ \t])(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}\)?)[ \t]+Returns\b(?![ \t]*:)/i.exec(
+          fullText,
+        );
+      if (amtFirstReturns) {
+        const parsed = parseFuzzyNumber(amtFirstReturns[1]);
+        if (parsed !== null && parsed !== 0) {
+          returnsTotal = round2(Math.abs(parsed));
+        }
+      }
+    }
+  }
+
+  if (fullText) {
+    const amtFirstSub =
+      /(?:^|\n|[ \t])(?:JMD|USD|J?\$)?[ \t]*([\d,]+\.\d{2})[ \t]+Sub[\- ]?Total\b/i.exec(
+        fullText,
+      );
+    if (amtFirstSub) {
+      const parsed = parseFuzzyNumber(amtFirstSub[1]);
+      if (parsed !== null && parsed > 0) subtotalFromText = round2(parsed);
+    }
+  }
+
+  return { salesTotal, returnsTotal, subtotalFromText };
 }
 
 function getEntityRawText(entity: DocumentAiEntity, fullText: string): string {
@@ -1408,7 +1483,7 @@ export function processDocumentAiInvoice(
   const rawTotalGct = getEntityNumericValue(totalGctEntity, fullText);
   const rawInvoiceTotal = getEntityNumericValue(invoiceTotalEntity, fullText);
 
-  const subtotal = rawSubtotal !== null && rawSubtotal > 0 ? round2(rawSubtotal) : 0;
+  let subtotal = rawSubtotal !== null && rawSubtotal > 0 ? round2(rawSubtotal) : 0;
   let totalGct = rawTotalGct !== null && rawTotalGct > 0 ? round2(rawTotalGct) : 0;
   let invoiceTotal =
     rawInvoiceTotal !== null && rawInvoiceTotal > 0 ? round2(rawInvoiceTotal) : 0;
@@ -1426,8 +1501,14 @@ export function processDocumentAiInvoice(
 
   // Extract raw line items first so we can separate RETURNS rows and check global GCT reconciliation
   const returnsBounds = detectReturnsSectionBounds(document);
-  const { salesTotal: parsedSalesTotal, returnsTotal: parsedReturnsTotal } =
-    extractSalesAndReturnsTotalsFromText(fullText, allHeaderEntities);
+  const {
+    salesTotal: parsedSalesTotal,
+    returnsTotal: parsedReturnsTotal,
+    subtotalFromText,
+  } = extractSalesAndReturnsTotalsFromText(fullText, allHeaderEntities);
+  if (subtotal <= 0 && subtotalFromText > 0) {
+    subtotal = subtotalFromText;
+  }
 
   const lineItemEntities = topEntities.filter(
     (e) => normalizeEntityType(e.type) === 'line_item',
