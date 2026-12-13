@@ -396,6 +396,12 @@ export async function extractInvoiceFromImage(
       candidates?: Array<{
         content?: { parts?: Array<{ text?: string }> };
       }>;
+      bimMeta?: {
+        returnsTotal?: number;
+        salesTotal?: number;
+        totalGct?: number;
+        subtotal?: number;
+      };
     }
   >(functions, 'scanInvoiceWithGemini');
 
@@ -403,6 +409,12 @@ export async function extractInvoiceFromImage(
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string }> };
     }>;
+    bimMeta?: {
+      returnsTotal?: number;
+      salesTotal?: number;
+      totalGct?: number;
+      subtotal?: number;
+    };
   } | null = null;
   const maxRetries = 2;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
@@ -474,7 +486,34 @@ export async function extractInvoiceFromImage(
     .replace(/```\s*$/i, '')
     .trim();
   const parsed = JSON.parse(cleaned) as Record<string, unknown>;
-  const normalized = normalizeExtractedInvoicePayload(parsed, {
+  const metaReturns = Number(json?.bimMeta?.returnsTotal);
+  const metaSales = Number(json?.bimMeta?.salesTotal);
+  const metaTax = Number(json?.bimMeta?.totalGct);
+  const metaSubtotal = Number(json?.bimMeta?.subtotal);
+  const parsedWithMeta: Record<string, unknown> = {
+    ...parsed,
+    ...(!(Number(parsed.returnsTotal) > 0) &&
+    Number.isFinite(metaReturns) &&
+    metaReturns > 0
+      ? { returnsTotal: metaReturns }
+      : {}),
+    ...(!(Number(parsed.salesTotal) > 0) &&
+    Number.isFinite(metaSales) &&
+    metaSales > 0
+      ? { salesTotal: metaSales }
+      : {}),
+    ...(!(Number(parsed.taxAmount ?? parsed.tax ?? parsed.gct ?? parsed.gst) > 0) &&
+    Number.isFinite(metaTax) &&
+    metaTax > 0
+      ? { taxAmount: metaTax }
+      : {}),
+    ...(!(Number(parsed.subtotal) > 0) &&
+    Number.isFinite(metaSubtotal) &&
+    metaSubtotal > 0
+      ? { subtotal: metaSubtotal }
+      : {}),
+  };
+  const normalized = normalizeExtractedInvoicePayload(parsedWithMeta, {
     defaultCurrency,
   });
 

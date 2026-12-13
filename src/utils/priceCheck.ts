@@ -157,6 +157,7 @@ export function evaluatePreSavePriceChecks(params: {
   subtotal?: number;
   invoiceTotal?: number;
   taxAmount?: number;
+  tax?: number;
   discountAmount?: number;
   returnsTotal?: number;
   existingInvoices?: InvoiceRecord[];

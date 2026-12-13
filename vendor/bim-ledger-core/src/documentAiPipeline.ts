@@ -2272,7 +2272,10 @@ export function normalizeExtractedInvoicePayload(
   const returnsTotal =
     rawReturnsTotal > 0 ? round2(rawReturnsTotal) : computedReturnsSum;
   const rawSubtotal = parseSafeNumber(src.subtotal, 0);
-  const taxAmount = Math.max(0, round2(parseSafeNumber(src.taxAmount, 0)));
+  const taxAmount = Math.max(
+    0,
+    round2(parseSafeNumber(src.taxAmount ?? src.tax ?? src.gct ?? src.gst, 0)),
+  );
   const taxRate = Math.max(0, round2(parseSafeNumber(src.taxRate, 0)));
   let total = Math.max(0, round2(parseSafeNumber(src.total, 0)));
   let needsTotalReview = Boolean(src.needsTotalReview || src.inferredTotal);

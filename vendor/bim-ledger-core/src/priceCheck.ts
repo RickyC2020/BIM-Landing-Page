@@ -1192,6 +1192,7 @@ export function evaluatePreSavePriceChecks({
   subtotal = 0,
   invoiceTotal = 0,
   taxAmount = 0,
+  tax = 0,
   discountAmount = 0,
   returnsTotal = 0,
   existingInvoices,
@@ -1205,6 +1206,7 @@ export function evaluatePreSavePriceChecks({
   subtotal?: number;
   invoiceTotal?: number;
   taxAmount?: number;
+  tax?: number;
   discountAmount?: number;
   returnsTotal?: number;
   existingInvoices?: LedgerInvoiceRecord[];
@@ -1374,16 +1376,21 @@ export function evaluatePreSavePriceChecks({
 
   let subtotalWarning: string | null = null;
   if (safeItems.length > 0 && invoiceTotal > 0 && itemsSum > 0) {
-    const cleanTax = Number(taxAmount) || 0;
+    const cleanTax = Number(taxAmount || tax) || 0;
     const cleanDiscount = Number(discountAmount) || 0;
     const cleanReturns = Math.abs(Number(returnsTotal) || 0);
     const cleanSubtotal = Number(subtotal) || 0;
+    const netItemsSum = itemsSum - cleanReturns;
+    const totalTolerance = Math.max(
+      LEDGER_RULES.PRE_SAVE_MATH_TOLERANCE,
+      LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
+      invoiceTotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
+    );
     const matchesWithTax =
-      Math.abs(itemsSum + cleanTax - cleanDiscount - cleanReturns - invoiceTotal) <=
-      Math.max(
-        LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
-        invoiceTotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
-      );
+      Math.abs(netItemsSum + cleanTax - cleanDiscount - invoiceTotal) <=
+      totalTolerance;
+    const matchesNetTaxInclusive =
+      Math.abs(netItemsSum - cleanDiscount - invoiceTotal) <= totalTolerance;
     const matchesExplicitSubtotal =
       cleanSubtotal > 0 &&
       (Math.abs(itemsSum - cleanSubtotal) <=
@@ -1392,18 +1399,18 @@ export function evaluatePreSavePriceChecks({
           cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
         ) ||
         (cleanReturns > 0 &&
-          Math.abs(itemsSum - cleanReturns - cleanSubtotal) <=
+          Math.abs(netItemsSum - cleanSubtotal) <=
             Math.max(
               LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
               cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
             )));
-    const matchesTotalDirect =
-      Math.abs(itemsSum - invoiceTotal) <=
-      Math.max(
-        LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
-        invoiceTotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
-      );
-    if (!matchesWithTax && !matchesExplicitSubtotal && !matchesTotalDirect) {
+    const matchesTotalDirect = Math.abs(itemsSum - invoiceTotal) <= totalTolerance;
+    if (
+      !matchesWithTax &&
+      !matchesNetTaxInclusive &&
+      !matchesExplicitSubtotal &&
+      !matchesTotalDirect
+    ) {
       subtotalWarning =
         lang === 'zh'
           ? `明细合计（${curr}${fmtMoney(itemsSum)}）与发票小计/总额（${curr}${fmtMoney(invoiceTotal)}）不一致`

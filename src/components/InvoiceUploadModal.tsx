@@ -250,6 +250,8 @@ export function InvoiceUploadModal({
     setDueDate('');
     setCurrency(defaultCurrency || 'JMD');
     setItems([]);
+    returnedItemsRef.current = [];
+    setReturnsTotal(0);
     setTaxAmount('0');
     setCreditNoteAmount('0.00');
     setGrossTotal(0);
@@ -642,6 +644,7 @@ export function InvoiceUploadModal({
       items: cleanItems,
       invoiceTotal: effectiveOriginalTotal,
       taxAmount: parsedTax,
+      discountAmount: parsedCreditNote,
       returnsTotal,
       existingInvoices: allInvoices,
       supplierSkuAliases: matchedSup?.skuAliases,
@@ -1822,6 +1825,7 @@ export function InvoiceUploadModal({
                               items: next,
                               invoiceTotal: Number(total) || 0,
                               taxAmount: Number(taxAmount) || 0,
+                              returnsTotal,
                               existingInvoices: allInvoices,
                               supplierSkuAliases: matchedSup?.skuAliases,
                               lang,
@@ -1866,6 +1870,7 @@ export function InvoiceUploadModal({
                               items: next,
                               invoiceTotal: Number(total) || 0,
                               taxAmount: Number(taxAmount) || 0,
+                              returnsTotal,
                               existingInvoices: allInvoices,
                               lang,
                             });
@@ -1898,6 +1903,7 @@ export function InvoiceUploadModal({
                               items: next,
                               invoiceTotal: Number(total) || 0,
                               taxAmount: Number(taxAmount) || 0,
+                              returnsTotal,
                               existingInvoices: allInvoices,
                               lang,
                             });
