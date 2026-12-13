@@ -1193,6 +1193,7 @@ export function evaluatePreSavePriceChecks({
   invoiceTotal = 0,
   taxAmount = 0,
   discountAmount = 0,
+  returnsTotal = 0,
   existingInvoices,
   existingReceipts,
   supplierSkuAliases,
@@ -1205,6 +1206,7 @@ export function evaluatePreSavePriceChecks({
   invoiceTotal?: number;
   taxAmount?: number;
   discountAmount?: number;
+  returnsTotal?: number;
   existingInvoices?: LedgerInvoiceRecord[];
   existingReceipts?: LedgerInvoiceRecord[];
   supplierSkuAliases?: Record<string, string> | null;
@@ -1374,20 +1376,27 @@ export function evaluatePreSavePriceChecks({
   if (safeItems.length > 0 && invoiceTotal > 0 && itemsSum > 0) {
     const cleanTax = Number(taxAmount) || 0;
     const cleanDiscount = Number(discountAmount) || 0;
+    const cleanReturns = Math.abs(Number(returnsTotal) || 0);
     const cleanSubtotal = Number(subtotal) || 0;
     const matchesWithTax =
-      Math.abs(itemsSum + cleanTax - cleanDiscount - invoiceTotal) <=
+      Math.abs(itemsSum + cleanTax - cleanDiscount - cleanReturns - invoiceTotal) <=
       Math.max(
         LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
         invoiceTotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
       );
     const matchesExplicitSubtotal =
       cleanSubtotal > 0 &&
-      Math.abs(itemsSum - cleanSubtotal) <=
+      (Math.abs(itemsSum - cleanSubtotal) <=
         Math.max(
           LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
           cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
-        );
+        ) ||
+        (cleanReturns > 0 &&
+          Math.abs(itemsSum - cleanReturns - cleanSubtotal) <=
+            Math.max(
+              LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
+              cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
+            )));
     const matchesTotalDirect =
       Math.abs(itemsSum - invoiceTotal) <=
       Math.max(

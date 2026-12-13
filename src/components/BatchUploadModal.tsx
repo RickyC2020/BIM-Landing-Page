@@ -93,6 +93,8 @@ interface BatchQueueItem {
   dueDate: string;
   currency: string;
   items: InvoiceLineItem[];
+  returnedItems?: InvoiceLineItem[];
+  returnsTotal?: number;
   taxAmount: string;
   creditNoteAmount: string;
   grossTotal: number;
@@ -317,6 +319,7 @@ export function BatchUploadModal({
         items: item.items,
         invoiceTotal: parsedTotal,
         taxAmount: parsedTax,
+        returnsTotal: Number(item.returnsTotal) || 0,
         existingInvoices: allInvoices,
         supplierSkuAliases: matchedSup?.skuAliases,
         lang,
@@ -494,6 +497,17 @@ export function BatchUploadModal({
                   dueDate: computeAutoDueDate(nextDate, nextTermsStr),
                   currency: extracted.currency || defaultCurrency || 'JMD',
                   items: mappedItems,
+                  returnedItems: Array.isArray(extracted.returnedItems)
+                    ? extracted.returnedItems.map((ret) => ({
+                        ...(ret.itemCode ? { itemCode: ret.itemCode } : {}),
+                        nameEn: ret.nameEn,
+                        nameZh: ret.nameZh || ret.nameEn,
+                        quantity: ret.quantity,
+                        unitPrice: ret.unitPrice,
+                        totalPrice: ret.totalPrice,
+                      }))
+                    : undefined,
+                  returnsTotal: Math.max(0, Number(extracted.returnsTotal) || 0),
                   taxAmount: String((extracted.taxAmount || 0).toFixed(2)),
                   creditNoteAmount: '0.00',
                   grossTotal: ocrTotal,
@@ -913,6 +927,7 @@ export function BatchUploadModal({
           items: item.items.filter((li) => li.nameEn.trim() || li.nameZh.trim()),
           invoiceTotal: effectiveOrig,
           taxAmount: parsedTax,
+          returnsTotal: Number(item.returnsTotal) || 0,
           existingInvoices: allInvoices,
           supplierSkuAliases: matchedSup?.skuAliases,
           lang,

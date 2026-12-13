@@ -18,6 +18,7 @@ export interface ExtractedLineItem {
   gctAmount?: number | null;
   isPromotional?: boolean;
   isSample?: boolean;
+  isReturn?: boolean;
   isCasePackPricing?: boolean;
   casePackMultiplier?: number | null;
   mathResolved?: boolean;
@@ -31,11 +32,14 @@ export interface ExtractedInvoiceData {
   dueDate: string;
   currency: string;
   subtotal?: number;
+  salesTotal?: number;
+  returnsTotal?: number;
   total: number;
   taxAmount: number;
   taxLabel: string;
   taxRate: number;
   items: ExtractedLineItem[];
+  returnedItems?: ExtractedLineItem[];
   needsTotalReview?: boolean;
   needsDateReview?: boolean;
   inferredTotal?: boolean;
@@ -494,6 +498,21 @@ export async function extractInvoiceFromImage(
     ...(it.mathResolved ? { mathResolved: true } : {}),
   }));
 
+  const returnedItems: ExtractedLineItem[] | undefined = Array.isArray(
+    normalized.returnedItems,
+  )
+    ? normalized.returnedItems.map((it) => ({
+        itemCode: it.itemCode,
+        nameEn: it.nameEn,
+        nameZh: it.nameZh || it.nameEn,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        totalPrice: it.totalPrice,
+        ...(it.uom ? { uom: it.uom } : {}),
+        isReturn: true,
+      }))
+    : undefined;
+
   const resolvedDate = normalizeExtractedDate(normalized.invoiceDate);
   const needsDateReview =
     Boolean(normalized.needsDateReview) || resolvedDate.usedFallbackToday;
@@ -508,11 +527,18 @@ export async function extractInvoiceFromImage(
     ...(normalized.subtotal !== undefined
       ? { subtotal: normalized.subtotal }
       : {}),
+    ...(normalized.salesTotal !== undefined
+      ? { salesTotal: normalized.salesTotal }
+      : {}),
+    ...(normalized.returnsTotal !== undefined
+      ? { returnsTotal: normalized.returnsTotal }
+      : {}),
     total: normalized.total,
     taxAmount: normalized.taxAmount,
     taxLabel: normalized.taxLabel,
     taxRate: normalized.taxRate,
     items,
+    ...(returnedItems && returnedItems.length > 0 ? { returnedItems } : {}),
     ...(normalized.needsTotalReview
       ? {
           needsTotalReview: true,

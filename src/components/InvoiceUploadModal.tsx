@@ -189,6 +189,8 @@ export function InvoiceUploadModal({
   const [dueDate, setDueDate] = useState('');
   const [currency, setCurrency] = useState(defaultCurrency || 'JMD');
   const [items, setItems] = useState<InvoiceLineItem[]>([]);
+  const returnedItemsRef = useRef<InvoiceLineItem[]>([]);
+  const [returnsTotal, setReturnsTotal] = useState(0);
   const originalItemsRef = useRef<InvoiceLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
   const [creditNoteAmount, setCreditNoteAmount] = useState('0.00');
@@ -382,6 +384,17 @@ export function InvoiceUploadModal({
       }));
       originalItemsRef.current = mappedExtracted.map((it) => ({ ...it }));
       setItems(mappedExtracted);
+      returnedItemsRef.current = Array.isArray(extracted.returnedItems)
+        ? extracted.returnedItems.map((it) => ({
+            itemCode: it.itemCode || undefined,
+            nameEn: it.nameEn,
+            nameZh: it.nameZh || it.nameEn,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            totalPrice: it.totalPrice,
+          }))
+        : [];
+      setReturnsTotal(Math.max(0, Number(extracted.returnsTotal) || 0));
       setTaxAmount(String((extracted.taxAmount || 0).toFixed(2)));
       const ocrTotal = Math.max(0, Number(extracted.total) || 0);
       setGrossTotal(ocrTotal);
@@ -629,6 +642,7 @@ export function InvoiceUploadModal({
       items: cleanItems,
       invoiceTotal: effectiveOriginalTotal,
       taxAmount: parsedTax,
+      returnsTotal,
       existingInvoices: allInvoices,
       supplierSkuAliases: matchedSup?.skuAliases,
       lang,

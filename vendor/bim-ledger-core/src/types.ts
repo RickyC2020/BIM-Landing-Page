@@ -22,6 +22,7 @@ export interface LedgerLineItem {
   gctAmount?: number | null;
   isPromotional?: boolean;
   isSample?: boolean;
+  isReturn?: boolean;
   isCasePackPricing?: boolean;
   casePackMultiplier?: number | null;
 }

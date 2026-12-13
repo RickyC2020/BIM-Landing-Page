@@ -12,3 +12,4 @@ dist
 .DS_Store
 firestore-debug.log
 firestore-debug.log
+.vercel

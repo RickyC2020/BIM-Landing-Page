@@ -41,6 +41,21 @@ export interface DocumentAiNormalizedValue {
   integerValue?: number;
 }
 
+export interface DocumentAiVertex {
+  x?: number;
+  y?: number;
+}
+
+export interface DocumentAiBoundingPoly {
+  normalizedVertices?: DocumentAiVertex[];
+  vertices?: DocumentAiVertex[];
+}
+
+export interface DocumentAiPageRef {
+  page?: number | string;
+  boundingPoly?: DocumentAiBoundingPoly;
+}
+
 export interface DocumentAiEntity {
   type?: string;
   mentionText?: string;
@@ -51,11 +66,38 @@ export interface DocumentAiEntity {
     content?: string;
     textSegments?: DocumentAiTextSegment[];
   };
+  pageAnchor?: {
+    pageRefs?: DocumentAiPageRef[];
+  };
+}
+
+export interface DocumentAiPageLayoutItem {
+  layout?: {
+    orientation?: string;
+    textAnchor?: {
+      content?: string;
+      textSegments?: DocumentAiTextSegment[];
+    };
+    boundingPoly?: DocumentAiBoundingPoly;
+  };
+}
+
+export interface DocumentAiPageInput {
+  pageNumber?: number;
+  layout?: {
+    orientation?: string;
+    boundingPoly?: DocumentAiBoundingPoly;
+  };
+  lines?: DocumentAiPageLayoutItem[];
+  paragraphs?: DocumentAiPageLayoutItem[];
+  blocks?: DocumentAiPageLayoutItem[];
+  tokens?: DocumentAiPageLayoutItem[];
 }
 
 export interface DocumentAiDocumentInput {
   text?: string;
   entities?: DocumentAiEntity[];
+  pages?: DocumentAiPageInput[];
 }
 
 export interface SupplierSignature {
@@ -136,6 +178,7 @@ export interface NormalizedExtractedLineItem {
   gctAmount?: number | null;
   isPromotional?: boolean;
   isSample?: boolean;
+  isReturn?: boolean;
   isCasePackPricing?: boolean;
   casePackMultiplier?: number | null;
   mathResolved?: boolean;
@@ -148,9 +191,12 @@ export interface DocumentAiValidationDiagnostics {
   filteredLineGctCount: number;
   reconciledLineGctFallback: boolean;
   promotionalLineCount: number;
+  returnedLineCount?: number;
   casePackLineCount: number;
   inferredTotalUsed: boolean;
   lineItemsSum: number;
+  salesTotal?: number;
+  returnsTotal?: number;
   subtotal: number;
   totalGct: number;
   invoiceTotal: number;
@@ -170,11 +216,14 @@ export interface NormalizedExtractedInvoice {
   dueDate: string;
   currency: string;
   subtotal?: number;
+  salesTotal?: number;
+  returnsTotal?: number;
   total: number;
   taxAmount: number;
   taxLabel: string;
   taxRate: number;
   items: NormalizedExtractedLineItem[];
+  returnedItems?: NormalizedExtractedLineItem[];
   needsTotalReview?: boolean;
   needsDateReview?: boolean;
   inferredTotal?: boolean;
@@ -206,6 +255,25 @@ export interface DocumentAiPostProcessResult {
 
 const PROMO_TEXT_RE = /no\s*charge|free|bonus|foc/i;
 const ZERO_SAMPLE_DESC_RE = /\b(no\s*charge|free|bonus|foc|samples?)\b/i;
+const RETURNS_HEADER_LINE_RE = /^\s*[-=*]*\s*R\s*E\s*T\s*U\s*R\s*N\s*S\s*:?\s*[-=*]*\s*$/im;
+const RETURNS_HEADER_LOOSE_RE = /\bR\s*E\s*T\s*U\s*R\s*N\s*S\b/i;
+const TOTAL_RETURNS_RE = /\bT\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S\b/i;
+const TOTAL_SALES_LINE_RE = /\bT\s*O\s*T\s*A\s*L\s+S\s*A\s*L\s*E\s*S\b/im;
+const RETURNS_STOP_LINE_RE =
+  /\b(?:T\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L)\b/im;
+const RETURN_PREFIX_DESC_RE = /^\s*(?:return\s*:|\(\s*return\s*\))/i;
+
+function isReturnsSectionHeaderText(lineText: string): boolean {
+  const clean = String(lineText || '').trim();
+  if (!clean) return false;
+  if (TOTAL_RETURNS_RE.test(clean)) return false;
+  if (RETURNS_HEADER_LINE_RE.test(clean)) return true;
+  // Also match lines like "--- R E T U R N S ---" or "R E T U R N S (CREDIT)"
+  if (clean.length <= 40 && RETURNS_HEADER_LOOSE_RE.test(clean)) {
+    return true;
+  }
+  return false;
+}
 
 const MONTH_NAME_MAP: Record<string, number> = {
   jan: 1,
@@ -779,6 +847,355 @@ export function resolveMerchantNameFromHeader(params: {
   return { merchantName: cleanExtracted, source: 'fallback' };
 }
 
+function getBoundingPolyCenterXY(
+  poly: DocumentAiBoundingPoly | undefined,
+): { x: number; y: number } | null {
+  if (!poly) return null;
+  const verts =
+    Array.isArray(poly.normalizedVertices) && poly.normalizedVertices.length > 0
+      ? poly.normalizedVertices
+      : Array.isArray(poly.vertices) && poly.vertices.length > 0
+        ? poly.vertices
+        : null;
+  if (!verts) return null;
+  let sumX = 0;
+  let sumY = 0;
+  let countX = 0;
+  let countY = 0;
+  for (const v of verts) {
+    if (v && typeof v.x === 'number' && Number.isFinite(v.x)) {
+      sumX += v.x;
+      countX += 1;
+    }
+    if (v && typeof v.y === 'number' && Number.isFinite(v.y)) {
+      sumY += v.y;
+      countY += 1;
+    }
+  }
+  if (countY === 0) return null;
+  return { x: countX > 0 ? sumX / countX : 0, y: sumY / countY };
+}
+
+function getBoundingPolyCenterY(
+  poly: DocumentAiBoundingPoly | undefined,
+): number | null {
+  const xy = getBoundingPolyCenterXY(poly);
+  return xy ? xy.y : null;
+}
+
+function getLayoutItemText(
+  layout: DocumentAiPageLayoutItem['layout'],
+  fullText: string,
+): string {
+  if (!layout) return '';
+  const content = String(layout.textAnchor?.content || '').trim();
+  if (content) return content;
+  if (fullText && Array.isArray(layout.textAnchor?.textSegments)) {
+    return layout.textAnchor.textSegments
+      .map((seg) => {
+        const s = Number(seg.startIndex || 0);
+        const e = Number(seg.endIndex || 0);
+        return e > s ? fullText.slice(s, e) : '';
+      })
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+function getEntityStartIndex(entity: DocumentAiEntity | undefined): number | null {
+  if (!entity) return null;
+  const segs = entity.textAnchor?.textSegments;
+  if (Array.isArray(segs) && segs.length > 0) {
+    const start = Number(segs[0]?.startIndex);
+    if (Number.isFinite(start) && start >= 0) return start;
+  }
+  if (Array.isArray(entity.properties) && entity.properties.length > 0) {
+    let minStart: number | null = null;
+    for (const p of entity.properties) {
+      const s = getEntityStartIndex(p);
+      if (s !== null && (minStart === null || s < minStart)) {
+        minStart = s;
+      }
+    }
+    return minStart;
+  }
+  return null;
+}
+
+function getEntityPagePosition(
+  entity: DocumentAiEntity | undefined,
+): { pageIndex: number; y: number } | null {
+  if (!entity) return null;
+  const refs = entity.pageAnchor?.pageRefs;
+  if (Array.isArray(refs) && refs.length > 0) {
+    for (const ref of refs) {
+      const y = getBoundingPolyCenterY(ref?.boundingPoly);
+      if (y !== null) {
+        return { pageIndex: Number(ref?.page || 0) || 0, y };
+      }
+    }
+  }
+  if (Array.isArray(entity.properties) && entity.properties.length > 0) {
+    let sumY = 0;
+    let count = 0;
+    let pageIndex = 0;
+    for (const p of entity.properties) {
+      const pos = getEntityPagePosition(p);
+      if (pos) {
+        if (count === 0) pageIndex = pos.pageIndex;
+        if (pos.pageIndex === pageIndex) {
+          sumY += pos.y;
+          count += 1;
+        }
+      }
+    }
+    if (count > 0) {
+      return { pageIndex, y: sumY / count };
+    }
+  }
+  return null;
+}
+
+interface ReturnsSectionBounds {
+  hasReturnsHeader: boolean;
+  textStart: number;
+  textEnd: number;
+  totalSalesTextStart: number;
+  pageBoundsByPage: Map<
+    number,
+    { returnsMinY: number | null; returnsMaxY: number | null; totalSalesY: number | null }
+  >;
+}
+
+function detectReturnsSectionBounds(
+  document: DocumentAiDocumentInput | null | undefined,
+): ReturnsSectionBounds {
+  const fullText = String(document?.text || '');
+  const returnsMatch = RETURNS_HEADER_LINE_RE.exec(fullText);
+  const totalSalesMatch = TOTAL_SALES_LINE_RE.exec(fullText);
+
+  let textStart = -1;
+  let textEnd = -1;
+  if (returnsMatch) {
+    textStart = returnsMatch.index;
+    const afterReturns = fullText.slice(textStart + returnsMatch[0].length);
+    const stopMatch = RETURNS_STOP_LINE_RE.exec(afterReturns);
+    textEnd = stopMatch
+      ? textStart + returnsMatch[0].length + stopMatch.index
+      : fullText.length;
+  }
+
+  const totalSalesTextStart = totalSalesMatch ? totalSalesMatch.index : -1;
+  const pageBoundsByPage = new Map<
+    number,
+    { returnsMinY: number | null; returnsMaxY: number | null; totalSalesY: number | null }
+  >();
+
+  let hasPageReturnsHeader = false;
+  const pages = Array.isArray(document?.pages) ? document.pages : [];
+  for (let pIdx = 0; pIdx < pages.length; pIdx += 1) {
+    const page = pages[pIdx];
+    const layoutItems = [
+      ...(Array.isArray(page?.lines) ? page.lines : []),
+      ...(Array.isArray(page?.paragraphs) ? page.paragraphs : []),
+      ...(Array.isArray(page?.blocks) ? page.blocks : []),
+    ];
+    let returnsMinY: number | null = null;
+    let returnsMaxY: number | null = null;
+    let totalSalesY: number | null = null;
+
+    const inspectRowText = (lineText: string, y: number) => {
+      if (!lineText) return;
+      if (TOTAL_SALES_LINE_RE.test(lineText)) {
+        if (totalSalesY === null || y < totalSalesY) totalSalesY = y;
+      }
+      if (isReturnsSectionHeaderText(lineText)) {
+        hasPageReturnsHeader = true;
+        if (returnsMinY === null || y < returnsMinY) returnsMinY = y;
+      } else if (RETURNS_STOP_LINE_RE.test(lineText)) {
+        // Track bottom stop markers (TOTAL RETURNS / SUB-TOTAL / GRAND TOTAL)
+        if (
+          (returnsMinY !== null && y > returnsMinY) ||
+          TOTAL_RETURNS_RE.test(lineText)
+        ) {
+          if (returnsMaxY === null || y < returnsMaxY) returnsMaxY = y;
+        }
+      }
+    };
+
+    for (const li of layoutItems) {
+      const layout = li?.layout;
+      if (!layout) continue;
+      const y = getBoundingPolyCenterY(layout.boundingPoly);
+      if (y === null) continue;
+      const lineText = getLayoutItemText(layout, fullText);
+      inspectRowText(lineText, y);
+    }
+
+    // Group horizontal tokens into rows so spaced-out "R", "E", "T", "U", "R", "N", "S"
+    // tokens on the same horizontal band are detected even when lines/paragraphs omit them.
+    if (Array.isArray(page?.tokens) && page.tokens.length > 0) {
+      const tokenEntries: Array<{ text: string; x: number; y: number }> = [];
+      for (const tok of page.tokens) {
+        const layout = tok?.layout;
+        if (!layout) continue;
+        const xy = getBoundingPolyCenterXY(layout.boundingPoly);
+        if (!xy) continue;
+        const text = getLayoutItemText(layout, fullText);
+        if (!text) continue;
+        tokenEntries.push({ text, x: xy.x, y: xy.y });
+      }
+      tokenEntries.sort((a, b) => a.y - b.y);
+      const rows: Array<{ avgY: number; tokens: Array<{ text: string; x: number; y: number }> }> =
+        [];
+      const ROW_Y_TOL = 0.015;
+      for (const te of tokenEntries) {
+        const existingRow = rows.find((r) => Math.abs(r.avgY - te.y) <= ROW_Y_TOL);
+        if (existingRow) {
+          const prevLen = existingRow.tokens.length;
+          existingRow.tokens.push(te);
+          existingRow.avgY = (existingRow.avgY * prevLen + te.y) / (prevLen + 1);
+        } else {
+          rows.push({ avgY: te.y, tokens: [te] });
+        }
+      }
+      for (const row of rows) {
+        row.tokens.sort((a, b) => a.x - b.x);
+        const joined = row.tokens.map((t) => t.text).join(' ').trim();
+        inspectRowText(joined, row.avgY);
+      }
+    }
+
+    // If returnsMaxY was discovered via TOTAL_RETURNS before returnsMinY was set,
+    // verify returnsMaxY is strictly below returnsMinY.
+    if (returnsMinY !== null && returnsMaxY !== null && returnsMaxY <= returnsMinY) {
+      returnsMaxY = null;
+    }
+
+    if (returnsMinY !== null || totalSalesY !== null || returnsMaxY !== null) {
+      pageBoundsByPage.set(pIdx, { returnsMinY, returnsMaxY, totalSalesY });
+    }
+  }
+
+  return {
+    hasReturnsHeader: Boolean(returnsMatch) || hasPageReturnsHeader,
+    textStart,
+    textEnd,
+    totalSalesTextStart,
+    pageBoundsByPage,
+  };
+}
+
+function isLineItemInReturnsSection(
+  lineEntity: DocumentAiEntity,
+  rawQtyVal: number | null,
+  rawTotalVal: number | null,
+  description: string,
+  bounds: ReturnsSectionBounds,
+): boolean {
+  if (
+    (rawQtyVal !== null && rawQtyVal < 0) ||
+    (rawTotalVal !== null && rawTotalVal < 0) ||
+    RETURN_PREFIX_DESC_RE.test(description)
+  ) {
+    return true;
+  }
+
+  if (!bounds.hasReturnsHeader) return false;
+
+  const startIdx = getEntityStartIndex(lineEntity);
+  if (startIdx !== null) {
+    if (
+      bounds.textStart >= 0 &&
+      startIdx >= bounds.textStart &&
+      (bounds.textEnd < 0 || startIdx < bounds.textEnd)
+    ) {
+      return true;
+    }
+    if (
+      bounds.totalSalesTextStart >= 0 &&
+      startIdx > bounds.totalSalesTextStart &&
+      (bounds.textEnd < 0 || startIdx < bounds.textEnd)
+    ) {
+      return true;
+    }
+  }
+
+  // Always check pageAnchor vertical y-bounds when textAnchor is missing or inconclusive
+  const pagePos = getEntityPagePosition(lineEntity);
+  if (pagePos) {
+    const pBounds = bounds.pageBoundsByPage.get(pagePos.pageIndex);
+    if (pBounds) {
+      const belowReturns =
+        pBounds.returnsMinY !== null && pagePos.y >= pBounds.returnsMinY;
+      const belowTotalSales =
+        pBounds.totalSalesY !== null && pagePos.y > pBounds.totalSalesY;
+      const aboveStop =
+        pBounds.returnsMaxY === null || pagePos.y <= pBounds.returnsMaxY;
+      if ((belowReturns || belowTotalSales) && aboveStop) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function extractSalesAndReturnsTotalsFromText(
+  fullText: string,
+  headerEntities: DocumentAiEntity[],
+): { salesTotal: number; returnsTotal: number } {
+  const salesEntity = pickBestEntity(headerEntities, [
+    'totals/total_sales',
+    'total_sales',
+  ]);
+  const returnsEntity = pickBestEntity(headerEntities, [
+    'totals/total_returns',
+    'total_returns',
+    'totals/returns_total',
+    'returns_total',
+  ]);
+
+  let salesTotal = 0;
+  let returnsTotal = 0;
+
+  const salesEntVal = getEntityNumericValue(salesEntity, fullText);
+  if (salesEntVal !== null && salesEntVal > 0) {
+    salesTotal = round2(salesEntVal);
+  }
+  const returnsEntVal = getEntityNumericValue(returnsEntity, fullText);
+  if (returnsEntVal !== null && returnsEntVal !== 0) {
+    returnsTotal = round2(Math.abs(returnsEntVal));
+  }
+
+  if (salesTotal <= 0 && fullText) {
+    const m =
+      /\bT\s*O\s*T\s*A\s*L\s+S\s*A\s*L\s*E\s*S\b[^\d\-(\n]*([\(\-]?\s*(?:JMD|USD|J?\$)?\s*\d[\d,]*(?:\.\d{1,2})?\)?)/i.exec(
+        fullText,
+      );
+    if (m) {
+      const parsed = parseFuzzyNumber(m[1]);
+      if (parsed !== null && parsed > 0) salesTotal = round2(parsed);
+    }
+  }
+
+  if (returnsTotal <= 0 && fullText) {
+    const m =
+      /\bT\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S\b[^\d\-(\n]*([\(\-]?\s*(?:JMD|USD|J?\$)?\s*\d[\d,]*(?:\.\d{1,2})?\)?)/i.exec(
+        fullText,
+      );
+    if (m) {
+      const parsed = parseFuzzyNumber(m[1]);
+      if (parsed !== null && parsed !== 0) {
+        returnsTotal = round2(Math.abs(parsed));
+      }
+    }
+  }
+
+  return { salesTotal, returnsTotal };
+}
+
 function getEntityRawText(entity: DocumentAiEntity, fullText: string): string {
   const direct = String(entity.mentionText || '').trim();
   if (direct) return direct;
@@ -1007,7 +1424,11 @@ export function processDocumentAiInvoice(
     currency = cleanCurr;
   }
 
-  // Extract raw line items first so we can check global GCT reconciliation before filtering
+  // Extract raw line items first so we can separate RETURNS rows and check global GCT reconciliation
+  const returnsBounds = detectReturnsSectionBounds(document);
+  const { salesTotal: parsedSalesTotal, returnsTotal: parsedReturnsTotal } =
+    extractSalesAndReturnsTotalsFromText(fullText, allHeaderEntities);
+
   const lineItemEntities = topEntities.filter(
     (e) => normalizeEntityType(e.type) === 'line_item',
   );
@@ -1025,9 +1446,10 @@ export function processDocumentAiInvoice(
     totalConfidence: number | null;
     rawGctVal: number | null;
     gctConfidence: number;
+    isReturn: boolean;
   }
 
-  const rawLines: RawParsedLine[] = lineItemEntities.map((lineEntity) => {
+  const allRawLines: RawParsedLine[] = lineItemEntities.map((lineEntity) => {
     const props = Array.isArray(lineEntity.properties)
       ? lineEntity.properties
       : [];
@@ -1058,18 +1480,29 @@ export function processDocumentAiInvoice(
     ]);
     const gctEnt = pickBestEntity(props, ['line_item/gct_amount', 'gct_amount']);
 
+    const description = descEnt
+      ? getEntityRawText(descEnt, fullText)
+      : getEntityRawText(lineEntity, fullText);
+    const rawQtyVal = getEntityNumericValue(qtyEnt, fullText);
+    const rawTotalVal = getEntityNumericValue(totalEnt, fullText);
+    const isReturn = isLineItemInReturnsSection(
+      lineEntity,
+      rawQtyVal,
+      rawTotalVal,
+      description,
+      returnsBounds,
+    );
+
     return {
       code: codeEnt ? getEntityRawText(codeEnt, fullText) : '',
-      description: descEnt
-        ? getEntityRawText(descEnt, fullText)
-        : getEntityRawText(lineEntity, fullText),
+      description,
       uom: uomEnt ? getEntityRawText(uomEnt, fullText) : '',
       rawQtyText: qtyEnt ? getEntityRawText(qtyEnt, fullText) : '',
-      rawQtyVal: getEntityNumericValue(qtyEnt, fullText),
+      rawQtyVal,
       rawUnitText: unitPriceEnt ? getEntityRawText(unitPriceEnt, fullText) : '',
       rawUnitVal: getEntityNumericValue(unitPriceEnt, fullText),
       rawTotalText: totalEnt ? getEntityRawText(totalEnt, fullText) : '',
-      rawTotalVal: getEntityNumericValue(totalEnt, fullText),
+      rawTotalVal,
       totalConfidence:
         totalEnt && typeof totalEnt.confidence === 'number'
           ? totalEnt.confidence
@@ -1077,8 +1510,139 @@ export function processDocumentAiInvoice(
       rawGctVal: getEntityNumericValue(gctEnt, fullText),
       gctConfidence:
         gctEnt && typeof gctEnt.confidence === 'number' ? gctEnt.confidence : 0,
+      isReturn,
     };
   });
+
+  const rawLines = allRawLines.filter((l) => !l.isReturn);
+  const rawReturnedLines = allRawLines.filter((l) => l.isReturn);
+
+  // Secondary Excelsior-style heuristic: when TOTAL RETURNS is explicitly present in
+  // document.text (e.g. -568.40) and primary textAnchor/pageAnchor filtering didn't
+  // capture those return rows, strip trailing return rows (or duplicate-SKU credit rows)
+  // whose lineTotal sums to the remaining returnsTotal within ±0.05.
+  if (parsedReturnsTotal > 0 && rawLines.length > 1) {
+    const alreadyReturnedSum = round2(
+      rawReturnedLines.reduce(
+        (acc, l) => acc + (l.rawTotalVal !== null ? Math.abs(l.rawTotalVal) : 0),
+        0,
+      ),
+    );
+    const remainingReturns = round2(parsedReturnsTotal - alreadyReturnedSum);
+    const tolRet = BIM_V1_THRESHOLDS.MATH_TOLERANCE;
+    if (remainingReturns > tolRet) {
+      const allRawSalesSum = round2(
+        rawLines.reduce(
+          (acc, l) => acc + (l.rawTotalVal !== null ? Math.abs(l.rawTotalVal) : 0),
+          0,
+        ),
+      );
+      const salesSumIncludesReturns =
+        (parsedSalesTotal > 0 &&
+          Math.abs(allRawSalesSum - (parsedSalesTotal + remainingReturns)) <= tolRet) ||
+        (subtotal > 0 &&
+          Math.abs(allRawSalesSum - (subtotal + 2 * remainingReturns)) <= tolRet) ||
+        returnsBounds.hasReturnsHeader;
+
+      if (salesSumIncludesReturns) {
+        // 1. Check contiguous trailing slice summing to remainingReturns
+        let suffixSum = 0;
+        let stripCount = 0;
+        for (let i = rawLines.length - 1; i >= 1; i -= 1) {
+          const tv = rawLines[i].rawTotalVal;
+          const val = tv !== null ? Math.abs(tv) : 0;
+          suffixSum = round2(suffixSum + val);
+          if (Math.abs(suffixSum - remainingReturns) <= tolRet) {
+            stripCount = rawLines.length - i;
+            break;
+          }
+          if (suffixSum > remainingReturns + tolRet) break;
+        }
+
+        if (stripCount > 0) {
+          const stripped = rawLines.splice(rawLines.length - stripCount, stripCount);
+          for (const s of stripped) {
+            s.isReturn = true;
+            rawReturnedLines.push(s);
+          }
+        } else {
+          // 2. Duplicate-SKU credit heuristic: later rows sharing a SKU with an earlier row
+          const seenSkus = new Set<string>();
+          const dupIndices: number[] = [];
+          let dupSum = 0;
+          for (let i = 0; i < rawLines.length; i += 1) {
+            const normCode = String(rawLines[i].code || '')
+              .trim()
+              .toUpperCase()
+              .replace(/[^A-Z0-9]/g, '');
+            if (normCode && seenSkus.has(normCode)) {
+              const tv = rawLines[i].rawTotalVal;
+              dupIndices.push(i);
+              dupSum = round2(dupSum + (tv !== null ? Math.abs(tv) : 0));
+            } else if (normCode) {
+              seenSkus.add(normCode);
+            }
+          }
+          if (
+            dupIndices.length > 0 &&
+            Math.abs(dupSum - remainingReturns) <= tolRet
+          ) {
+            for (let j = dupIndices.length - 1; j >= 0; j -= 1) {
+              const [removed] = rawLines.splice(dupIndices[j], 1);
+              removed.isReturn = true;
+              rawReturnedLines.unshift(removed);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const returnedItems: NormalizedExtractedLineItem[] = rawReturnedLines.map(
+    (line) => {
+      const absUnit =
+        line.rawUnitVal !== null ? round2(Math.abs(line.rawUnitVal)) : 0;
+      const absTotal =
+        line.rawTotalVal !== null ? round2(Math.abs(line.rawTotalVal)) : 0;
+      const qtyNorm = normalizeQuantityValue({
+        rawQuantity:
+          line.rawQtyVal !== null ? Math.abs(line.rawQtyVal) : line.rawQtyText,
+        unitPrice: absUnit,
+        totalAmount: absTotal,
+      });
+      const quantity = qtyNorm.quantity;
+      const unitPrice =
+        absUnit > 0
+          ? absUnit
+          : quantity > 0 && absTotal > 0
+            ? round2(absTotal / quantity)
+            : 0;
+      const totalPrice =
+        absTotal > 0
+          ? absTotal
+          : quantity > 0 && unitPrice > 0
+            ? round2(quantity * unitPrice)
+            : 0;
+      return {
+        itemCode: line.code,
+        nameEn: line.description,
+        nameZh: line.description,
+        quantity,
+        unitPrice,
+        totalPrice,
+        price: totalPrice,
+        ...(line.uom ? { uom: line.uom } : {}),
+        isReturn: true,
+      };
+    },
+  );
+
+  const returnedItemsSum = round2(
+    returnedItems.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0),
+  );
+  const returnsTotal =
+    parsedReturnsTotal > 0 ? parsedReturnsTotal : returnedItemsSum;
+  const salesTotal = parsedSalesTotal;
 
   // Rule 1: Per-Line GCT Noise Filter
   // Discard line_item/gct_amount with confidence < 0.95 UNLESS totals/total_gct is missing
@@ -1237,17 +1801,48 @@ export function processDocumentAiInvoice(
   let inferredTotalUsed = false;
   const reviewFlags: string[] = [];
   if (invoiceTotal <= 0 && normalizedItems.length > 0 && lineItemsSum > 0) {
-    invoiceTotal = round2(lineItemsSum + (totalGct || 0));
+    invoiceTotal = round2(Math.max(0, lineItemsSum - returnsTotal) + (totalGct || 0));
     inferredTotalUsed = true;
     reviewFlags.push('inferred_total');
   }
 
-  // Document-level arithmetic validation (±0.05 tolerance)
+  // Document-level arithmetic validation (±0.05 tolerance), including SALES/RETURNS reconciliation
   const tol = BIM_V1_THRESHOLDS.MATH_TOLERANCE;
+  const netSalesSum = round2(Math.max(0, lineItemsSum - returnsTotal));
   let documentMathValid = false;
   if (normalizedItems.length > 0 && invoiceTotal > 0) {
     if (inferredTotalUsed) {
       documentMathValid = failedLineMathCount === 0;
+    } else if (returnsTotal > 0 || salesTotal > 0) {
+      const linesMatchSalesTotal =
+        salesTotal > 0 && Math.abs(lineItemsSum - salesTotal) <= tol;
+      const linesMatchSubtotalPlusReturns =
+        subtotal > 0 &&
+        Math.abs(lineItemsSum - (subtotal + returnsTotal)) <= tol;
+      const netMatchesSubtotal =
+        subtotal > 0 && Math.abs(netSalesSum - subtotal) <= tol;
+      const subtotalPlusGctMatchesTotal =
+        subtotal > 0 && Math.abs(subtotal + totalGct - invoiceTotal) <= tol;
+      const netPlusGctMatchesTotal =
+        Math.abs(netSalesSum + totalGct - invoiceTotal) <= tol;
+      const linesMatchTotalDirect =
+        Math.abs(lineItemsSum - invoiceTotal) <= tol;
+
+      if (subtotal > 0) {
+        documentMathValid =
+          subtotalPlusGctMatchesTotal &&
+          (linesMatchSalesTotal ||
+            linesMatchSubtotalPlusReturns ||
+            netMatchesSubtotal ||
+            Math.abs(lineItemsSum - subtotal) <= tol ||
+            linesMatchTotalDirect);
+      } else {
+        documentMathValid =
+          netPlusGctMatchesTotal ||
+          (linesMatchSalesTotal && netPlusGctMatchesTotal) ||
+          Math.abs(lineItemsSum + totalGct - invoiceTotal) <= tol ||
+          linesMatchTotalDirect;
+      }
     } else if (subtotal > 0) {
       const linesMatchSubtotal = Math.abs(lineItemsSum - subtotal) <= tol;
       const subtotalPlusGctMatchesTotal =
@@ -1338,9 +1933,12 @@ export function processDocumentAiInvoice(
     filteredLineGctCount,
     reconciledLineGctFallback,
     promotionalLineCount,
+    ...(returnedItems.length > 0 ? { returnedLineCount: returnedItems.length } : {}),
     casePackLineCount,
     inferredTotalUsed,
     lineItemsSum,
+    ...(salesTotal > 0 ? { salesTotal } : {}),
+    ...(returnsTotal > 0 ? { returnsTotal } : {}),
     subtotal,
     totalGct,
     invoiceTotal,
@@ -1366,11 +1964,14 @@ export function processDocumentAiInvoice(
     dueDate: resolvedDueDate,
     currency,
     ...(subtotal > 0 ? { subtotal } : {}),
+    ...(salesTotal > 0 ? { salesTotal } : {}),
+    ...(returnsTotal > 0 ? { returnsTotal } : {}),
     total: invoiceTotal,
     taxAmount: totalGct,
     taxLabel,
     taxRate,
     items: normalizedItems,
+    ...(returnedItems.length > 0 ? { returnedItems } : {}),
     ...(inferredTotalUsed
       ? { needsTotalReview: true, inferredTotal: true, reviewFlags }
       : {}),
@@ -1406,7 +2007,61 @@ export function normalizeExtractedInvoicePayload(
   const currency = /^[A-Z]{3}$/.test(rawCurrency) ? rawCurrency : defaultCurrency;
 
   const rawItems = Array.isArray(src.items) ? src.items : [];
-  const items: NormalizedExtractedLineItem[] = rawItems.map((rawItem) => {
+  const items: NormalizedExtractedLineItem[] = [];
+  const returnedItems: NormalizedExtractedLineItem[] = [];
+
+  const pushNormalizedReturn = (it: Record<string, unknown>) => {
+    const nameEn = String(
+      it.nameEn ?? it.description ?? it.name ?? '',
+    ).trim();
+    const nameZh = String(it.nameZh || nameEn).trim();
+    const itemCode = String(it.itemCode ?? it.sku ?? it.code ?? '').trim();
+    const uom = String(it.uom ?? it.unit ?? '').trim();
+    const rawQty = parseFuzzyNumber(it.quantity ?? it.qty);
+    const rawUnit = parseFuzzyNumber(it.unitPrice);
+    const rawTotal = parseFuzzyNumber(it.totalPrice ?? it.price);
+    const absUnit = rawUnit !== null ? round2(Math.abs(rawUnit)) : 0;
+    const absTotal = rawTotal !== null ? round2(Math.abs(rawTotal)) : 0;
+    const qtyNorm = normalizeQuantityValue({
+      rawQuantity: rawQty !== null ? Math.abs(rawQty) : 1,
+      unitPrice: absUnit,
+      totalAmount: absTotal,
+    });
+    const quantity = qtyNorm.quantity;
+    const unitPrice =
+      absUnit > 0
+        ? absUnit
+        : quantity > 0 && absTotal > 0
+          ? round2(absTotal / quantity)
+          : 0;
+    const totalPrice =
+      absTotal > 0
+        ? absTotal
+        : quantity > 0 && unitPrice > 0
+          ? round2(quantity * unitPrice)
+          : 0;
+    returnedItems.push({
+      itemCode,
+      nameEn,
+      nameZh,
+      quantity,
+      unitPrice,
+      totalPrice,
+      price: totalPrice,
+      ...(uom ? { uom } : {}),
+      isReturn: true,
+    });
+  };
+
+  if (Array.isArray(src.returnedItems)) {
+    for (const rawRet of src.returnedItems) {
+      if (rawRet && typeof rawRet === 'object') {
+        pushNormalizedReturn(rawRet as Record<string, unknown>);
+      }
+    }
+  }
+
+  for (const rawItem of rawItems) {
     const it = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Record<
       string,
       unknown
@@ -1419,6 +2074,19 @@ export function normalizeExtractedInvoicePayload(
       it.itemCode ?? it.sku ?? it.code ?? '',
     ).trim();
     const uom = String(it.uom ?? it.unit ?? '').trim();
+
+    const signedQty = parseFuzzyNumber(it.quantity ?? it.qty);
+    const signedTotal = parseFuzzyNumber(it.totalPrice ?? it.price);
+    const isReturnRow =
+      Boolean(it.isReturn) ||
+      (signedQty !== null && signedQty < 0) ||
+      (signedTotal !== null && signedTotal < 0) ||
+      RETURN_PREFIX_DESC_RE.test(nameEn);
+
+    if (isReturnRow) {
+      pushNormalizedReturn(it);
+      continue;
+    }
 
     const isPromo =
       Boolean(it.isPromotional || it.isSample) ||
@@ -1433,7 +2101,7 @@ export function normalizeExtractedInvoicePayload(
         unitPrice: 0,
         totalAmount: 0,
       });
-      return {
+      items.push({
         itemCode,
         nameEn,
         nameZh,
@@ -1446,7 +2114,8 @@ export function normalizeExtractedInvoicePayload(
         isPromotional: true,
         isSample: true,
         mathResolved: true,
-      };
+      });
+      continue;
     }
 
     const parsedUnit = parseSafeNumber(it.unitPrice, 0);
@@ -1489,7 +2158,7 @@ export function normalizeExtractedInvoicePayload(
         ? parseFuzzyNumber(it.gctAmount)
         : undefined;
 
-    return {
+    items.push({
       itemCode,
       nameEn,
       nameZh,
@@ -1508,12 +2177,19 @@ export function normalizeExtractedInvoicePayload(
         : it.mathResolved
           ? { mathResolved: true }
           : {}),
-    };
-  });
+    });
+  }
 
   const itemsSum = round2(
     items.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0),
   );
+  const rawSalesTotal = parseSafeNumber(src.salesTotal, 0);
+  const rawReturnsTotal = Math.abs(parseSafeNumber(src.returnsTotal, 0));
+  const computedReturnsSum = round2(
+    returnedItems.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0),
+  );
+  const returnsTotal =
+    rawReturnsTotal > 0 ? round2(rawReturnsTotal) : computedReturnsSum;
   const rawSubtotal = parseSafeNumber(src.subtotal, 0);
   const taxAmount = Math.max(0, round2(parseSafeNumber(src.taxAmount, 0)));
   const taxRate = Math.max(0, round2(parseSafeNumber(src.taxRate, 0)));
@@ -1523,18 +2199,20 @@ export function normalizeExtractedInvoicePayload(
     ? src.reviewFlags.map((f) => String(f))
     : [];
 
+  const effectiveNetBase =
+    rawSubtotal > 0 ? rawSubtotal : Math.max(0, round2(itemsSum - returnsTotal));
   if (total <= 0 && items.length > 0 && itemsSum > 0) {
-    total = round2(itemsSum + taxAmount);
+    total = round2(Math.max(0, itemsSum - returnsTotal) + taxAmount);
     needsTotalReview = true;
     if (!reviewFlags.includes('inferred_total')) {
       reviewFlags.push('inferred_total');
     }
   } else if (
     taxAmount > 0 &&
-    (rawSubtotal > 0 || itemsSum > 0) &&
-    Math.abs(total - (rawSubtotal > 0 ? rawSubtotal : itemsSum)) <= 0.02
+    effectiveNetBase > 0 &&
+    Math.abs(total - effectiveNetBase) <= 0.02
   ) {
-    total = round2((rawSubtotal > 0 ? rawSubtotal : itemsSum) + taxAmount);
+    total = round2(effectiveNetBase + taxAmount);
   }
 
   const extractionSource =
@@ -1555,11 +2233,14 @@ export function normalizeExtractedInvoicePayload(
     dueDate: parsedDueDate,
     currency,
     ...(rawSubtotal > 0 ? { subtotal: round2(rawSubtotal) } : {}),
+    ...(rawSalesTotal > 0 ? { salesTotal: round2(rawSalesTotal) } : {}),
+    ...(returnsTotal > 0 ? { returnsTotal } : {}),
     total,
     taxAmount,
     taxLabel: String(src.taxLabel ?? '').trim(),
     taxRate,
     items,
+    ...(returnedItems.length > 0 ? { returnedItems } : {}),
     ...(needsTotalReview
       ? {
           needsTotalReview: true,
