@@ -319,7 +319,7 @@ export function BatchUploadModal({
         items: item.items,
         invoiceTotal: parsedTotal,
         taxAmount: parsedTax,
-        discountAmount: Math.max(0, Number(item.creditNoteAmount) || 0),
+        creditNoteAmount: Math.max(0, Number(item.creditNoteAmount) || 0),
         returnsTotal: Number(item.returnsTotal) || 0,
         existingInvoices: allInvoices,
         supplierSkuAliases: matchedSup?.skuAliases,
@@ -925,10 +925,10 @@ export function BatchUploadModal({
         const check = evaluatePreSavePriceChecks({
           supplier: item.supplier.trim(),
           currency: item.currency.trim().toUpperCase() || defaultCurrency || 'JMD',
-          items: item.items.filter((li) => li.nameEn.trim() || li.nameZh.trim()),
+          items: item.items,
           invoiceTotal: effectiveOrig,
           taxAmount: parsedTax,
-          discountAmount: parsedCredit,
+          creditNoteAmount: parsedCredit,
           returnsTotal: Number(item.returnsTotal) || 0,
           existingInvoices: allInvoices,
           supplierSkuAliases: matchedSup?.skuAliases,
@@ -2050,47 +2050,226 @@ export function BatchUploadModal({
         </div>
 
         {/* Pre-Save Price Check Prompt Overlay */}
-        {priceCheckPrompt && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-900/50 p-4">
-            <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xl">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                  <AlertTriangle className="h-5 w-5" />
+        {priceCheckPrompt && (() => {
+          const applyBatchIssueFix = (
+            lineIdx: number,
+            updater: (line: InvoiceLineItem) => InvoiceLineItem,
+            shouldRecalcTotals: boolean,
+          ) => {
+            const targetItem = queue.find((q) => q.id === priceCheckPrompt.itemId);
+            if (!targetItem) {
+              setPriceCheckPrompt(null);
+              return;
+            }
+            const nextItems = targetItem.items.map((line, idx) =>
+              idx === lineIdx ? updater(line) : line,
+            );
+            const parsedTax = Number(targetItem.taxAmount) || 0;
+            const parsedCredit = Math.max(0, Number(targetItem.creditNoteAmount) || 0);
+            let nextGross = Math.max(
+              targetItem.grossTotal,
+              (Number(targetItem.total) || 0) + parsedCredit,
+            );
+            let nextTotalStr = targetItem.total;
+            if (shouldRecalcTotals) {
+              const itemsSubtotal = nextItems.reduce(
+                (sum, li) => sum + (Number(li.totalPrice) || 0),
+                0,
+              );
+              nextGross = Math.max(0, Number((itemsSubtotal + parsedTax).toFixed(2)));
+              nextTotalStr = Math.max(0, nextGross - parsedCredit).toFixed(2);
+            }
+            const updatedBatchItem: BatchQueueItem = {
+              ...targetItem,
+              items: nextItems,
+              grossTotal: nextGross,
+              total: nextTotalStr,
+            };
+            setQueue((prev) =>
+              prev.map((q) => {
+                if (q.id !== priceCheckPrompt.itemId) return q;
+                const flags = evaluateItemFlags(updatedBatchItem, prev);
+                return { ...updatedBatchItem, ...flags };
+              }),
+            );
+            const normSup = normalizeSupplierKey(updatedBatchItem.supplier);
+            const matchedSup = existingSuppliers.find(
+              (s) => normalizeSupplierKey(s.name) === normSup,
+            );
+            const recheck = evaluatePreSavePriceChecks({
+              supplier: updatedBatchItem.supplier.trim(),
+              currency:
+                updatedBatchItem.currency.trim().toUpperCase() ||
+                defaultCurrency ||
+                'JMD',
+              items: nextItems,
+              invoiceTotal: nextGross,
+              taxAmount: parsedTax,
+              creditNoteAmount: parsedCredit,
+              returnsTotal: Number(updatedBatchItem.returnsTotal) || 0,
+              existingInvoices: allInvoices,
+              supplierSkuAliases: matchedSup?.skuAliases,
+              lang,
+            });
+            setPriceCheckPrompt(
+              recheck.hasIssues
+                ? {
+                    itemId: priceCheckPrompt.itemId,
+                    supplier: priceCheckPrompt.supplier,
+                    result: recheck,
+                  }
+                : null,
+            );
+          };
+
+          return (
+            <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-900/50 p-4">
+              <div className="flex max-h-[84vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
+                <div className="shrink-0 flex items-start gap-3 border-b border-[#F1F5F9] px-5 py-4">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                    <AlertTriangle className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-sm font-bold text-[#0F172A]">
+                      {lang === 'zh'
+                        ? `价格核对提醒 · ${priceCheckPrompt.supplier}`
+                        : `Price Check Alert · ${priceCheckPrompt.supplier}`}
+                    </h4>
+                    <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
+                      {lang === 'zh'
+                        ? '检测到部分商品单价或小计异常，请一键修正或确认继续保存。'
+                        : 'Review flagged unit prices or math discrepancies before saving.'}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <h4 className="text-sm font-bold text-[#0F172A]">
-                    {lang === 'zh'
-                      ? `价格核对提醒 · ${priceCheckPrompt.supplier}`
-                      : `Price Check Alert · ${priceCheckPrompt.supplier}`}
-                  </h4>
-                  <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
-                    {priceCheckPrompt.result.issues[0]?.reasons?.[0] ||
-                      priceCheckPrompt.result.subtotalWarning ||
-                      (lang === 'zh'
-                        ? '检测到部分商品单价或小计异常，请确认是否继续保存。'
-                        : 'A unit-cost or subtotal discrepancy was detected. Review or save anyway.')}
-                  </p>
+
+                <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
+                  {priceCheckPrompt.result.subtotalWarning && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                      {priceCheckPrompt.result.subtotalWarning}
+                    </div>
+                  )}
+                  {priceCheckPrompt.result.issues.map((issue) => (
+                    <div
+                      key={issue.itemIndex}
+                      className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-bold text-[#0F172A]">
+                          {issue.itemName}
+                        </p>
+                        <span className="shrink-0 whitespace-nowrap text-right text-[11px] font-medium text-[#64748B] tabular-nums">
+                          {issue.quantity} × {issue.unitPrice.toFixed(2)} ={' '}
+                          {issue.totalPrice.toFixed(2)}
+                        </span>
+                      </div>
+                      <ul className="mt-1.5 space-y-1 text-[11px] text-amber-800">
+                        {issue.reasons.map((r, rIdx) => (
+                          <li key={rIdx}>• {r}</li>
+                        ))}
+                      </ul>
+                      {(typeof issue.suggestedQty === 'number' ||
+                        issue.suggestedUnitPrice !== null ||
+                        issue.suggestedTotalPrice !== null) && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {typeof issue.suggestedQty === 'number' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextQty = issue.suggestedQty as number;
+                                applyBatchIssueFix(
+                                  issue.itemIndex,
+                                  (line) => ({
+                                    ...line,
+                                    quantity: nextQty,
+                                  }),
+                                  false,
+                                );
+                              }}
+                              className="rounded-lg border border-emerald-600 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 cursor-pointer"
+                            >
+                              {lang === 'zh'
+                                ? `修正数量 (${issue.suggestedQty})`
+                                : `Fix Qty (${issue.suggestedQty})`}
+                            </button>
+                          )}
+                          {issue.suggestedUnitPrice !== null && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                applyBatchIssueFix(
+                                  issue.itemIndex,
+                                  (line) => {
+                                    const nextTotal =
+                                      Number(line.totalPrice) > 0
+                                        ? Number(line.totalPrice)
+                                        : Math.round(
+                                            (issue.suggestedUnitPrice || 0) *
+                                              issue.quantity *
+                                              100,
+                                          ) / 100;
+                                    return {
+                                      ...line,
+                                      unitPrice: issue.suggestedUnitPrice || 0,
+                                      totalPrice: nextTotal,
+                                    };
+                                  },
+                                  true,
+                                );
+                              }}
+                              className="rounded-lg border border-[#3B6E9C] bg-white px-2.5 py-1 text-[11px] font-bold text-[#3B6E9C] transition hover:bg-[#EFF6FF] cursor-pointer"
+                            >
+                              {lang === 'zh'
+                                ? `按数量拆分单价 (${issue.suggestedUnitPrice.toFixed(2)})`
+                                : `Divide by Qty (${issue.suggestedUnitPrice.toFixed(2)})`}
+                            </button>
+                          )}
+                          {issue.suggestedTotalPrice !== null && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                applyBatchIssueFix(
+                                  issue.itemIndex,
+                                  (line) => ({
+                                    ...line,
+                                    totalPrice: issue.suggestedTotalPrice || 0,
+                                  }),
+                                  true,
+                                );
+                              }}
+                              className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-bold text-[#334155] transition hover:bg-[#F1F5F9] cursor-pointer"
+                            >
+                              {lang === 'zh'
+                                ? `重算行总价 (${issue.suggestedTotalPrice.toFixed(2)})`
+                                : `Recalculate Total (${issue.suggestedTotalPrice.toFixed(2)})`}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              </div>
-              <div className="mt-4 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPriceCheckPrompt(null)}
-                  className="rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-bold text-[#334155] hover:bg-slate-50 cursor-pointer"
-                >
-                  {lang === 'zh' ? '返回修改' : 'Review Item'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void executeSaveAllReady(true)}
-                  className="rounded-xl bg-[#3B6E9C] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#2F5A82] cursor-pointer"
-                >
-                  {lang === 'zh' ? '确认全部保存' : 'Save All Anyway'}
-                </button>
+
+                <div className="shrink-0 flex justify-end gap-2 border-t border-[#F1F5F9] bg-white px-5 py-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setPriceCheckPrompt(null)}
+                    className="rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-bold text-[#334155] hover:bg-slate-50 cursor-pointer"
+                  >
+                    {lang === 'zh' ? '返回修改' : 'Review Item'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void executeSaveAllReady(true)}
+                    className="rounded-xl bg-[#3B6E9C] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#2F5A82] cursor-pointer"
+                  >
+                    {lang === 'zh' ? '确认全部保存' : 'Save All Anyway'}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

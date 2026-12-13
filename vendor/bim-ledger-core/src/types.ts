@@ -144,6 +144,7 @@ export interface PreSavePriceCheckIssue {
   prevPrice: number;
   suggestedUnitPrice: number | null;
   suggestedTotalPrice: number | null;
+  suggestedQty?: number;
   matchedTier?: 1 | 2 | 3;
   confidence?: number;
   canonicalSku?: string;

@@ -641,10 +641,10 @@ export function InvoiceUploadModal({
     const saveTimeCheck = evaluatePreSavePriceChecks({
       supplier: cleanSupplier,
       currency: currency.trim().toUpperCase() || defaultCurrency || 'JMD',
-      items: cleanItems,
+      items,
       invoiceTotal: effectiveOriginalTotal,
       taxAmount: parsedTax,
-      discountAmount: parsedCreditNote,
+      creditNoteAmount: parsedCreditNote,
       returnsTotal,
       existingInvoices: allInvoices,
       supplierSkuAliases: matchedSup?.skuAliases,
@@ -1782,7 +1782,8 @@ export function InvoiceUploadModal({
                       <li key={rIdx}>• {r}</li>
                     ))}
                   </ul>
-                  {(issue.suggestedUnitPrice !== null ||
+                  {(typeof issue.suggestedQty === 'number' ||
+                    issue.suggestedUnitPrice !== null ||
                     issue.suggestedTotalPrice !== null ||
                     issue.canonicalSku) && (
                     <div className="mt-2 flex flex-wrap gap-2">
@@ -1816,6 +1817,10 @@ export function InvoiceUploadModal({
                                 issue.canonicalSku,
                               );
                             }
+                            const parsedCredit = Math.max(
+                              0,
+                              Number(creditNoteAmount) || 0,
+                            );
                             const recheck = evaluatePreSavePriceChecks({
                               supplier: supplier.trim() || 'Unknown Supplier',
                               currency:
@@ -1823,8 +1828,12 @@ export function InvoiceUploadModal({
                                 defaultCurrency ||
                                 'JMD',
                               items: next,
-                              invoiceTotal: Number(total) || 0,
+                              invoiceTotal: Math.max(
+                                grossTotal,
+                                (Number(total) || 0) + parsedCredit,
+                              ),
                               taxAmount: Number(taxAmount) || 0,
+                              creditNoteAmount: parsedCredit,
                               returnsTotal,
                               existingInvoices: allInvoices,
                               supplierSkuAliases: matchedSup?.skuAliases,
@@ -1837,6 +1846,47 @@ export function InvoiceUploadModal({
                           {lang === 'zh'
                             ? `关联 SKU: ${issue.canonicalSku}`
                             : `Link to ${issue.canonicalSku}`}
+                        </button>
+                      )}
+                      {typeof issue.suggestedQty === 'number' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextQty = issue.suggestedQty as number;
+                            const next = items.map((it, idx) =>
+                              idx === issue.itemIndex
+                                ? { ...it, quantity: nextQty }
+                                : it,
+                            );
+                            setItems(next);
+                            const parsedCredit = Math.max(
+                              0,
+                              Number(creditNoteAmount) || 0,
+                            );
+                            const recheck = evaluatePreSavePriceChecks({
+                              supplier: supplier.trim() || 'Unknown Supplier',
+                              currency:
+                                currency.trim().toUpperCase() ||
+                                defaultCurrency ||
+                                'JMD',
+                              items: next,
+                              invoiceTotal: Math.max(
+                                grossTotal,
+                                (Number(total) || 0) + parsedCredit,
+                              ),
+                              taxAmount: Number(taxAmount) || 0,
+                              creditNoteAmount: parsedCredit,
+                              returnsTotal,
+                              existingInvoices: allInvoices,
+                              lang,
+                            });
+                            setPriceCheckPrompt(recheck.hasIssues ? recheck : null);
+                          }}
+                          className="rounded-lg border border-emerald-600 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 cursor-pointer"
+                        >
+                          {lang === 'zh'
+                            ? `修正数量 (${issue.suggestedQty})`
+                            : `Fix Qty (${issue.suggestedQty})`}
                         </button>
                       )}
                       {issue.suggestedUnitPrice !== null && (
@@ -1861,6 +1911,20 @@ export function InvoiceUploadModal({
                             });
                             setItems(next);
                             recalculateTotals(next);
+                            const parsedCredit = Math.max(
+                              0,
+                              Number(creditNoteAmount) || 0,
+                            );
+                            const nextItemsSum = next.reduce(
+                              (sum, it) => sum + (Number(it.totalPrice) || 0),
+                              0,
+                            );
+                            const nextGross = Math.max(
+                              0,
+                              Number(
+                                (nextItemsSum + (Number(taxAmount) || 0)).toFixed(2),
+                              ),
+                            );
                             const recheck = evaluatePreSavePriceChecks({
                               supplier: supplier.trim() || 'Unknown Supplier',
                               currency:
@@ -1868,8 +1932,9 @@ export function InvoiceUploadModal({
                                 defaultCurrency ||
                                 'JMD',
                               items: next,
-                              invoiceTotal: Number(total) || 0,
+                              invoiceTotal: nextGross,
                               taxAmount: Number(taxAmount) || 0,
+                              creditNoteAmount: parsedCredit,
                               returnsTotal,
                               existingInvoices: allInvoices,
                               lang,
@@ -1894,6 +1959,20 @@ export function InvoiceUploadModal({
                             );
                             setItems(next);
                             recalculateTotals(next);
+                            const parsedCredit = Math.max(
+                              0,
+                              Number(creditNoteAmount) || 0,
+                            );
+                            const nextItemsSum = next.reduce(
+                              (sum, it) => sum + (Number(it.totalPrice) || 0),
+                              0,
+                            );
+                            const nextGross = Math.max(
+                              0,
+                              Number(
+                                (nextItemsSum + (Number(taxAmount) || 0)).toFixed(2),
+                              ),
+                            );
                             const recheck = evaluatePreSavePriceChecks({
                               supplier: supplier.trim() || 'Unknown Supplier',
                               currency:
@@ -1901,8 +1980,9 @@ export function InvoiceUploadModal({
                                 defaultCurrency ||
                                 'JMD',
                               items: next,
-                              invoiceTotal: Number(total) || 0,
+                              invoiceTotal: nextGross,
                               taxAmount: Number(taxAmount) || 0,
+                              creditNoteAmount: parsedCredit,
                               returnsTotal,
                               existingInvoices: allInvoices,
                               lang,

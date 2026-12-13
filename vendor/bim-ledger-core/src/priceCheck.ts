@@ -1194,6 +1194,7 @@ export function evaluatePreSavePriceChecks({
   taxAmount = 0,
   tax = 0,
   discountAmount = 0,
+  creditNoteAmount = 0,
   returnsTotal = 0,
   existingInvoices,
   existingReceipts,
@@ -1208,6 +1209,7 @@ export function evaluatePreSavePriceChecks({
   taxAmount?: number;
   tax?: number;
   discountAmount?: number;
+  creditNoteAmount?: number;
   returnsTotal?: number;
   existingInvoices?: LedgerInvoiceRecord[];
   existingReceipts?: LedgerInvoiceRecord[];
@@ -1281,6 +1283,10 @@ export function evaluatePreSavePriceChecks({
       );
     }
 
+    const lineMathTolerance = Math.max(
+      0.20,
+      Number((qty * 0.006).toFixed(2)),
+    );
     const mathMismatch =
       !it?.mathResolved &&
       !isPromoLine &&
@@ -1288,8 +1294,7 @@ export function evaluatePreSavePriceChecks({
       qty > 0 &&
       unitPrice > 0 &&
       lineTotal > 0 &&
-      Math.abs(qty * unitPrice - lineTotal) >
-        LEDGER_RULES.PRE_SAVE_MATH_TOLERANCE;
+      Math.abs(qty * unitPrice - lineTotal) > lineMathTolerance;
 
     if (mathMismatch) {
       reasons.push(
@@ -1333,6 +1338,19 @@ export function evaluatePreSavePriceChecks({
       const suggestedTotalPrice = mathMismatch
         ? Math.round(qty * unitPrice * 100) / 100
         : null;
+      let suggestedQty: number | undefined;
+      if (mathMismatch && unitPrice > 0 && lineTotal > 0) {
+        const impliedQty = lineTotal / unitPrice;
+        const roundedQty = Math.round(impliedQty);
+        if (
+          Number.isFinite(roundedQty) &&
+          roundedQty >= 1 &&
+          roundedQty !== qty &&
+          Math.abs(roundedQty * unitPrice - lineTotal) <= 0.02
+        ) {
+          suggestedQty = roundedQty;
+        }
+      }
 
       const currentItemSku = getRawItemSku(it);
       const matchedCanonicalSku = String(
@@ -1358,6 +1376,7 @@ export function evaluatePreSavePriceChecks({
         prevPrice,
         suggestedUnitPrice,
         suggestedTotalPrice,
+        ...(suggestedQty !== undefined ? { suggestedQty } : {}),
         matchedTier: resolvedMatch?.tier,
         confidence: resolvedMatch?.confidence,
         canonicalSku:
@@ -1378,19 +1397,31 @@ export function evaluatePreSavePriceChecks({
   if (safeItems.length > 0 && invoiceTotal > 0 && itemsSum > 0) {
     const cleanTax = Number(taxAmount || tax) || 0;
     const cleanDiscount = Number(discountAmount) || 0;
+    const cleanCreditNote = Math.max(0, Number(creditNoteAmount) || 0);
     const cleanReturns = Math.abs(Number(returnsTotal) || 0);
     const cleanSubtotal = Number(subtotal) || 0;
     const netItemsSum = itemsSum - cleanReturns;
-    const totalTolerance = Math.max(
-      LEDGER_RULES.PRE_SAVE_MATH_TOLERANCE,
-      LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
-      invoiceTotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
-    );
-    const matchesWithTax =
-      Math.abs(netItemsSum + cleanTax - cleanDiscount - invoiceTotal) <=
-      totalTolerance;
-    const matchesNetTaxInclusive =
-      Math.abs(netItemsSum - cleanDiscount - invoiceTotal) <= totalTolerance;
+    const candidateTotals = [invoiceTotal];
+    if (cleanCreditNote > 0) {
+      candidateTotals.push(Math.max(0, invoiceTotal - cleanCreditNote));
+      candidateTotals.push(invoiceTotal + cleanCreditNote);
+    }
+    const matchesTargetTotal = (target: number): boolean => {
+      const tol = Math.max(
+        LEDGER_RULES.PRE_SAVE_MATH_TOLERANCE,
+        LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
+        target * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
+      );
+      return (
+        Math.abs(netItemsSum + cleanTax - cleanDiscount - target) <= tol ||
+        Math.abs(netItemsSum - cleanDiscount - target) <= tol ||
+        Math.abs(itemsSum - target) <= tol ||
+        (cleanCreditNote > 0 &&
+          (Math.abs(netItemsSum + cleanTax - target) <= tol ||
+            Math.abs(netItemsSum - target) <= tol))
+      );
+    };
+    const matchesAnyTotal = candidateTotals.some(matchesTargetTotal);
     const matchesExplicitSubtotal =
       cleanSubtotal > 0 &&
       (Math.abs(itemsSum - cleanSubtotal) <=
@@ -1404,13 +1435,7 @@ export function evaluatePreSavePriceChecks({
               LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
               cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
             )));
-    const matchesTotalDirect = Math.abs(itemsSum - invoiceTotal) <= totalTolerance;
-    if (
-      !matchesWithTax &&
-      !matchesNetTaxInclusive &&
-      !matchesExplicitSubtotal &&
-      !matchesTotalDirect
-    ) {
+    if (!matchesAnyTotal && !matchesExplicitSubtotal) {
       subtotalWarning =
         lang === 'zh'
           ? `明细合计（${curr}${fmtMoney(itemsSum)}）与发票小计/总额（${curr}${fmtMoney(invoiceTotal)}）不一致`

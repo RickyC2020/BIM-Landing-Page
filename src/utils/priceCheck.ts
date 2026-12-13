@@ -159,6 +159,7 @@ export function evaluatePreSavePriceChecks(params: {
   taxAmount?: number;
   tax?: number;
   discountAmount?: number;
+  creditNoteAmount?: number;
   returnsTotal?: number;
   existingInvoices?: InvoiceRecord[];
   supplierSkuAliases?: Record<string, string>;
