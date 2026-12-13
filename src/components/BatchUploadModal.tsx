@@ -22,6 +22,7 @@ import {
   extractInvoiceFromImage,
   isPdfFile,
   prepareReceiptImageFile,
+  rotatePreparedImageClockwise90,
   type PreparedReceiptImage,
 } from '../services/invoiceScannerService';
 import {
@@ -38,7 +39,11 @@ import {
   type InvoiceRecord,
   type SupplierProfileRecord,
 } from '../services/portalService';
-import { findMatchingSavedSupplier } from '@bim/ledger-core';
+import {
+  findMatchingSavedSupplier,
+  formatTodayLocalISO,
+  parseInvoiceDateToISO,
+} from '@bim/ledger-core';
 import {
   evaluatePreSavePriceChecks,
   type PreSavePriceCheckResult,
@@ -244,6 +249,8 @@ export function BatchUploadModal({
     result: PreSavePriceCheckResult;
   } | null>(null);
   const [keepAsNewByItemId, setKeepAsNewByItemId] = useState<Record<string, boolean>>({});
+  const [rotatingItemId, setRotatingItemId] = useState<string | null>(null);
+  const [rotatedAfterScanById, setRotatedAfterScanById] = useState<Record<string, boolean>>({});
 
   const addFilesInputRef = useRef<HTMLInputElement | null>(null);
   const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -430,7 +437,8 @@ export function BatchUploadModal({
 
             const extracted = applyExtractionMemory(rawExtracted, rules);
             const nextDate =
-              extracted.invoiceDate || new Date().toISOString().slice(0, 10);
+              parseInvoiceDateToISO(extracted.invoiceDate) ||
+              formatTodayLocalISO();
             const parsedTerms = parseCreditTermsSelection(
               String(extracted.creditTerms || ''),
             );
@@ -496,7 +504,9 @@ export function BatchUploadModal({
                   ...updated,
                   ...flags,
                   hasDiscrepancy:
-                    flags.hasDiscrepancy || Boolean(extracted.needsTotalReview),
+                    flags.hasDiscrepancy ||
+                    Boolean(extracted.needsTotalReview) ||
+                    Boolean(extracted.needsDateReview),
                 };
               });
             });
@@ -1396,18 +1406,85 @@ export function BatchUploadModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
+                        disabled={rotatingItemId === selectedItem.id || selectedItem.status === 'scanning'}
+                        onClick={async () => {
                           setPreviewPan({ x: 0, y: 0 });
-                          updateSelectedItem((it) => ({
-                            ...it,
-                            rotation: (it.rotation + 90) % 360,
-                          }));
+                          if (isPdfFile(selectedItem.file)) {
+                            updateSelectedItem((it) => ({
+                              ...it,
+                              rotation: (it.rotation + 90) % 360,
+                            }));
+                            return;
+                          }
+                          setRotatingItemId(selectedItem.id);
+                          try {
+                            const basePrep =
+                              selectedItem.prepared ||
+                              (await prepareReceiptImageFile(selectedItem.file));
+                            const rotated = await rotatePreparedImageClockwise90(basePrep);
+                            if (selectedItem.prepared?.previewUrl) {
+                              URL.revokeObjectURL(selectedItem.prepared.previewUrl);
+                            } else if (basePrep.previewUrl) {
+                              URL.revokeObjectURL(basePrep.previewUrl);
+                            }
+                            updateSelectedItem((it) => ({
+                              ...it,
+                              prepared: rotated,
+                              rotation: 0,
+                            }));
+                            if (selectedItem.status === 'ready' || selectedItem.status === 'failed') {
+                              setRotatedAfterScanById((prev) => ({
+                                ...prev,
+                                [selectedItem.id]: true,
+                              }));
+                            }
+                          } catch {
+                            updateSelectedItem((it) => ({
+                              ...it,
+                              rotation: (it.rotation + 90) % 360,
+                            }));
+                          } finally {
+                            setRotatingItemId(null);
+                          }
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#475569] hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#475569] hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer disabled:opacity-50"
                       >
-                        <RotateCw className="h-3.5 w-3.5" />
-                        <span>{l.rotate}</span>
+                        {rotatingItemId === selectedItem.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RotateCw className="h-3.5 w-3.5" />
+                        )}
+                        <span>{lang === 'zh' ? '旋转 90°' : 'Rotate 90°'}</span>
                       </button>
+                      {rotatedAfterScanById[selectedItem.id] &&
+                        selectedItem.status !== 'scanning' &&
+                        selectedItem.status !== 'saved' && (
+                          <button
+                            type="button"
+                            disabled={isProcessingQueue || isSavingAll}
+                            onClick={() => {
+                              const targetId = selectedItem.id;
+                              setRotatedAfterScanById((prev) => ({
+                                ...prev,
+                                [targetId]: false,
+                              }));
+                              setQueue((prev) =>
+                                prev.map((it) =>
+                                  it.id === targetId
+                                    ? { ...it, status: 'queued', errorMsg: null }
+                                    : it,
+                                ),
+                              );
+                              setTimeout(() => {
+                                void processQueuedItems(new Set([targetId]));
+                              }, 0);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#3B6E9C] bg-[#F0F9FF] px-2.5 py-1 text-xs font-bold text-[#1C608C] hover:bg-[#3B6E9C] hover:text-white cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            <span>{lang === 'zh' ? '重新扫描' : 'Re-scan'}</span>
+                          </button>
+                        )}
                     </div>
                   </div>
                   <div

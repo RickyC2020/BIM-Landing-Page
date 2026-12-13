@@ -6,12 +6,14 @@ export const DOCUMENT_AI_DEFAULT_LOCATION = 'us';
 export const BIM_V1_THRESHOLDS = {
   LINE_GCT_MIN_CONFIDENCE: 0.95,
   MERCHANT_NAME_MIN_CONFIDENCE: 0.65,
+  INVOICE_DATE_MIN_CONFIDENCE: 0.55,
   MATH_TOLERANCE: 0.05,
   DECIMAL_DROP_TOLERANCE: 0.02,
   FALLBACK_AVG_CONFIDENCE_MIN: 0.75,
   CASE_PACK_MIN_MULTIPLIER: 2,
   CASE_PACK_MAX_MULTIPLIER: 200,
   HEADER_SCAN_CHAR_LIMIT: 600,
+  DATE_HEADER_SCAN_CHAR_LIMIT: 500,
 } as const;
 
 export interface DocumentAiTextSegment {
@@ -142,6 +144,7 @@ export interface NormalizedExtractedLineItem {
 export interface DocumentAiValidationDiagnostics {
   processorVersion: string;
   merchantResolutionSource: 'entity' | 'gct_number' | 'header_alias' | 'known_supplier' | 'fallback';
+  dateResolutionSource?: 'date_value' | 'entity' | 'header_text' | 'fallback_today';
   filteredLineGctCount: number;
   reconciledLineGctFallback: boolean;
   promotionalLineCount: number;
@@ -173,6 +176,7 @@ export interface NormalizedExtractedInvoice {
   taxRate: number;
   items: NormalizedExtractedLineItem[];
   needsTotalReview?: boolean;
+  needsDateReview?: boolean;
   inferredTotal?: boolean;
   reviewFlags?: string[];
   extractionSource?: 'document_ai' | 'gemini_fallback' | 'gemini';
@@ -202,6 +206,235 @@ export interface DocumentAiPostProcessResult {
 
 const PROMO_TEXT_RE = /no\s*charge|free|bonus|foc/i;
 const ZERO_SAMPLE_DESC_RE = /\b(no\s*charge|free|bonus|foc|samples?)\b/i;
+
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+const FOOTER_STAMP_MARKER_RE =
+  /\b(?:dispatched|dispatch\s+date|customer'?s?\s+signature|received\s+by|driver'?s?\s+signature|checked\s+by|signed\s+by)\b/i;
+
+function formatValidIsoDate(
+  year: number,
+  month: number,
+  day: number,
+): string | null {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day)
+  ) {
+    return null;
+  }
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function expandTwoDigitYear(rawYear: string): number {
+  const n = parseInt(rawYear, 10);
+  if (!Number.isFinite(n)) return NaN;
+  if (rawYear.length === 2) {
+    return n >= 70 ? 1900 + n : 2000 + n;
+  }
+  return n;
+}
+
+export function formatTodayLocalISO(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Parses invoice dates into canonical YYYY-MM-DD without using US-centric `new Date(str)`
+ * on slash-separated dates. Prioritizes:
+ * 1. Canonical ISO / year-first (`YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`)
+ * 2. Day-first (`DD/MM/YYYY`, `DD-MM-YYYY`, `DD.MM.YYYY`) with unambiguous MM/DD fallback when day > 12
+ * 3. Named month formats (`25 Sep 2026`, `SEP 26 2026`, `25-Sep-2026`, `September 25, 2026`)
+ */
+export function parseInvoiceDateToISO(
+  rawDate: unknown,
+  options?: { preferDayFirst?: boolean },
+): string | null {
+  if (rawDate === null || rawDate === undefined) return null;
+
+  if (rawDate instanceof Date) {
+    if (Number.isNaN(rawDate.getTime())) return null;
+    return formatValidIsoDate(
+      rawDate.getFullYear(),
+      rawDate.getMonth() + 1,
+      rawDate.getDate(),
+    );
+  }
+
+  if (typeof rawDate === 'object') {
+    const dv = rawDate as DocumentAiDateValue;
+    if (
+      typeof dv.year === 'number' &&
+      typeof dv.month === 'number' &&
+      typeof dv.day === 'number'
+    ) {
+      return formatValidIsoDate(dv.year, dv.month, dv.day);
+    }
+    return null;
+  }
+
+  const s = String(rawDate).trim().replace(/\s+/g, ' ');
+  if (!s) return null;
+
+  // 1. Canonical year-first ISO / slash / dot formats (e.g. 2026-09-25, 2026/09/25, 2026.9.28)
+  const ymd = /^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})(?:[T\s].*)?$/.exec(s);
+  if (ymd) {
+    return formatValidIsoDate(
+      parseInt(ymd[1], 10),
+      parseInt(ymd[2], 10),
+      parseInt(ymd[3], 10),
+    );
+  }
+
+  // 2. Numeric DD/MM/YYYY, DD-MM-YYYY, or DD.MM.YYYY (day-first by default)
+  const dmy = /^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2}|\d{4})(?:\s+.*)?$/.exec(s);
+  if (dmy) {
+    const first = parseInt(dmy[1], 10);
+    const second = parseInt(dmy[2], 10);
+    const year = expandTwoDigitYear(dmy[3]);
+    const preferDayFirst = options?.preferDayFirst !== false;
+
+    if (second >= 13 && second <= 31 && first >= 1 && first <= 12) {
+      return formatValidIsoDate(year, first, second);
+    }
+    if (preferDayFirst) {
+      if (first >= 1 && first <= 31 && second >= 1 && second <= 12) {
+        return formatValidIsoDate(year, second, first);
+      }
+      return null;
+    }
+    if (first >= 1 && first <= 12 && second >= 1 && second <= 31) {
+      return formatValidIsoDate(year, first, second);
+    }
+    if (first >= 13 && first <= 31 && second >= 1 && second <= 12) {
+      return formatValidIsoDate(year, second, first);
+    }
+    return null;
+  }
+
+  // 3a. Day-first named month (e.g. "25 Sep 2026", "25-Sep-2026", "25 September, 2026")
+  const dayNamed =
+    /^(\d{1,2})(?:st|nd|rd|th)?[\s\-\.,]+([A-Za-z]{3,9})\.?[\s\-\.,]+(\d{2}|\d{4})$/.exec(
+      s,
+    );
+  if (dayNamed) {
+    const day = parseInt(dayNamed[1], 10);
+    const month = MONTH_NAME_MAP[dayNamed[2].toLowerCase()];
+    const year = expandTwoDigitYear(dayNamed[3]);
+    if (month) return formatValidIsoDate(year, month, day);
+  }
+
+  // 3b. Month-first named month (e.g. "SEP 26 2026", "September 25, 2026", "Dec 8, 2026")
+  const monthNamed =
+    /^([A-Za-z]{3,9})\.?[\s\-\.]+(\d{1,2})(?:st|nd|rd|th)?(?:[\s,\-\.]+)(\d{2}|\d{4})$/.exec(
+      s,
+    );
+  if (monthNamed) {
+    const month = MONTH_NAME_MAP[monthNamed[1].toLowerCase()];
+    const day = parseInt(monthNamed[2], 10);
+    const year = expandTwoDigitYear(monthNamed[3]);
+    if (month) return formatValidIsoDate(year, month, day);
+  }
+
+  return null;
+}
+
+/**
+ * Scans the top header region of Document AI text (first ~500 chars, excluding bottom
+ * dispatch/signature stamps) to recover an invoice date when the entity is missing or low-confidence.
+ */
+export function extractHeaderInvoiceDateFromText(
+  documentText: string | null | undefined,
+): string | null {
+  const fullText = String(documentText || '');
+  if (!fullText.trim()) return null;
+
+  let headerBlock = fullText.slice(0, BIM_V1_THRESHOLDS.DATE_HEADER_SCAN_CHAR_LIMIT);
+  const footerMatch = FOOTER_STAMP_MARKER_RE.exec(headerBlock);
+  if (footerMatch && footerMatch.index > 0) {
+    headerBlock = headerBlock.slice(0, footerMatch.index);
+  } else if (footerMatch && footerMatch.index === 0) {
+    return null;
+  }
+
+  // 1. Prefer explicitly labeled DATE fields in header block
+  const labeledDateRe =
+    /\b(?:invoice\s*date|inv\.?\s*date|doc(?:ument)?\.?\s*date|date)\s*[:#\-]?\s*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]20\d{2}|20\d{2}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2}|\d{1,2}[\s\-][A-Za-z]{3,9}\.?[\s\-,]+20\d{2}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+20\d{2})\b/gi;
+  let labeledMatch: RegExpExecArray | null = labeledDateRe.exec(headerBlock);
+  while (labeledMatch !== null) {
+    const parsed = parseInvoiceDateToISO(labeledMatch[1]);
+    if (parsed) return parsed;
+    labeledMatch = labeledDateRe.exec(headerBlock);
+  }
+
+  // 2. Fallback: first valid DD/MM/YYYY (or DD-MM-YYYY / DD.MM.YYYY) in header block
+  const numericRe = /\b(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](20\d{2})\b/g;
+  let numMatch: RegExpExecArray | null = numericRe.exec(headerBlock);
+  while (numMatch !== null) {
+    const parsed = parseInvoiceDateToISO(numMatch[0]);
+    if (parsed) return parsed;
+    numMatch = numericRe.exec(headerBlock);
+  }
+
+  // 3. Fallback: year-first numeric date in header block (e.g. 2026-09-25 or 2026.9.25)
+  const ymdRe = /\b(20\d{2})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})\b/g;
+  let ymdMatch: RegExpExecArray | null = ymdRe.exec(headerBlock);
+  while (ymdMatch !== null) {
+    const parsed = parseInvoiceDateToISO(ymdMatch[0]);
+    if (parsed) return parsed;
+    ymdMatch = ymdRe.exec(headerBlock);
+  }
+
+  // 4. Fallback: named-month date in header block
+  const namedRe =
+    /\b(?:\d{1,2}[\s\-][A-Za-z]{3,9}\.?[\s\-,]+20\d{2}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+20\d{2})\b/g;
+  let namedMatch: RegExpExecArray | null = namedRe.exec(headerBlock);
+  while (namedMatch !== null) {
+    const parsed = parseInvoiceDateToISO(namedMatch[0]);
+    if (parsed) return parsed;
+    namedMatch = namedRe.exec(headerBlock);
+  }
+
+  return null;
+}
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -603,18 +836,45 @@ function getEntityNumericValue(
   return parseFuzzyNumber(rawText);
 }
 
-function getEntityDateString(
+function resolveEntityDateInfo(
   entity: DocumentAiEntity | undefined,
   fullText: string,
-): string {
-  if (!entity) return '';
+): { isoDate: string | null; fromDateValue: boolean; confidence: number | null } {
+  if (!entity) {
+    return { isoDate: null, fromDateValue: false, confidence: null };
+  }
+  const confidence =
+    typeof entity.confidence === 'number' && Number.isFinite(entity.confidence)
+      ? entity.confidence
+      : null;
+
+  // 1. Prefer Document AI normalizedValue.dateValue directly before mentionText
   const dv = entity.normalizedValue?.dateValue;
   if (dv && dv.year && dv.month && dv.day) {
-    return `${String(dv.year).padStart(4, '0')}-${String(dv.month).padStart(2, '0')}-${String(dv.day).padStart(2, '0')}`;
+    const fromDv = parseInvoiceDateToISO(dv);
+    if (fromDv) {
+      return { isoDate: fromDv, fromDateValue: true, confidence };
+    }
   }
+
+  // 2. Parse normalizedValue.text or raw mentionText via canonical DD/MM/YYYY-aware parser
   const normText = String(entity.normalizedValue?.text || '').trim();
-  if (normText) return normText;
-  return getEntityRawText(entity, fullText);
+  if (normText) {
+    const fromNorm = parseInvoiceDateToISO(normText);
+    if (fromNorm) {
+      return { isoDate: fromNorm, fromDateValue: false, confidence };
+    }
+  }
+
+  const rawText = getEntityRawText(entity, fullText);
+  if (rawText) {
+    const fromRaw = parseInvoiceDateToISO(rawText);
+    if (fromRaw) {
+      return { isoDate: fromRaw, fromDateValue: false, confidence };
+    }
+  }
+
+  return { isoDate: null, fromDateValue: false, confidence };
 }
 
 function normalizeEntityType(type: string | undefined): string {
@@ -1035,9 +1295,46 @@ export function processDocumentAiInvoice(
 
   const shouldFallbackToGemini = fallbackReasons.length > 0;
 
+  // Resolve invoice date: prefer normalizedValue.dateValue -> canonical DD/MM/YYYY parser -> header scan -> today (with needsDateReview)
+  const entityDateInfo = resolveEntityDateInfo(invoiceDateEntity, fullText);
+  const entityDateConfOk =
+    entityDateInfo.confidence === null ||
+    entityDateInfo.confidence >= BIM_V1_THRESHOLDS.INVOICE_DATE_MIN_CONFIDENCE;
+
+  let resolvedInvoiceDate = '';
+  let dateResolutionSource:
+    | 'date_value'
+    | 'entity'
+    | 'header_text'
+    | 'fallback_today' = 'entity';
+  let needsDateReview = false;
+
+  if (entityDateInfo.isoDate && entityDateConfOk) {
+    resolvedInvoiceDate = entityDateInfo.isoDate;
+    dateResolutionSource = entityDateInfo.fromDateValue ? 'date_value' : 'entity';
+  } else {
+    const headerRecovered = extractHeaderInvoiceDateFromText(fullText);
+    if (headerRecovered) {
+      resolvedInvoiceDate = headerRecovered;
+      dateResolutionSource = 'header_text';
+    } else if (entityDateInfo.isoDate) {
+      resolvedInvoiceDate = entityDateInfo.isoDate;
+      dateResolutionSource = entityDateInfo.fromDateValue ? 'date_value' : 'entity';
+      needsDateReview = true;
+    } else {
+      resolvedInvoiceDate = formatTodayLocalISO();
+      dateResolutionSource = 'fallback_today';
+      needsDateReview = true;
+    }
+  }
+
+  const dueDateInfo = resolveEntityDateInfo(dueDateEntity, fullText);
+  const resolvedDueDate = dueDateInfo.isoDate || '';
+
   const diagnostics: DocumentAiValidationDiagnostics = {
     processorVersion,
     merchantResolutionSource: merchantResolved.source,
+    dateResolutionSource,
     filteredLineGctCount,
     reconciledLineGctFallback,
     promotionalLineCount,
@@ -1064,9 +1361,9 @@ export function processDocumentAiInvoice(
     invoiceNumber: invoiceNumEntity
       ? getEntityRawText(invoiceNumEntity, fullText)
       : '',
-    invoiceDate: getEntityDateString(invoiceDateEntity, fullText),
+    invoiceDate: resolvedInvoiceDate,
     creditTerms: termsEntity ? getEntityRawText(termsEntity, fullText) : '',
-    dueDate: getEntityDateString(dueDateEntity, fullText),
+    dueDate: resolvedDueDate,
     currency,
     ...(subtotal > 0 ? { subtotal } : {}),
     total: invoiceTotal,
@@ -1077,6 +1374,7 @@ export function processDocumentAiInvoice(
     ...(inferredTotalUsed
       ? { needsTotalReview: true, inferredTotal: true, reviewFlags }
       : {}),
+    ...(needsDateReview ? { needsDateReview: true } : {}),
     extractionSource: 'document_ai',
     extractionDiagnostics: diagnostics,
   };
@@ -1243,12 +1541,18 @@ export function normalizeExtractedInvoicePayload(
     (src.extractionSource as NormalizedExtractedInvoice['extractionSource']) ||
     options?.extractionSource;
 
+  const rawInvoiceDate = src.invoiceDate ?? src.date;
+  const parsedInvoiceDate = parseInvoiceDateToISO(rawInvoiceDate);
+  const invoiceDate = parsedInvoiceDate || formatTodayLocalISO();
+  const needsDateReview = Boolean(src.needsDateReview) || !parsedInvoiceDate;
+  const parsedDueDate = parseInvoiceDateToISO(src.dueDate) || '';
+
   return {
     companyName: String(src.companyName ?? src.supplierName ?? '').trim(),
     invoiceNumber: String(src.invoiceNumber ?? '').trim(),
-    invoiceDate: String(src.invoiceDate ?? '').trim(),
+    invoiceDate,
     creditTerms: String(src.creditTerms ?? '').trim(),
-    dueDate: String(src.dueDate ?? '').trim(),
+    dueDate: parsedDueDate,
     currency,
     ...(rawSubtotal > 0 ? { subtotal: round2(rawSubtotal) } : {}),
     total,
@@ -1263,6 +1567,7 @@ export function normalizeExtractedInvoicePayload(
           reviewFlags,
         }
       : {}),
+    ...(needsDateReview ? { needsDateReview: true } : {}),
     ...(extractionSource ? { extractionSource } : {}),
     ...(src.extractionDiagnostics &&
     typeof src.extractionDiagnostics === 'object'

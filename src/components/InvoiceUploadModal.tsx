@@ -20,7 +20,9 @@ import {
 import { translations, type Language } from '../i18n/translations';
 import {
   extractInvoiceFromImage,
+  isPdfFile,
   prepareReceiptImageFile,
+  rotatePreparedImageClockwise90,
   type PreparedReceiptImage,
 } from '../services/invoiceScannerService';
 import {
@@ -40,7 +42,11 @@ import {
   type InvoiceRecord,
   type SupplierProfileRecord,
 } from '../services/portalService';
-import { findMatchingSavedSupplier } from '@bim/ledger-core';
+import {
+  findMatchingSavedSupplier,
+  formatTodayLocalISO,
+  parseInvoiceDateToISO,
+} from '@bim/ledger-core';
 import {
   evaluatePreSavePriceChecks,
   type PreSavePriceCheckResult,
@@ -162,6 +168,9 @@ export function InvoiceUploadModal({
   const [scanWarning, setScanWarning] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedReceiptImage | null>(null);
   const [rotation, setRotation] = useState(0);
+  const [isRotating, setIsRotating] = useState(false);
+  const [hasRotatedSinceScan, setHasRotatedSinceScan] = useState(false);
+  const activePreviewUrlRef = useRef<string>('');
   const [previewZoom, setPreviewZoom] = useState(1);
   const [previewPan, setPreviewPan] = useState({ x: 0, y: 0 });
   const [isPanningPreview, setIsPanningPreview] = useState(false);
@@ -259,6 +268,8 @@ export function InvoiceUploadModal({
     setSaving(false);
     setDuplicateMatch(null);
     setRotation(0);
+    setIsRotating(false);
+    setHasRotatedSinceScan(false);
     setPreviewZoom(1);
     setPreviewPan({ x: 0, y: 0 });
     setIsPanningPreview(false);
@@ -272,6 +283,7 @@ export function InvoiceUploadModal({
           return;
         }
         activePreviewUrl = prep.previewUrl;
+        activePreviewUrlRef.current = prep.previewUrl;
         setPrepared(prep);
       })
       .catch(() => {
@@ -286,7 +298,10 @@ export function InvoiceUploadModal({
     return () => {
       cancelled = true;
       scanAbortRef.current?.abort();
-      if (activePreviewUrl) {
+      if (activePreviewUrlRef.current) {
+        URL.revokeObjectURL(activePreviewUrlRef.current);
+        activePreviewUrlRef.current = '';
+      } else if (activePreviewUrl) {
         URL.revokeObjectURL(activePreviewUrl);
       }
     };
@@ -302,6 +317,7 @@ export function InvoiceUploadModal({
     setStage('scanning');
     setScanWarning(null);
     setError(null);
+    setHasRotatedSinceScan(false);
     setScanStatus(
       lang === 'zh'
         ? '正在自动扫描发票字段与明细…'
@@ -328,7 +344,8 @@ export function InvoiceUploadModal({
       const extracted = applyExtractionMemory(rawExtracted, rules);
       setSupplier(extracted.companyName || '');
       setInvoiceNumber(extracted.invoiceNumber || '');
-      const nextDate = extracted.invoiceDate || new Date().toISOString().slice(0, 10);
+      const nextDate =
+        parseInvoiceDateToISO(extracted.invoiceDate) || formatTodayLocalISO();
       setDate(nextDate);
       const parsedTerms = parseCreditTermsSelection(
         String(extracted.creditTerms || ''),
@@ -369,12 +386,23 @@ export function InvoiceUploadModal({
       const ocrTotal = Math.max(0, Number(extracted.total) || 0);
       setGrossTotal(ocrTotal);
       setTotal(ocrTotal.toFixed(2));
+      const warningParts: string[] = [];
       if (extracted.needsTotalReview) {
-        setScanWarning(
+        warningParts.push(
           lang === 'zh'
             ? '发票总额未识别（可能为手写），已根据明细自动推算，请核对后保存。'
             : 'Invoice total was missing on the receipt and has been estimated from line items — please verify before saving.',
         );
+      }
+      if (extracted.needsDateReview) {
+        warningParts.push(
+          lang === 'zh'
+            ? '发票日期未能自动识别，已暂用今日日期，请核对发票日期后保存。'
+            : 'Invoice date could not be detected automatically — defaulted to today. Please verify the invoice date before saving.',
+        );
+      }
+      if (warningParts.length > 0) {
+        setScanWarning(warningParts.join(' '));
       }
       if (!hasConsumedScanQuotaRef.current) {
         hasConsumedScanQuotaRef.current = true;
@@ -406,6 +434,32 @@ export function InvoiceUploadModal({
     setError(null);
     resetFormDefaults();
     setStage('review');
+  };
+
+  const handleRotate90 = async () => {
+    if (!prepared || isRotating) return;
+    setPreviewPan({ x: 0, y: 0 });
+    if (activeFile && isPdfFile(activeFile)) {
+      setRotation((prev) => (prev + 90) % 360);
+      return;
+    }
+    setIsRotating(true);
+    try {
+      const rotated = await rotatePreparedImageClockwise90(prepared);
+      if (activePreviewUrlRef.current) {
+        URL.revokeObjectURL(activePreviewUrlRef.current);
+      }
+      activePreviewUrlRef.current = rotated.previewUrl;
+      setPrepared(rotated);
+      setRotation(0);
+      if (stage === 'review') {
+        setHasRotatedSinceScan(true);
+      }
+    } catch {
+      setRotation((prev) => (prev + 90) % 360);
+    } finally {
+      setIsRotating(false);
+    }
   };
 
   useEffect(() => {
@@ -763,12 +817,28 @@ export function InvoiceUploadModal({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setRotation((prev) => (prev + 90) % 360)}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 text-[11px] font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer"
+                    disabled={isRotating || stage === 'scanning'}
+                    onClick={() => void handleRotate90()}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 text-[11px] font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer disabled:opacity-50"
                   >
-                    <RotateCw className="h-3.5 w-3.5" />
-                    <span>{l.rotate}</span>
+                    {isRotating ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RotateCw className="h-3.5 w-3.5" />
+                    )}
+                    <span>{lang === 'zh' ? '旋转 90°' : 'Rotate 90°'}</span>
                   </button>
+                  {stage === 'review' && hasRotatedSinceScan && (
+                    <button
+                      type="button"
+                      disabled={isRotating || saving}
+                      onClick={() => void runAutoScan()}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#3B6E9C] bg-[#F0F9FF] px-2 text-[11px] font-bold text-[#1C608C] transition hover:bg-[#3B6E9C] hover:text-white cursor-pointer disabled:opacity-50"
+                    >
+                      <ScanLine className="h-3.5 w-3.5" />
+                      <span>{lang === 'zh' ? '重新扫描' : 'Re-scan'}</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -941,7 +1011,16 @@ export function InvoiceUploadModal({
                 </button>
                 <button
                   type="button"
-                  disabled={!prepared}
+                  disabled={!prepared || isRotating}
+                  onClick={() => void handleRotate90()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-bold text-[#475569] transition hover:border-[#3B6E9C] hover:text-[#3B6E9C] cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  <span>{lang === 'zh' ? '旋转 90°' : 'Rotate 90°'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!prepared || isRotating}
                   onClick={() => setStage('scan_choice')}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B6E9C] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#2F5A82] cursor-pointer disabled:opacity-50"
                 >

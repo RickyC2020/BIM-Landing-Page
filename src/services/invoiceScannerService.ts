@@ -1,6 +1,8 @@
 import { httpsCallable } from 'firebase/functions';
 import {
+  formatTodayLocalISO,
   normalizeExtractedInvoicePayload,
+  parseInvoiceDateToISO,
   type DocumentAiValidationDiagnostics,
 } from '@bim/ledger-core';
 import { functions } from '../firebase';
@@ -35,6 +37,7 @@ export interface ExtractedInvoiceData {
   taxRate: number;
   items: ExtractedLineItem[];
   needsTotalReview?: boolean;
+  needsDateReview?: boolean;
   inferredTotal?: boolean;
   reviewFlags?: string[];
   extractionSource?: 'document_ai' | 'gemini_fallback' | 'gemini';
@@ -122,38 +125,19 @@ const RECEIPT_RESPONSE_SCHEMA = {
   ],
 };
 
-function normalizeExtractedDate(raw: string): string {
-  const s = String(raw || '').trim();
-  if (!s) return new Date().toISOString().slice(0, 10);
-  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
-  if (iso) {
-    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+function normalizeExtractedDate(raw: string): {
+  isoDate: string;
+  usedFallbackToday: boolean;
+} {
+  const parsed = parseInvoiceDateToISO(raw);
+  if (parsed) {
+    return { isoDate: parsed, usedFallbackToday: false };
   }
-  const parsed = Date.parse(s);
-  if (!Number.isNaN(parsed)) {
-    const d = new Date(parsed);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-      d.getDate(),
-    ).padStart(2, '0')}`;
-  }
-  return new Date().toISOString().slice(0, 10);
+  return { isoDate: formatTodayLocalISO(), usedFallbackToday: true };
 }
 
 function normalizeOptionalDate(raw: string): string {
-  const s = String(raw || '').trim();
-  if (!s) return '';
-  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
-  if (iso) {
-    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
-  }
-  const parsed = Date.parse(s);
-  if (!Number.isNaN(parsed)) {
-    const d = new Date(parsed);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-      d.getDate(),
-    ).padStart(2, '0')}`;
-  }
-  return '';
+  return parseInvoiceDateToISO(raw) || '';
 }
 
 export function isPdfFile(file: File): boolean {
@@ -226,14 +210,37 @@ async function rasterizePdfFirstPageToPreparedImage(
   }
 }
 
-export async function prepareReceiptImageFile(
-  file: File,
-  maxDimension = 1600,
-): Promise<PreparedReceiptImage> {
-  if (isPdfFile(file)) {
-    return rasterizePdfFirstPageToPreparedImage(file, maxDimension);
+async function decodeOrientedImageSource(
+  blob: Blob,
+): Promise<{
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup: () => void;
+}> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob, {
+        imageOrientation: 'from-image',
+      });
+      return {
+        source: bitmap,
+        width: bitmap.width || 1,
+        height: bitmap.height || 1,
+        cleanup: () => {
+          try {
+            bitmap.close();
+          } catch {
+            // ignore close errors
+          }
+        },
+      };
+    } catch {
+      // Fall back to HTMLImageElement if createImageBitmap fails for this blob/browser
+    }
   }
-  const decodeUrl = URL.createObjectURL(file);
+
+  const decodeUrl = URL.createObjectURL(blob);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
@@ -241,13 +248,56 @@ export async function prepareReceiptImageFile(
       el.onerror = () => reject(new Error('Could not read image file.'));
       el.src = decodeUrl;
     });
+    return {
+      source: img,
+      width: img.naturalWidth || 1,
+      height: img.naturalHeight || 1,
+      cleanup: () => URL.revokeObjectURL(decodeUrl),
+    };
+  } catch (err) {
+    URL.revokeObjectURL(decodeUrl);
+    throw err;
+  }
+}
 
+async function exportCanvasToPreparedImage(
+  canvas: HTMLCanvasElement,
+  quality = 0.82,
+): Promise<PreparedReceiptImage> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Image compression failed.'))),
+      'image/jpeg',
+      quality,
+    );
+  });
+
+  const dataUrl = canvas.toDataURL('image/jpeg', quality);
+  const base64 = dataUrl.split(',')[1] || '';
+  const previewUrl = URL.createObjectURL(blob);
+  return {
+    blob,
+    base64,
+    mimeType: 'image/jpeg',
+    previewUrl,
+  };
+}
+
+export async function prepareReceiptImageFile(
+  file: File,
+  maxDimension = 1600,
+): Promise<PreparedReceiptImage> {
+  if (isPdfFile(file)) {
+    return rasterizePdfFirstPageToPreparedImage(file, maxDimension);
+  }
+  const decoded = await decodeOrientedImageSource(file);
+  try {
     const scale = Math.min(
       1,
-      maxDimension / Math.max(img.naturalWidth || 1, img.naturalHeight || 1),
+      maxDimension / Math.max(decoded.width || 1, decoded.height || 1),
     );
-    const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
-    const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+    const width = Math.max(1, Math.round((decoded.width || 1) * scale));
+    const height = Math.max(1, Math.round((decoded.height || 1) * scale));
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -256,27 +306,43 @@ export async function prepareReceiptImageFile(
     if (!ctx) {
       throw new Error('Could not initialize image canvas.');
     }
-    ctx.drawImage(img, 0, 0, width, height);
-
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error('Image compression failed.'))),
-        'image/jpeg',
-        0.82,
-      );
-    });
-
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-    const base64 = dataUrl.split(',')[1] || '';
-    const previewUrl = URL.createObjectURL(blob);
-    return {
-      blob,
-      base64,
-      mimeType: 'image/jpeg',
-      previewUrl,
-    };
+    ctx.drawImage(decoded.source, 0, 0, width, height);
+    return await exportCanvasToPreparedImage(canvas, 0.82);
   } finally {
-    URL.revokeObjectURL(decodeUrl);
+    decoded.cleanup();
+  }
+}
+
+/**
+ * Physically rotates a prepared image 90 degrees clockwise in pixel space
+ * so sideways uploads are upright before calling Document AI / Gemini.
+ */
+export async function rotatePreparedImageClockwise90(
+  prepared: PreparedReceiptImage,
+  maxDimension = 1600,
+): Promise<PreparedReceiptImage> {
+  const decoded = await decodeOrientedImageSource(prepared.blob);
+  try {
+    const scale = Math.min(
+      1,
+      maxDimension / Math.max(decoded.width || 1, decoded.height || 1),
+    );
+    const drawW = Math.max(1, Math.round((decoded.width || 1) * scale));
+    const drawH = Math.max(1, Math.round((decoded.height || 1) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = drawH;
+    canvas.height = drawW;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not initialize rotation canvas.');
+    }
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(decoded.source, -drawW / 2, -drawH / 2, drawW, drawH);
+    return await exportCanvasToPreparedImage(canvas, 0.85);
+  } finally {
+    decoded.cleanup();
   }
 }
 
@@ -428,10 +494,14 @@ export async function extractInvoiceFromImage(
     ...(it.mathResolved ? { mathResolved: true } : {}),
   }));
 
+  const resolvedDate = normalizeExtractedDate(normalized.invoiceDate);
+  const needsDateReview =
+    Boolean(normalized.needsDateReview) || resolvedDate.usedFallbackToday;
+
   return {
     companyName: normalized.companyName,
     invoiceNumber: normalized.invoiceNumber,
-    invoiceDate: normalizeExtractedDate(normalized.invoiceDate),
+    invoiceDate: resolvedDate.isoDate,
     creditTerms: normalized.creditTerms,
     dueDate: normalizeOptionalDate(normalized.dueDate),
     currency: normalized.currency,
@@ -450,6 +520,7 @@ export async function extractInvoiceFromImage(
           reviewFlags: normalized.reviewFlags,
         }
       : {}),
+    ...(needsDateReview ? { needsDateReview: true } : {}),
     ...(normalized.extractionSource
       ? { extractionSource: normalized.extractionSource }
       : {}),
