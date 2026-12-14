@@ -42,6 +42,7 @@ import {
 import {
   formatTodayLocalISO,
   parseInvoiceDateToISO,
+  reconcileDualQuantityColumn,
 } from '@bim/ledger-core';
 import { SupplierCombobox } from './SupplierCombobox';
 import {
@@ -465,26 +466,29 @@ export function BatchUploadModal({
                   ? `${parsedTerms.customDays} Days`
                   : ''
                 : parsedTerms.selectedTerm;
-            const mappedItems: EditableBatchLineItem[] = extracted.items.map((it, idx) => ({
-              _uid: makeBatchLineItemUid(idx),
-              ...(it.itemCode ? { itemCode: it.itemCode } : {}),
-              nameEn: it.nameEn,
-              nameZh: it.nameZh || it.nameEn,
-              quantity: it.quantity,
-              unitPrice: it.unitPrice,
-              totalPrice: it.totalPrice,
-              ...(it.uom ? { uom: it.uom } : {}),
-              ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
-              ...(it.isPromotional ? { isPromotional: true } : {}),
-              ...(it.isSample ? { isSample: true } : {}),
-              ...(it.isCasePackPricing
-                ? {
-                    isCasePackPricing: true,
-                    casePackMultiplier: it.casePackMultiplier ?? null,
-                  }
-                : {}),
-              ...(it.mathResolved ? { mathResolved: true } : {}),
-            }));
+            const mappedItems: EditableBatchLineItem[] = extracted.items.map((rawIt, idx) => {
+              const it = reconcileDualQuantityColumn(rawIt);
+              return {
+                _uid: makeBatchLineItemUid(idx),
+                ...(it.itemCode ? { itemCode: it.itemCode } : {}),
+                nameEn: it.nameEn,
+                nameZh: it.nameZh || it.nameEn,
+                quantity: it.quantity,
+                unitPrice: it.unitPrice,
+                totalPrice: it.totalPrice,
+                ...(it.uom ? { uom: it.uom } : {}),
+                ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+                ...(it.isPromotional ? { isPromotional: true } : {}),
+                ...(it.isSample ? { isSample: true } : {}),
+                ...(it.isCasePackPricing
+                  ? {
+                      isCasePackPricing: true,
+                      casePackMultiplier: it.casePackMultiplier ?? null,
+                    }
+                  : {}),
+                ...(it.mathResolved ? { mathResolved: true } : {}),
+              };
+            });
             const ocrTotal = Math.max(0, Number(extracted.total) || 0);
 
             if (!current.scanConsumed) {

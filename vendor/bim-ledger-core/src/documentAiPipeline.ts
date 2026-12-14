@@ -715,6 +715,108 @@ export function normalizeQuantityValue(params: {
   };
 }
 
+const COMMON_PACK_SIZE_MULTIPLES = new Set<number>([
+  6, 8, 10, 12, 15, 16, 18, 20, 24, 30, 36, 48,
+]);
+
+export function reconcileDualQuantityColumn<
+  T extends {
+    quantity?: number | string | null;
+    qty?: number | string | null;
+    unitPrice?: number | string | null;
+    totalPrice?: number | string | null;
+    price?: number | string | null;
+    uom?: string | null;
+    isPromotional?: boolean;
+    isSample?: boolean;
+    isCasePackPricing?: boolean;
+    nameEn?: string | null;
+    name?: string | null;
+    description?: string | null;
+  },
+>(rawItem: T): T & { quantity: number; uom?: string } {
+  if (!rawItem || typeof rawItem !== 'object') {
+    return rawItem as T & { quantity: number; uom?: string };
+  }
+  const existingQty = parseSafeNumber(rawItem.quantity ?? rawItem.qty, 0);
+  if (rawItem.isPromotional || rawItem.isSample || rawItem.isCasePackPricing) {
+    return { ...rawItem, quantity: existingQty } as T & {
+      quantity: number;
+      uom?: string;
+    };
+  }
+
+  const quantity = existingQty;
+  const unitPrice = parseSafeNumber(rawItem.unitPrice, 0);
+  const totalPrice = parseSafeNumber(rawItem.totalPrice ?? rawItem.price, 0);
+
+  // Guard against promotional/free ($0.00) or missing-price lines
+  if (unitPrice <= 0 || totalPrice <= 0) {
+    return rawItem as T & { quantity: number; uom?: string };
+  }
+
+  // Already reconciles within $1.00 tolerance -> leave untouched
+  if (quantity > 0 && Math.abs(quantity * unitPrice - totalPrice) <= 1.0) {
+    return rawItem as T & { quantity: number; uom?: string };
+  }
+
+  // Preserve valid case-vs-pack lines (qty * packMultiplier * unitPrice = totalPrice)
+  const desc = String(
+    rawItem.nameEn || rawItem.name || rawItem.description || '',
+  );
+  if (
+    quantity > 0 &&
+    reconcileCasePackLineMath({
+      quantity,
+      unitPrice,
+      totalAmount: totalPrice,
+      description: desc,
+      isPromotional: false,
+      requireDescriptionMatch: true,
+    }).mode === 'case_pack'
+  ) {
+    return rawItem as T & { quantity: number; uom?: string };
+  }
+
+  const impliedQty = totalPrice / unitPrice;
+  const roundedHalf = Math.round(impliedQty * 2) / 2;
+  if (
+    !Number.isFinite(impliedQty) ||
+    roundedHalf <= 0 ||
+    Math.abs(impliedQty - roundedHalf) > 0.02
+  ) {
+    return rawItem as T & { quantity: number; uom?: string };
+  }
+
+  const lineTol = Math.max(1.0, totalPrice * 0.005);
+  if (Math.abs(roundedHalf * unitPrice - totalPrice) > lineTol) {
+    return rawItem as T & { quantity: number; uom?: string };
+  }
+
+  if (quantity === roundedHalf) {
+    return rawItem as T & { quantity: number; uom?: string };
+  }
+
+  const isCommonPackSize =
+    Number.isInteger(quantity) && COMMON_PACK_SIZE_MULTIPLES.has(quantity);
+
+  // Avoid masking lineTotalAsUnitPrice (e.g. qty=4, unitPrice=12000, totalPrice=12000)
+  // when quantity is not a common pack/case size multiple.
+  if (Math.abs(unitPrice - totalPrice) <= 0.05 && !isCommonPackSize) {
+    return rawItem as T & { quantity: number; uom?: string };
+  }
+
+  const existingUom = String(rawItem.uom || '').trim();
+  const nextUom = existingUom || (isCommonPackSize ? `${quantity}pk` : undefined);
+
+  return {
+    ...rawItem,
+    quantity: roundedHalf,
+    ...(rawItem.qty !== undefined ? { qty: roundedHalf } : {}),
+    ...(nextUom ? { uom: nextUom } : {}),
+  } as T & { quantity: number; uom?: string };
+}
+
 export function reconcileCasePackLineMath(params: {
   quantity: number;
   unitPrice: number;
@@ -1821,7 +1923,8 @@ export function processDocumentAiInvoice(
       unitPrice: rawUnit,
       totalAmount: rawTotal,
     });
-    const quantity = qtyNorm.quantity;
+    let quantity = qtyNorm.quantity;
+    let resolvedUom = line.uom;
     const unitPrice =
       rawUnit > 0
         ? round2(rawUnit)
@@ -1839,13 +1942,34 @@ export function processDocumentAiInvoice(
       coreConfidences.push(line.totalConfidence);
     }
 
-    const mathCheck = reconcileCasePackLineMath({
+    let mathCheck = reconcileCasePackLineMath({
       quantity,
       unitPrice,
       totalAmount: totalPrice,
       description: line.description,
       isPromotional: false,
     });
+
+    if (mathCheck.mode !== 'case_pack' && !mathCheck.valid) {
+      const dualFixed = reconcileDualQuantityColumn({
+        quantity,
+        unitPrice,
+        totalPrice,
+        uom: resolvedUom,
+        nameEn: line.description,
+      });
+      if (dualFixed.quantity !== quantity) {
+        quantity = dualFixed.quantity;
+        resolvedUom = dualFixed.uom || resolvedUom;
+        mathCheck = reconcileCasePackLineMath({
+          quantity,
+          unitPrice,
+          totalAmount: totalPrice,
+          description: line.description,
+          isPromotional: false,
+        });
+      }
+    }
 
     const isCasePackPricing = mathCheck.mode === 'case_pack';
     if (isCasePackPricing) {
@@ -1862,7 +1986,7 @@ export function processDocumentAiInvoice(
       unitPrice,
       totalPrice,
       price: totalPrice,
-      ...(line.uom ? { uom: line.uom } : {}),
+      ...(resolvedUom ? { uom: resolvedUom } : {}),
       gctAmount,
       ...(isCasePackPricing
         ? {
@@ -2206,7 +2330,8 @@ export function normalizeExtractedInvoicePayload(
       unitPrice: parsedUnit,
       totalAmount: parsedTotal,
     });
-    const quantity = qtyNorm.quantity;
+    let quantity = qtyNorm.quantity;
+    let resolvedUom = uom;
     const unitPrice =
       parsedUnit > 0
         ? round2(parsedUnit)
@@ -2220,13 +2345,37 @@ export function normalizeExtractedInvoicePayload(
           ? round2(quantity * unitPrice)
           : 0;
 
-    const mathCheck = reconcileCasePackLineMath({
+    let mathCheck = reconcileCasePackLineMath({
       quantity,
       unitPrice,
       totalAmount: totalPrice,
       description: nameEn,
       isPromotional: false,
     });
+    if (
+      !it.isCasePackPricing &&
+      mathCheck.mode !== 'case_pack' &&
+      !mathCheck.valid
+    ) {
+      const dualFixed = reconcileDualQuantityColumn({
+        quantity,
+        unitPrice,
+        totalPrice,
+        uom: resolvedUom,
+        nameEn,
+      });
+      if (dualFixed.quantity !== quantity) {
+        quantity = dualFixed.quantity;
+        resolvedUom = dualFixed.uom || resolvedUom;
+        mathCheck = reconcileCasePackLineMath({
+          quantity,
+          unitPrice,
+          totalAmount: totalPrice,
+          description: nameEn,
+          isPromotional: false,
+        });
+      }
+    }
     const isCasePack =
       Boolean(it.isCasePackPricing) || mathCheck.mode === 'case_pack';
     const casePackMultiplier =
@@ -2247,7 +2396,7 @@ export function normalizeExtractedInvoicePayload(
       unitPrice,
       totalPrice,
       price: totalPrice,
-      ...(uom ? { uom } : {}),
+      ...(resolvedUom ? { uom: resolvedUom } : {}),
       ...(parsedGct !== undefined ? { gctAmount: parsedGct } : {}),
       ...(isCasePack
         ? {

@@ -56,10 +56,11 @@ export interface PreparedReceiptImage {
 }
 
 const OCR_LINE_ITEM_RULES =
-  'CRITICAL LINE-ITEM RULES FOR WHOLESALE INVOICES (e.g. Jamaica Biscuit Co. / Excelsior, Wisynco): ' +
+  'CRITICAL LINE-ITEM RULES FOR WHOLESALE INVOICES (e.g. Jamaica Biscuit Co. / Excelsior, Wisynco, Confectionery & Snacks Jamaica Limited): ' +
   '(a) Multi-column quantities (e.g. "Cases | Packs | Singles" such as "24  0  0", "5  0  0", "15  0  0", or hand-circled case counts): ALWAYS extract the leading case quantity (24, 5, 15) as quantity—NEVER default quantity to 1 when a case count is printed or circled in the Quantity column. ' +
-  '(b) NEVER put the line Subtotal / extended total into unitPrice. Distinguish between per-pack Unit price, per-case unitPrice (= lineTotal / quantity when Unit is priced per individual pack inside a 12x/24x/30x case), and totalPrice (the line Subtotal such as 50688.00, 13200.00, 32868.00). Ensure quantity * unitPrice equals totalPrice (e.g. 24 * 2112.00 = 50688.00, 5 * 2640.00 = 13200.00, 15 * 2191.20 = 32868.00). ' +
-  '(c) For SAMPLES, FREE, BONUS, or $0.00 promotional lines, set unitPrice: 0, totalPrice: 0, price: 0.';
+  '(b) Dual-column Case Qty vs Case Size / Pack Count (e.g. Confectionery & Snacks Jamaica Limited invoices with both "Case Qty / Order Qty" and "Case Size / Pack Count / Units per Case"): ALWAYS extract Case Qty / Order Qty (the value where quantity * unitPrice = totalPrice) as quantity and pair it with the Case Unit Price as unitPrice. NEVER put Case Size / Pack Count into quantity; place pack counts in uom or description context only. ' +
+  '(c) NEVER put the line Subtotal / extended total into unitPrice. Distinguish between per-pack Unit price, per-case unitPrice (= lineTotal / quantity when Unit is priced per individual pack inside a 12x/24x/30x case), and totalPrice (the line Subtotal such as 50688.00, 13200.00, 32868.00). Ensure quantity * unitPrice equals totalPrice (e.g. 24 * 2112.00 = 50688.00, 5 * 2640.00 = 13200.00, 15 * 2191.20 = 32868.00). ' +
+  '(d) For SAMPLES, FREE, BONUS, or $0.00 promotional lines, set unitPrice: 0, totalPrice: 0, price: 0.';
 
 const RECEIPT_OCR_PROMPT =
   'Extract the following fields from this invoice or receipt image: ' +
@@ -98,6 +99,7 @@ const RECEIPT_RESPONSE_SCHEMA = {
           nameEn: { type: 'STRING' },
           nameZh: { type: 'STRING' },
           quantity: { type: 'NUMBER' },
+          uom: { type: 'STRING' },
           unitPrice: { type: 'NUMBER' },
           totalPrice: { type: 'NUMBER' },
           price: { type: 'NUMBER' },

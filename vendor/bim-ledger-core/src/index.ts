@@ -74,6 +74,7 @@ export {
   parseSafeNumber,
   processDocumentAiInvoice,
   reconcileCasePackLineMath,
+  reconcileDualQuantityColumn,
   resolveDocumentAiProcessorUrl,
   resolveMerchantNameFromHeader,
 } from './documentAiPipeline';

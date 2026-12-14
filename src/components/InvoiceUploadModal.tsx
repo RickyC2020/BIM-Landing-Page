@@ -45,6 +45,7 @@ import {
 import {
   formatTodayLocalISO,
   parseInvoiceDateToISO,
+  reconcileDualQuantityColumn,
 } from '@bim/ledger-core';
 import { SupplierCombobox } from './SupplierCombobox';
 import {
@@ -378,26 +379,29 @@ export function InvoiceUploadModal({
       setDueDate(computeAutoDueDate(nextDate, nextTermsStr));
       setCurrency(extracted.currency || defaultCurrency || 'JMD');
       setCreditNoteAmount('0.00');
-      const mappedExtracted: EditableLineItem[] = extracted.items.map((it, idx) => ({
-        _uid: makeLineItemUid(idx),
-        itemCode: it.itemCode || undefined,
-        nameEn: it.nameEn,
-        nameZh: it.nameZh || it.nameEn,
-        quantity: it.quantity,
-        unitPrice: it.unitPrice,
-        totalPrice: it.totalPrice,
-        ...(it.uom ? { uom: it.uom } : {}),
-        ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
-        ...(it.isPromotional ? { isPromotional: true } : {}),
-        ...(it.isSample ? { isSample: true } : {}),
-        ...(it.isCasePackPricing
-          ? {
-              isCasePackPricing: true,
-              casePackMultiplier: it.casePackMultiplier ?? null,
-            }
-          : {}),
-        ...(it.mathResolved ? { mathResolved: true } : {}),
-      }));
+      const mappedExtracted: EditableLineItem[] = extracted.items.map((rawIt, idx) => {
+        const it = reconcileDualQuantityColumn(rawIt);
+        return {
+          _uid: makeLineItemUid(idx),
+          itemCode: it.itemCode || undefined,
+          nameEn: it.nameEn,
+          nameZh: it.nameZh || it.nameEn,
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+          totalPrice: it.totalPrice,
+          ...(it.uom ? { uom: it.uom } : {}),
+          ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+          ...(it.isPromotional ? { isPromotional: true } : {}),
+          ...(it.isSample ? { isSample: true } : {}),
+          ...(it.isCasePackPricing
+            ? {
+                isCasePackPricing: true,
+                casePackMultiplier: it.casePackMultiplier ?? null,
+              }
+            : {}),
+          ...(it.mathResolved ? { mathResolved: true } : {}),
+        };
+      });
       originalItemsRef.current = mappedExtracted.map((it) => ({ ...it }));
       setItems(mappedExtracted);
       returnedItemsRef.current = Array.isArray(extracted.returnedItems)
