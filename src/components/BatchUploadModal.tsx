@@ -766,7 +766,11 @@ export function BatchUploadModal({
         0,
       );
       const parsedTax = Number(item.taxAmount) || 0;
-      const nextGross = Math.max(0, Number((itemsSubtotal + parsedTax).toFixed(2)));
+      const cleanReturns = Math.abs(Number(item.returnsTotal) || 0);
+      const nextGross = Math.max(
+        0,
+        Number((itemsSubtotal - cleanReturns + parsedTax).toFixed(2)),
+      );
       const parsedCredit = Math.max(0, Number(item.creditNoteAmount) || 0);
       return {
         ...item,
@@ -987,6 +991,16 @@ export function BatchUploadModal({
           quantity: Number(li.quantity) || 1,
           unitPrice: Number(li.unitPrice) || 0,
           totalPrice: Number(li.totalPrice) || 0,
+          ...(li.uom ? { uom: li.uom } : {}),
+          ...(li.gctAmount !== undefined ? { gctAmount: li.gctAmount } : {}),
+          ...(li.isPromotional ? { isPromotional: true } : {}),
+          ...(li.isSample ? { isSample: true } : {}),
+          ...(li.isCasePackPricing
+            ? {
+                isCasePackPricing: true,
+                casePackMultiplier: li.casePackMultiplier ?? null,
+              }
+            : {}),
         }));
       const parsedTax = Number(item.taxAmount) || 0;
       const parsedCreditNote = Math.max(0, Number(item.creditNoteAmount) || 0);
@@ -1000,7 +1014,9 @@ export function BatchUploadModal({
           ? itemsSum
           : Math.max(0, effectiveOriginalTotal - parsedTax);
       const autoStatus: 'paid' | 'due' = parsedNetTotal <= 0 ? 'paid' : 'due';
-      const computedDueDate = computeAutoDueDate(cleanDate, normalizedTerms);
+      const computedDueDate = isImmediatePaymentTerms(normalizedTerms)
+        ? ''
+        : item.dueDate.trim() || computeAutoDueDate(cleanDate, normalizedTerms);
 
       try {
         const res = await saveScannedInvoiceWithImage(
@@ -1017,6 +1033,9 @@ export function BatchUploadModal({
               autoStatus === 'paid' ? 'CREDIT-NOTE' : null,
             items: cleanItems,
             subtotal: computedSubtotal,
+            ...(Number(item.returnsTotal) > 0
+              ? { returnsTotal: Number(item.returnsTotal) }
+              : {}),
             taxAmount: parsedTax,
             originalTotal: effectiveOriginalTotal,
             creditNoteAmount: parsedCreditNote,

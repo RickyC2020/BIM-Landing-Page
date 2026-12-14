@@ -5178,6 +5178,7 @@ export interface CreateInvoicePayload extends UpdateInvoicePayload {
   hasPriceSpike?: boolean;
   priceSpikePercent?: number;
   hasDiscrepancy?: boolean;
+  returnsTotal?: number;
 }
 
 export async function createInvoiceRecord(
@@ -5263,6 +5264,9 @@ export async function createInvoiceRecord(
     paymentRef: isPaid ? cleanConfirmation : null,
     items: serializedItems,
     subtotal,
+    ...(Number(payload.returnsTotal) > 0
+      ? { returnsTotal: Number(Math.abs(Number(payload.returnsTotal)).toFixed(2)) }
+      : {}),
     taxAmount,
     originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
     creditNoteAmount: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0),
@@ -5393,16 +5397,31 @@ export async function saveScannedInvoiceWithImage(
     uploadedStoragePath = uploaded.storagePath;
   }
 
-  const serializedItems = payload.items.map((item) => ({
-    name: item.nameEn.trim(),
-    nameEn: item.nameEn.trim(),
-    nameZh: (item.nameZh || item.nameEn).trim(),
-    quantity: Number(item.quantity) || 1,
-    unitPrice: Number(item.unitPrice) || 0,
-    totalPrice: Number(item.totalPrice) || 0,
-    price: Number(item.totalPrice) || 0,
-    ...(item.itemCode ? { itemCode: item.itemCode.trim() } : {}),
-  }));
+  const serializedItems = payload.items.map((item) => {
+    const cleanSku = String(item.itemCode ?? item.sku ?? '').trim();
+    return {
+      name: item.nameEn.trim(),
+      nameEn: item.nameEn.trim(),
+      nameZh: (item.nameZh || item.nameEn).trim(),
+      quantity: Number(item.quantity) || 1,
+      unitPrice: Number(item.unitPrice) || 0,
+      totalPrice: Number(item.totalPrice) || 0,
+      price: Number(item.totalPrice) || 0,
+      ...(cleanSku ? { itemCode: cleanSku, sku: cleanSku } : {}),
+      ...(item.uom ? { uom: item.uom } : {}),
+      ...(item.gctAmount !== undefined && item.gctAmount !== null
+        ? { gctAmount: Number(item.gctAmount) || 0 }
+        : {}),
+      ...(item.isPromotional ? { isPromotional: true } : {}),
+      ...(item.isSample ? { isSample: true } : {}),
+      ...(item.isCasePackPricing
+        ? {
+            isCasePackPricing: true,
+            casePackMultiplier: item.casePackMultiplier ?? null,
+          }
+        : {}),
+    };
+  });
 
   const cleanSupplier = payload.supplier.trim() || 'Unknown Supplier';
   const cleanInvoiceNumber = payload.invoiceNumber.trim() || '—';
@@ -5459,6 +5478,9 @@ export async function saveScannedInvoiceWithImage(
     paymentRef: isPaid ? cleanConfirmation : null,
     items: serializedItems,
     subtotal,
+    ...(Number(payload.returnsTotal) > 0
+      ? { returnsTotal: Number(Math.abs(Number(payload.returnsTotal)).toFixed(2)) }
+      : {}),
     taxAmount,
     originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
     creditNoteAmount,
@@ -6477,16 +6499,31 @@ export async function updateInvoiceRecord(
   if (isPaid && !isImmediateTerms && !cleanConfirmation) {
     throw new Error('Payment confirmation number is required.');
   }
-  const serializedItems = payload.items.map((item) => ({
-    name: item.nameEn.trim(),
-    nameEn: item.nameEn.trim(),
-    nameZh: (item.nameZh || item.nameEn).trim(),
-    quantity: Number(item.quantity) || 1,
-    unitPrice: Number(item.unitPrice) || 0,
-    totalPrice: Number(item.totalPrice) || 0,
-    price: Number(item.totalPrice) || 0,
-    ...(item.itemCode ? { itemCode: item.itemCode.trim() } : {}),
-  }));
+  const serializedItems = payload.items.map((item) => {
+    const cleanSku = String(item.itemCode ?? item.sku ?? '').trim();
+    return {
+      name: item.nameEn.trim(),
+      nameEn: item.nameEn.trim(),
+      nameZh: (item.nameZh || item.nameEn).trim(),
+      quantity: Number(item.quantity) || 1,
+      unitPrice: Number(item.unitPrice) || 0,
+      totalPrice: Number(item.totalPrice) || 0,
+      price: Number(item.totalPrice) || 0,
+      ...(cleanSku ? { itemCode: cleanSku, sku: cleanSku } : {}),
+      ...(item.uom ? { uom: item.uom } : {}),
+      ...(item.gctAmount !== undefined && item.gctAmount !== null
+        ? { gctAmount: Number(item.gctAmount) || 0 }
+        : {}),
+      ...(item.isPromotional ? { isPromotional: true } : {}),
+      ...(item.isSample ? { isSample: true } : {}),
+      ...(item.isCasePackPricing
+        ? {
+            isCasePackPricing: true,
+            casePackMultiplier: item.casePackMultiplier ?? null,
+          }
+        : {}),
+    };
+  });
 
   const creditNoteAmount = Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0);
   const adjustedOriginalTotal = Number(

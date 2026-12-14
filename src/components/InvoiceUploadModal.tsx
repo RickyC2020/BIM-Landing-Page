@@ -519,7 +519,11 @@ export function InvoiceUploadModal({
       0,
     );
     const parsedTax = Number(nextTaxStr) || 0;
-    const nextGross = Math.max(0, Number((itemsSubtotal + parsedTax).toFixed(2)));
+    const cleanReturns = Math.abs(Number(returnsTotal) || 0);
+    const nextGross = Math.max(
+      0,
+      Number((itemsSubtotal - cleanReturns + parsedTax).toFixed(2)),
+    );
     setGrossTotal(nextGross);
     const parsedCredit = Math.max(0, Number(creditNoteAmount) || 0);
     setTotal(Math.max(0, nextGross - parsedCredit).toFixed(2));
@@ -641,6 +645,16 @@ export function InvoiceUploadModal({
         quantity: Number(it.quantity) || 1,
         unitPrice: Number(it.unitPrice) || 0,
         totalPrice: Number(it.totalPrice) || 0,
+        ...(it.uom ? { uom: it.uom } : {}),
+        ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+        ...(it.isPromotional ? { isPromotional: true } : {}),
+        ...(it.isSample ? { isSample: true } : {}),
+        ...(it.isCasePackPricing
+          ? {
+              isCasePackPricing: true,
+              casePackMultiplier: it.casePackMultiplier ?? null,
+            }
+          : {}),
       }));
 
     const parsedTax = Number(taxAmount) || 0;
@@ -708,7 +722,9 @@ export function InvoiceUploadModal({
         ? 'CBD'
         : cleanTerms;
     const autoStatus: 'paid' | 'due' = parsedNetTotal <= 0 ? 'paid' : 'due';
-    const computedDueDate = computeAutoDueDate(cleanDate, normalizedTerms);
+    const computedDueDate = isImmediatePaymentTerms(normalizedTerms)
+      ? ''
+      : dueDate.trim() || computeAutoDueDate(cleanDate, normalizedTerms);
 
     setSaving(true);
     setError(null);
@@ -727,6 +743,7 @@ export function InvoiceUploadModal({
             autoStatus === 'paid' ? 'CREDIT-NOTE' : null,
           items: cleanItems,
           subtotal: computedSubtotal,
+          ...(returnsTotal > 0 ? { returnsTotal } : {}),
           taxAmount: parsedTax,
           originalTotal: effectiveOriginalTotal,
           creditNoteAmount: parsedCreditNote,
