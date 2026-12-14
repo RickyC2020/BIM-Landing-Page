@@ -14,14 +14,12 @@ import {
 import { translations, type Language } from '../i18n/translations';
 import {
   DEFAULT_MIN_MARKUP_PCT,
-  calculateEstMinProfit,
   createInvoiceRecord,
   formatDisplayDate,
   isImmediatePaymentTerms,
   normalizeInvoiceNumberDisplay,
   normalizePaymentRef,
   resolveCreditDays,
-  resolveEffectiveMarkupPercent,
   resolvePreTaxSubtotal,
   updateInvoiceRecord,
   type InvoiceLineItem,
@@ -1299,15 +1297,6 @@ export function InvoiceEditModal({
                   parsedTotal,
                   parsedTax,
                 );
-                const effMarkup = resolveEffectiveMarkupPercent(
-                  markupOverride.trim() !== '' ? markupOverride : null,
-                  defaultMinMarkupPercent,
-                );
-                const estProfit = calculateEstMinProfit(preTaxSub, effMarkup);
-                const formattedProfit = estProfit.toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                });
                 return (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5 text-xs">
                     <span className="text-[#64748B]">
@@ -1319,11 +1308,6 @@ export function InvoiceEditModal({
                           maximumFractionDigits: 2,
                         })}
                       </strong>
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
-                      {lang === 'zh'
-                        ? `预计最低毛利: +${invoice.currency} ${formattedProfit} (${effMarkup}% 加价率)`
-                        : `Est. Min Profit: +${invoice.currency} ${formattedProfit} (${effMarkup}% markup)`}
                     </span>
                   </div>
                 );

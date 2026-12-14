@@ -171,6 +171,7 @@ export interface NormalizedExtractedLineItem {
   nameEn: string;
   nameZh: string;
   quantity: number;
+  caseQty?: number;
   unitPrice: number;
   totalPrice: number;
   price: number;
@@ -723,6 +724,7 @@ export function reconcileDualQuantityColumn<
   T extends {
     quantity?: number | string | null;
     qty?: number | string | null;
+    caseQty?: number | null;
     unitPrice?: number | string | null;
     totalPrice?: number | string | null;
     price?: number | string | null;
@@ -734,15 +736,16 @@ export function reconcileDualQuantityColumn<
     name?: string | null;
     description?: string | null;
   },
->(rawItem: T): T & { quantity: number; uom?: string } {
+>(rawItem: T): T & { quantity: number; uom?: string; caseQty?: number } {
   if (!rawItem || typeof rawItem !== 'object') {
-    return rawItem as T & { quantity: number; uom?: string };
+    return rawItem as T & { quantity: number; uom?: string; caseQty?: number };
   }
   const existingQty = parseSafeNumber(rawItem.quantity ?? rawItem.qty, 0);
   if (rawItem.isPromotional || rawItem.isSample || rawItem.isCasePackPricing) {
     return { ...rawItem, quantity: existingQty } as T & {
       quantity: number;
       uom?: string;
+      caseQty?: number;
     };
   }
 
@@ -752,15 +755,16 @@ export function reconcileDualQuantityColumn<
 
   // Guard against promotional/free ($0.00) or missing-price lines
   if (unitPrice <= 0 || totalPrice <= 0) {
-    return rawItem as T & { quantity: number; uom?: string };
+    return rawItem as T & { quantity: number; uom?: string; caseQty?: number };
   }
 
-  // Already reconciles within $1.00 tolerance -> leave untouched
-  if (quantity > 0 && Math.abs(quantity * unitPrice - totalPrice) <= 1.0) {
-    return rawItem as T & { quantity: number; uom?: string };
+  // Already reconciles within rounding tolerance (max($1.00, 0.5% of lineTotal)) -> leave untouched
+  const lineTol = Math.max(1.0, totalPrice * 0.005);
+  if (quantity > 0 && Math.abs(quantity * unitPrice - totalPrice) <= lineTol) {
+    return rawItem as T & { quantity: number; uom?: string; caseQty?: number };
   }
 
-  // Preserve valid case-vs-pack lines (qty * packMultiplier * unitPrice = totalPrice)
+  // Preserve valid Excelsior-style case-vs-pack lines when description explicitly matches multiplier
   const desc = String(
     rawItem.nameEn || rawItem.name || rawItem.description || '',
   );
@@ -775,26 +779,22 @@ export function reconcileDualQuantityColumn<
       requireDescriptionMatch: true,
     }).mode === 'case_pack'
   ) {
-    return rawItem as T & { quantity: number; uom?: string };
+    return rawItem as T & { quantity: number; uom?: string; caseQty?: number };
   }
 
   const impliedQty = totalPrice / unitPrice;
-  const roundedHalf = Math.round(impliedQty * 2) / 2;
+  const roundedImplied = Math.round(impliedQty * 2) / 2;
   if (
     !Number.isFinite(impliedQty) ||
-    roundedHalf <= 0 ||
-    Math.abs(impliedQty - roundedHalf) > 0.02
+    roundedImplied <= 0 ||
+    roundedImplied === quantity ||
+    Math.abs(impliedQty - roundedImplied) > 0.03
   ) {
-    return rawItem as T & { quantity: number; uom?: string };
+    return rawItem as T & { quantity: number; uom?: string; caseQty?: number };
   }
 
-  const lineTol = Math.max(1.0, totalPrice * 0.005);
-  if (Math.abs(roundedHalf * unitPrice - totalPrice) > lineTol) {
-    return rawItem as T & { quantity: number; uom?: string };
-  }
-
-  if (quantity === roundedHalf) {
-    return rawItem as T & { quantity: number; uom?: string };
+  if (Math.abs(roundedImplied * unitPrice - totalPrice) > lineTol) {
+    return rawItem as T & { quantity: number; uom?: string; caseQty?: number };
   }
 
   const isCommonPackSize =
@@ -803,7 +803,7 @@ export function reconcileDualQuantityColumn<
   // Avoid masking lineTotalAsUnitPrice (e.g. qty=4, unitPrice=12000, totalPrice=12000)
   // when quantity is not a common pack/case size multiple.
   if (Math.abs(unitPrice - totalPrice) <= 0.05 && !isCommonPackSize) {
-    return rawItem as T & { quantity: number; uom?: string };
+    return rawItem as T & { quantity: number; uom?: string; caseQty?: number };
   }
 
   const existingUom = String(rawItem.uom || '').trim();
@@ -811,14 +811,16 @@ export function reconcileDualQuantityColumn<
 
   return {
     ...rawItem,
-    quantity: roundedHalf,
-    ...(rawItem.qty !== undefined ? { qty: roundedHalf } : {}),
+    quantity: roundedImplied,
+    ...(rawItem.qty !== undefined ? { qty: roundedImplied } : {}),
+    ...(quantity > 0 && !isCommonPackSize ? { caseQty: quantity } : {}),
     ...(nextUom ? { uom: nextUom } : {}),
-  } as T & { quantity: number; uom?: string };
+  } as T & { quantity: number; uom?: string; caseQty?: number };
 }
 
 export function reconcileCasePackLineMath(params: {
   quantity: number;
+  caseQty?: number;
   unitPrice: number;
   totalAmount: number;
   description?: string;
@@ -1925,6 +1927,7 @@ export function processDocumentAiInvoice(
     });
     let quantity = qtyNorm.quantity;
     let resolvedUom = line.uom;
+    let displacedCaseQty: number | undefined;
     const unitPrice =
       rawUnit > 0
         ? round2(rawUnit)
@@ -1942,12 +1945,14 @@ export function processDocumentAiInvoice(
       coreConfidences.push(line.totalConfidence);
     }
 
+    // Check explicit description-matched case-pack first, then pure math-first dual-qty reconciliation
     let mathCheck = reconcileCasePackLineMath({
       quantity,
       unitPrice,
       totalAmount: totalPrice,
       description: line.description,
       isPromotional: false,
+      requireDescriptionMatch: true,
     });
 
     if (mathCheck.mode !== 'case_pack' && !mathCheck.valid) {
@@ -1961,6 +1966,15 @@ export function processDocumentAiInvoice(
       if (dualFixed.quantity !== quantity) {
         quantity = dualFixed.quantity;
         resolvedUom = dualFixed.uom || resolvedUom;
+        displacedCaseQty = dualFixed.caseQty;
+        mathCheck = reconcileCasePackLineMath({
+          quantity,
+          unitPrice,
+          totalAmount: totalPrice,
+          description: line.description,
+          isPromotional: false,
+        });
+      } else {
         mathCheck = reconcileCasePackLineMath({
           quantity,
           unitPrice,
@@ -1983,6 +1997,7 @@ export function processDocumentAiInvoice(
       nameEn: line.description,
       nameZh: line.description,
       quantity,
+      ...(displacedCaseQty ? { caseQty: displacedCaseQty } : {}),
       unitPrice,
       totalPrice,
       price: totalPrice,
@@ -2332,6 +2347,7 @@ export function normalizeExtractedInvoicePayload(
     });
     let quantity = qtyNorm.quantity;
     let resolvedUom = uom;
+    let displacedCaseQty: number | undefined;
     const unitPrice =
       parsedUnit > 0
         ? round2(parsedUnit)
@@ -2351,6 +2367,7 @@ export function normalizeExtractedInvoicePayload(
       totalAmount: totalPrice,
       description: nameEn,
       isPromotional: false,
+      requireDescriptionMatch: true,
     });
     if (
       !it.isCasePackPricing &&
@@ -2367,6 +2384,15 @@ export function normalizeExtractedInvoicePayload(
       if (dualFixed.quantity !== quantity) {
         quantity = dualFixed.quantity;
         resolvedUom = dualFixed.uom || resolvedUom;
+        displacedCaseQty = dualFixed.caseQty;
+        mathCheck = reconcileCasePackLineMath({
+          quantity,
+          unitPrice,
+          totalAmount: totalPrice,
+          description: nameEn,
+          isPromotional: false,
+        });
+      } else {
         mathCheck = reconcileCasePackLineMath({
           quantity,
           unitPrice,
@@ -2393,6 +2419,7 @@ export function normalizeExtractedInvoicePayload(
       nameEn,
       nameZh,
       quantity,
+      ...(displacedCaseQty ? { caseQty: displacedCaseQty } : {}),
       unitPrice,
       totalPrice,
       price: totalPrice,
