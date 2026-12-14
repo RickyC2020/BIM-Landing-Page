@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
+import { formatFriendlyErrorMessage } from '../utils/friendlyErrors';
 import { LedgerRow } from './LedgerRow';
 const PriceTiersModal = lazy(() =>
   import('./PriceTiersModal').then((m) => ({ default: m.PriceTiersModal })),
@@ -1471,11 +1472,13 @@ export function AdminDashboard({
     } catch (err) {
       console.error('[Settings] Failed to save store settings:', err);
       setSettingsError(
-        err instanceof Error
-          ? err.message
-          : lang === 'zh'
+        formatFriendlyErrorMessage(
+          err,
+          lang === 'zh'
             ? '保存设置失败，请重试。'
             : 'Failed to save settings. Please try again.',
+          lang,
+        ),
       );
     } finally {
       setSavingSettings(false);
@@ -2200,7 +2203,7 @@ export function AdminDashboard({
       setStoreStats(updated);
     } catch (err) {
       setLedgerError(
-        err instanceof Error ? err.message : 'Failed to recalculate KPIs.',
+        formatFriendlyErrorMessage(err, 'Failed to recalculate KPIs.', lang),
       );
     } finally {
       setRecalculatingKpis(false);

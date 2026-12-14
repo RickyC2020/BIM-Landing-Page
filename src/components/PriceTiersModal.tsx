@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
+import { formatFriendlyErrorMessage } from '../utils/friendlyErrors';
 import type { PlanTier } from '../services/portalService';
 import {
   openPaddleBillingPortal,
@@ -63,8 +64,13 @@ export function PriceTiersModal({
         onClose();
       }
     };
+    const onOnline = () => setBillingError(null);
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('online', onOnline);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -77,7 +83,7 @@ export function PriceTiersModal({
         await openPaddleBillingPortal();
       } catch (err) {
         setBillingError(
-          err instanceof Error ? err.message : 'Unable to open billing portal.',
+          formatFriendlyErrorMessage(err, 'Unable to open billing portal.', lang),
         );
       } finally {
         setPortalLoading(false);
@@ -91,7 +97,7 @@ export function PriceTiersModal({
       });
     } catch (err) {
       setBillingError(
-        err instanceof Error ? err.message : 'Unable to start checkout.',
+        formatFriendlyErrorMessage(err, 'Unable to start checkout.', lang),
       );
     } finally {
       setLoadingTier(null);
@@ -105,7 +111,7 @@ export function PriceTiersModal({
       await openPaddleBillingPortal();
     } catch (err) {
       setBillingError(
-        err instanceof Error ? err.message : 'Unable to open billing portal.',
+        formatFriendlyErrorMessage(err, 'Unable to open billing portal.', lang),
       );
     } finally {
       setPortalLoading(false);

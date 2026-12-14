@@ -18,6 +18,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
+import { formatFriendlyErrorMessage } from '../utils/friendlyErrors';
 import {
   extractInvoiceFromImage,
   isPdfFile,
@@ -1067,12 +1068,11 @@ export function BatchUploadModal({
               ? {
                   ...it,
                   status: 'failed',
-                  errorMsg:
-                    err instanceof Error
-                      ? err.message
-                      : lang === 'zh'
-                        ? '保存失败'
-                        : 'Save failed',
+                  errorMsg: formatFriendlyErrorMessage(
+                    err,
+                    lang === 'zh' ? '保存失败' : 'Save failed',
+                    lang,
+                  ),
                 }
               : it,
           ),

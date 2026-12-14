@@ -18,6 +18,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
+import { formatFriendlyErrorMessage } from '../utils/friendlyErrors';
 import {
   extractInvoiceFromImage,
   isPdfFile,
@@ -776,11 +777,13 @@ export function InvoiceUploadModal({
       onClose();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : lang === 'zh'
+        formatFriendlyErrorMessage(
+          err,
+          lang === 'zh'
             ? '保存发票失败，请重试。'
             : 'Could not save invoice. Please try again.',
+          lang,
+        ),
       );
     } finally {
       setSaving(false);

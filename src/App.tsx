@@ -22,6 +22,7 @@ import {
   subscribeToPaddleCheckoutCompleted,
 } from './services/paddleService';
 import { translations, type Language } from './i18n/translations';
+import { formatFriendlyErrorMessage } from './utils/friendlyErrors';
 import { Navbar } from './components/Navbar';
 import { HeroPreviewCard } from './components/HeroPreviewCard';
 import type { BillingCycle } from './components/PricingSection';
@@ -253,6 +254,12 @@ export function App() {
   const [checkoutLoadingTier, setCheckoutLoadingTier] = useState<PlanTier | null>(null);
   const [portalLoading, setPortalLoading] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleOnline = () => setBillingError(null);
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
   const [isComingSoonActive] = useState<boolean>(() => {
     try {
       const host = window.location.hostname.toLowerCase();
@@ -616,7 +623,7 @@ export function App() {
       });
     } catch (err) {
       setBillingError(
-        err instanceof Error ? err.message : 'Unable to start Paddle Checkout.',
+        formatFriendlyErrorMessage(err, 'Unable to start Paddle Checkout.', lang),
       );
     } finally {
       setCheckoutLoadingTier(null);
@@ -668,7 +675,7 @@ export function App() {
       await openPaddleBillingPortal();
     } catch (err) {
       setBillingError(
-        err instanceof Error ? err.message : 'Unable to open Paddle Billing Portal.',
+        formatFriendlyErrorMessage(err, 'Unable to open Paddle Billing Portal.', lang),
       );
       document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth' });
     } finally {

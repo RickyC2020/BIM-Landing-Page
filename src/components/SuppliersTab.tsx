@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
+import { formatFriendlyErrorMessage } from '../utils/friendlyErrors';
 import {
   convertCurrency,
   DEFAULT_USD_RATES,
@@ -1365,11 +1366,13 @@ export function SuppliersTab({
       setMergeSearchQuery('');
     } catch (err) {
       setMergeError(
-        err instanceof Error
-          ? err.message
-          : lang === 'zh'
+        formatFriendlyErrorMessage(
+          err,
+          lang === 'zh'
             ? '合并供应商失败，请重试。'
             : 'Failed to merge suppliers. Please try again.',
+          lang,
+        ),
       );
     } finally {
       setMergingSaving(false);
