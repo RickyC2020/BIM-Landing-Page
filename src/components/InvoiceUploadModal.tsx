@@ -52,6 +52,12 @@ import {
   type PreSavePriceCheckResult,
 } from '../utils/priceCheck';
 
+type EditableLineItem = InvoiceLineItem & { _uid?: string };
+
+function makeLineItemUid(suffix?: number): string {
+  return `item-${Date.now()}-${suffix ?? 0}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
 interface InvoiceUploadModalProps {
   file: File | null;
   ownerUid: string;
@@ -188,7 +194,7 @@ export function InvoiceUploadModal({
   const [customCreditDays, setCustomCreditDays] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [currency, setCurrency] = useState(defaultCurrency || 'JMD');
-  const [items, setItems] = useState<InvoiceLineItem[]>([]);
+  const [items, setItems] = useState<EditableLineItem[]>([]);
   const returnedItemsRef = useRef<InvoiceLineItem[]>([]);
   const [returnsTotal, setReturnsTotal] = useState(0);
   const originalItemsRef = useRef<InvoiceLineItem[]>([]);
@@ -372,7 +378,8 @@ export function InvoiceUploadModal({
       setDueDate(computeAutoDueDate(nextDate, nextTermsStr));
       setCurrency(extracted.currency || defaultCurrency || 'JMD');
       setCreditNoteAmount('0.00');
-      const mappedExtracted = extracted.items.map((it) => ({
+      const mappedExtracted: EditableLineItem[] = extracted.items.map((it, idx) => ({
+        _uid: makeLineItemUid(idx),
         itemCode: it.itemCode || undefined,
         nameEn: it.nameEn,
         nameZh: it.nameZh || it.nameEn,
@@ -543,11 +550,17 @@ export function InvoiceUploadModal({
   };
 
   const handleAddItem = () => {
-    const next = [
-      ...items,
-      { nameEn: '', nameZh: '', quantity: 1, unitPrice: 0, totalPrice: 0 },
-    ];
-    setItems(next);
+    const newItem: EditableLineItem = {
+      _uid: makeLineItemUid(),
+      nameEn: '',
+      nameZh: '',
+      quantity: 1,
+      unitPrice: 0,
+      totalPrice: 0,
+    };
+    originalItemsRef.current = [{ ...newItem }, ...originalItemsRef.current];
+    setItems((prev) => [newItem, ...prev]);
+    setActiveItemInputIdx((prev) => (prev === null ? null : prev + 1));
   };
 
   const handleRemoveItem = (idx: number) => {
@@ -1327,7 +1340,7 @@ export function InvoiceUploadModal({
                     <div className="space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                       {items.map((it, idx) => (
                         <div
-                          key={idx}
+                          key={it._uid || `upload-item-${idx}`}
                           onFocusCapture={() => setActiveItemInputIdx(idx)}
                           onBlurCapture={() =>
                             setActiveItemInputIdx((prev) =>

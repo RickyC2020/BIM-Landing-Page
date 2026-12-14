@@ -77,6 +77,12 @@ type BatchItemStatus =
   | 'quota_paused'
   | 'saved';
 
+type EditableBatchLineItem = InvoiceLineItem & { _uid?: string };
+
+function makeBatchLineItemUid(suffix?: number): string {
+  return `item-${Date.now()}-${suffix ?? 0}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
 interface BatchQueueItem {
   id: string;
   file: File;
@@ -92,7 +98,7 @@ interface BatchQueueItem {
   customCreditDays: string;
   dueDate: string;
   currency: string;
-  items: InvoiceLineItem[];
+  items: EditableBatchLineItem[];
   returnedItems?: InvoiceLineItem[];
   returnsTotal?: number;
   taxAmount: string;
@@ -459,7 +465,8 @@ export function BatchUploadModal({
                   ? `${parsedTerms.customDays} Days`
                   : ''
                 : parsedTerms.selectedTerm;
-            const mappedItems: InvoiceLineItem[] = extracted.items.map((it) => ({
+            const mappedItems: EditableBatchLineItem[] = extracted.items.map((it, idx) => ({
+              _uid: makeBatchLineItemUid(idx),
               ...(it.itemCode ? { itemCode: it.itemCode } : {}),
               nameEn: it.nameEn,
               nameZh: it.nameZh || it.nameEn,
@@ -1807,14 +1814,15 @@ export function BatchUploadModal({
                           updateSelectedItem((it) => ({
                             ...it,
                             items: [
-                              ...it.items,
                               {
+                                _uid: makeBatchLineItemUid(),
                                 nameEn: '',
                                 nameZh: '',
                                 quantity: 1,
                                 unitPrice: 0,
                                 totalPrice: 0,
                               },
+                              ...it.items,
                             ],
                           }))
                         }
@@ -1829,7 +1837,7 @@ export function BatchUploadModal({
                   <div className="space-y-2">
                     {selectedItem.items.map((line, lineIdx) => (
                       <div
-                        key={lineIdx}
+                        key={line._uid || `batch-item-${lineIdx}`}
                         className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2"
                       >
                         <input

@@ -35,6 +35,12 @@ import {
   type PreSavePriceCheckResult,
 } from '../utils/priceCheck';
 
+type EditableLineItem = InvoiceLineItem & { _uid?: string };
+
+function makeEditLineItemUid(suffix?: number): string {
+  return `item-${Date.now()}-${suffix ?? 0}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
 interface InvoiceEditModalProps {
   invoice: InvoiceRecord | null;
   allInvoices?: InvoiceRecord[];
@@ -63,7 +69,7 @@ export function InvoiceEditModal({
   const [date, setDate] = useState('');
   const [status, setStatus] = useState<'paid' | 'due' | 'overdue'>('due');
   const [paymentConfirmationNumber, setPaymentConfirmationNumber] = useState('');
-  const [items, setItems] = useState<InvoiceLineItem[]>([]);
+  const [items, setItems] = useState<EditableLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
   const [total, setTotal] = useState('0');
   const [creditTerms, setCreditTerms] = useState('');
@@ -189,8 +195,9 @@ export function InvoiceEditModal({
       normalizePaymentRef(invoice.paymentConfirmationNumber) || '',
     );
     setItems(
-      invoice.items.map((it) => ({
+      invoice.items.map((it, idx) => ({
         ...it,
+        _uid: makeEditLineItemUid(idx),
       })),
     );
     originalLineTotalsRef.current = invoice.items.map(
@@ -339,14 +346,38 @@ export function InvoiceEditModal({
   };
 
   const handleAddItem = () => {
-    const next: InvoiceLineItem[] = [
-      ...items,
-      { nameEn: '', nameZh: '', quantity: 1, unitPrice: 0, totalPrice: 0 },
-    ];
-    setItems(next);
+    const newItem: EditableLineItem = {
+      _uid: makeEditLineItemUid(),
+      nameEn: '',
+      nameZh: '',
+      quantity: 1,
+      unitPrice: 0,
+      totalPrice: 0,
+    };
+    originalLineTotalsRef.current = [0, ...originalLineTotalsRef.current];
+    setSplitQtyDrafts((prev) => {
+      const shifted: Record<number, string> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        shifted[Number(k) + 1] = v;
+      });
+      return shifted;
+    });
+    setItems((prev) => [newItem, ...prev]);
   };
 
   const handleRemoveItem = (idx: number) => {
+    originalLineTotalsRef.current = originalLineTotalsRef.current.filter(
+      (_, i) => i !== idx,
+    );
+    setSplitQtyDrafts((prev) => {
+      const shifted: Record<number, string> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        const n = Number(k);
+        if (n < idx) shifted[n] = v;
+        else if (n > idx) shifted[n - 1] = v;
+      });
+      return shifted;
+    });
     const next = items.filter((_, i) => i !== idx);
     setItems(next);
     recalculateTotals(next);
@@ -1000,7 +1031,7 @@ export function InvoiceEditModal({
 
                     return (
                       <div
-                        key={idx}
+                        key={it._uid || `edit-item-${idx}`}
                         className={`rounded-lg border p-2 ${
                           hasRowWarning
                             ? 'border-amber-200 bg-amber-50/70'
