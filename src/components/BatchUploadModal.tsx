@@ -40,10 +40,10 @@ import {
   type SupplierProfileRecord,
 } from '../services/portalService';
 import {
-  findMatchingSavedSupplier,
   formatTodayLocalISO,
   parseInvoiceDateToISO,
 } from '@bim/ledger-core';
+import { SupplierCombobox } from './SupplierCombobox';
 import {
   evaluatePreSavePriceChecks,
   type PreSavePriceCheckResult,
@@ -250,9 +250,16 @@ export function BatchUploadModal({
     supplier: string;
     result: PreSavePriceCheckResult;
   } | null>(null);
-  const [keepAsNewByItemId, setKeepAsNewByItemId] = useState<Record<string, boolean>>({});
   const [rotatingItemId, setRotatingItemId] = useState<string | null>(null);
   const [rotatedAfterScanById, setRotatedAfterScanById] = useState<Record<string, boolean>>({});
+
+  const savedSupplierPool = useMemo(
+    () => [
+      ...existingSuppliers.map((s) => s.name),
+      ...allInvoices.map((inv) => inv.supplier),
+    ],
+    [existingSuppliers, allInvoices],
+  );
 
   const addFilesInputRef = useRef<HTMLInputElement | null>(null);
   const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1699,82 +1706,20 @@ export function BatchUploadModal({
                     <label className="block text-xs font-semibold text-[#475569]">
                       {l.editSupplierLabel} *
                     </label>
-                    <input
-                      type="text"
-                      disabled={selectedItem.status === 'saved'}
+                    <SupplierCombobox
                       value={selectedItem.supplier}
-                      onChange={(e) => {
-                        setKeepAsNewByItemId((prev) => ({ ...prev, [selectedItem.id]: false }));
-                        updateSelectedItem((it) => ({ ...it, supplier: e.target.value }));
+                      disabled={selectedItem.status === 'saved'}
+                      onChange={(nextVal) => {
+                        updateSelectedItem((it) => ({ ...it, supplier: nextVal }));
                       }}
-                      className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:outline-none disabled:bg-slate-50"
+                      suppliers={savedSupplierPool}
+                      lang={lang}
+                      ariaLabel={l.editSupplierLabel}
+                      wrapperClassName={`mt-1 flex h-[38px] w-full items-center rounded-xl border border-[#CBD5E1] transition focus-within:border-[#3B6E9C] ${
+                        selectedItem.status === 'saved' ? 'bg-slate-50' : 'bg-white'
+                      }`}
+                      inputClassName="h-full min-w-0 flex-1 bg-transparent pl-3 pr-1 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none disabled:cursor-not-allowed"
                     />
-                    {selectedItem.status !== 'saved' && (() => {
-                      const pool = Array.from(
-                        new Set([
-                          ...existingSuppliers.map((s) => s.name),
-                          ...allInvoices.map((inv) => inv.supplier),
-                        ]),
-                      ).filter(Boolean);
-                      const matchRes = findMatchingSavedSupplier(selectedItem.supplier, pool);
-                      if (
-                        !selectedItem.supplier.trim() ||
-                        matchRes.exactMatch ||
-                        keepAsNewByItemId[selectedItem.id] ||
-                        matchRes.allSortedSuppliers.length === 0
-                      ) {
-                        return null;
-                      }
-                      return (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          {matchRes.fuzzyMatch && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setKeepAsNewByItemId((prev) => ({ ...prev, [selectedItem.id]: false }));
-                                updateSelectedItem((it) => ({ ...it, supplier: matchRes.fuzzyMatch! }));
-                              }}
-                              className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
-                            >
-                              {lang === 'zh'
-                                ? `使用已存供应商: ${matchRes.fuzzyMatch}`
-                                : `Use saved supplier: ${matchRes.fuzzyMatch}`}
-                            </button>
-                          )}
-                          <select
-                            aria-label="Choose from saved suppliers"
-                            value=""
-                            onChange={(e) => {
-                              if (e.target.value) {
-                                setKeepAsNewByItemId((prev) => ({ ...prev, [selectedItem.id]: false }));
-                                updateSelectedItem((it) => ({ ...it, supplier: e.target.value }));
-                              }
-                            }}
-                            className="rounded-full border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-[#334155] focus:border-[#3B6E9C] focus:outline-none cursor-pointer"
-                          >
-                            <option value="">
-                              {lang === 'zh'
-                                ? '选择已存供应商...'
-                                : 'Choose from saved suppliers...'}
-                            </option>
-                            {matchRes.allSortedSuppliers.map((supName) => (
-                              <option key={supName} value={supName}>
-                                {supName}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setKeepAsNewByItemId((prev) => ({ ...prev, [selectedItem.id]: true }))
-                            }
-                            className="px-1.5 py-0.5 text-[11px] font-medium text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-                          >
-                            {lang === 'zh' ? '保留为新供应商' : 'Keep as new'}
-                          </button>
-                        </div>
-                      );
-                    })()}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#475569]">
