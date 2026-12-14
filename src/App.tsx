@@ -1298,11 +1298,9 @@ export function App() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4"
           role="dialog"
           aria-modal="true"
-          onClick={() => setSupportModalOpen(false)}
         >
           <div
             className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
               <h3 className="text-lg font-bold text-[#0F172A]">

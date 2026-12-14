@@ -77,7 +77,20 @@ export function SupplierEditModal({
   useEffect(() => {
     if (!supplier) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) onClose();
+      if (e.key !== 'Escape' || saving || e.defaultPrevented) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'SELECT' || activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+        return;
+      }
+      const isClean =
+        name === (supplier.name || '') &&
+        category === (supplier.category || '') &&
+        phone === (supplier.phone || '') &&
+        whatsapp === (supplier.whatsapp || '') &&
+        notes === (supplier.notes || '');
+      if (isClean) {
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -161,13 +174,9 @@ export function SupplierEditModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="supplier-edit-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
-      }}
     >
       <div
         className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">
           <h3

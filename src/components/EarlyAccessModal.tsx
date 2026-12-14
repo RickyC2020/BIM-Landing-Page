@@ -249,7 +249,11 @@ export function EarlyAccessModal({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || isSubmitting) return;
+      if (e.key !== 'Escape' || isSubmitting || e.defaultPrevented) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'SELECT' || activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+        return;
+      }
       if (registrationComplete) {
         setErrorMsg('');
         setEmailAlreadyInUse(false);
@@ -503,15 +507,6 @@ export function EarlyAccessModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !isSubmitting) {
-          if (registrationComplete) {
-            handleContinueToPortal();
-          } else {
-            handleResetAndClose();
-          }
-        }
-      }}
     >
       <div
         className="relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all duration-300"

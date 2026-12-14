@@ -500,12 +500,22 @@ export function InvoiceUploadModal({
       return;
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || saving) return;
+      if (e.key !== 'Escape' || saving || e.defaultPrevented) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'SELECT' || activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+        return;
+      }
       if (duplicateMatch) {
         setDuplicateMatch(null);
         return;
       }
-      onClose();
+      const hasEdits =
+        Boolean(supplier.trim()) ||
+        Boolean(invoiceNumber.trim()) ||
+        items.length > 0;
+      if (!hasEdits) {
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -779,13 +789,9 @@ export function InvoiceUploadModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="upload-invoice-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
-      }}
     >
       <div
         className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">
           <div className="min-w-0 flex-1">
@@ -1632,14 +1638,9 @@ export function InvoiceUploadModal({
           className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/65 p-4"
           role="alertdialog"
           aria-modal="true"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (e.target === e.currentTarget && !saving) setDuplicateMatch(null);
-          }}
         >
           <div
             className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
@@ -1682,16 +1683,9 @@ export function InvoiceUploadModal({
           className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/65 p-4"
           role="alertdialog"
           aria-modal="true"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (e.target === e.currentTarget && !saving) {
-              setPriceCheckPrompt(null);
-            }
-          }}
         >
           <div
             className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="shrink-0 border-b border-[#F1F5F9] px-6 pt-5 pb-4">
               <div className="flex items-start justify-between gap-3">

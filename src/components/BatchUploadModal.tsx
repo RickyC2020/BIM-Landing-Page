@@ -1097,13 +1097,9 @@ export function BatchUploadModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="batch-upload-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !isSavingAll) onClose();
-      }}
     >
       <div
         className="relative flex max-h-[90dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">

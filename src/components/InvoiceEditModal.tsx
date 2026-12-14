@@ -232,12 +232,21 @@ export function InvoiceEditModal({
   useEffect(() => {
     if (!invoice) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || saving) return;
+      if (e.key !== 'Escape' || saving || e.defaultPrevented) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'SELECT' || activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+        return;
+      }
       if (duplicateMatch) {
         setDuplicateMatch(null);
         return;
       }
-      onClose();
+      const isClean =
+        supplier === (invoice.supplier || '') &&
+        invoiceNumber === (invoice.invoiceNumber === '—' ? '' : invoice.invoiceNumber || '');
+      if (isClean) {
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -640,15 +649,11 @@ export function InvoiceEditModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-invoice-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
-      }}
     >
       <div
         className={`relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-[max-width,opacity] ${
           showScanPane ? 'max-w-6xl' : 'max-w-3xl'
         }`}
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:px-6 sm:py-4">
           <div className="min-w-0 flex-1">
@@ -1361,14 +1366,9 @@ export function InvoiceEditModal({
           className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/65 p-4"
           role="alertdialog"
           aria-modal="true"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (e.target === e.currentTarget && !saving) setDuplicateMatch(null);
-          }}
         >
           <div
             className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">

@@ -1145,7 +1145,11 @@ export function AdminDashboard({
     if (!hasAdminModal) return;
 
     const handleModalEscape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'SELECT' || activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+        return;
+      }
       if (deleteAccountModalOpen) {
         if (!deletingAccount) setDeleteAccountModalOpen(false);
         return;
@@ -3370,13 +3374,9 @@ export function AdminDashboard({
           role="dialog"
           aria-modal="true"
           aria-labelledby="profile-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onCloseProfileModal();
-          }}
         >
           <div
             className="relative flex max-h-[88dvh] sm:max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="shrink-0 border-b border-[#E2E8F0] bg-white px-4 py-3 sm:px-6 sm:py-4">
               <div className="flex items-start justify-between gap-3">
@@ -4013,15 +4013,9 @@ export function AdminDashboard({
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-account-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !deletingAccount) {
-              setDeleteAccountModalOpen(false);
-            }
-          }}
         >
           <div
             className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-rose-200 bg-white p-4 sm:p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -4140,15 +4134,9 @@ export function AdminDashboard({
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-revoke-code-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !isUpdatingStaffCodes) {
-              setConfirmRevokeCode(null);
-            }
-          }}
         >
           <div
             className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -4229,15 +4217,9 @@ export function AdminDashboard({
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !savingConfirmPaid) {
-              setConfirmPaidInvoice(null);
-            }
-          }}
         >
           <div
             className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -4338,15 +4320,9 @@ export function AdminDashboard({
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !savingStatusModal) {
-              setStatusModalInvoice(null);
-            }
-          }}
         >
           <div
             className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -4469,13 +4445,9 @@ export function AdminDashboard({
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
-          onClick={() => {
-            if (!deletingInvoiceSaving) setDeletingInvoice(null);
-          }}
         >
           <div
             className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>

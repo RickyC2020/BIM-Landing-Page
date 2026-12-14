@@ -2748,16 +2748,12 @@ export function SuppliersTab({
         createPortal(
           <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
-            onClick={() => {
-              if (!deletingSupplierKey) setPendingDeleteSupplier(null);
-            }}
           >
             <div
               role="dialog"
               aria-modal="true"
               aria-labelledby="delete-supplier-modal-title"
               className="w-full max-w-md overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
             >
               {(() => {
                 const sup = pendingDeleteSupplier;
@@ -2881,16 +2877,12 @@ export function SuppliersTab({
         createPortal(
           <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
-            onClick={() => {
-              if (!mergingSaving) setMergingSupplier(null);
-            }}
           >
             <div
               role="dialog"
               aria-modal="true"
               aria-labelledby="merge-supplier-modal-title"
               className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
             >
               <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4">
                 <div className="min-w-0">
