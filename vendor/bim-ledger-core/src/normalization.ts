@@ -1,9 +1,14 @@
 import {
   isPromotionalText,
   parseFuzzyNumber,
+  sanitizeExtractionValidation,
 } from './documentAiPipeline';
 import { LEDGER_RULES } from './rules';
-import type { LedgerInvoiceRecord, LedgerLineItem } from './types';
+import type {
+  ExtractionValidation,
+  LedgerInvoiceRecord,
+  LedgerLineItem,
+} from './types';
 
 const SKU_PLACEHOLDER_VALUES = new Set([
   'n/a',
@@ -350,6 +355,8 @@ export function normalizeLedgerReceipt(
       : '';
 
   const deletedFlag = Boolean(data.isDeleted ?? data.deleted);
+  const extractionValidation: ExtractionValidation | undefined =
+    sanitizeExtractionValidation(data.extractionValidation);
 
   return {
     id: resolvedId,
@@ -385,6 +392,7 @@ export function normalizeLedgerReceipt(
     ...(data.dismissedAlerts && typeof data.dismissedAlerts === 'object'
       ? { dismissedAlerts: data.dismissedAlerts as Record<string, Record<string, boolean>> }
       : {}),
+    ...(extractionValidation ? { extractionValidation } : {}),
     items,
   };
 }

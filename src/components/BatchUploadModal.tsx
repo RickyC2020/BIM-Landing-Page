@@ -44,6 +44,9 @@ import {
   formatTodayLocalISO,
   parseInvoiceDateToISO,
   reconcileDualQuantityColumn,
+  validateInvoiceExtraction,
+  type ExtractedFieldConfidences,
+  type ExtractionValidation,
 } from '@bim/ledger-core';
 import { SupplierCombobox } from './SupplierCombobox';
 import {
@@ -111,6 +114,9 @@ interface BatchQueueItem {
   hasPriceSpike: boolean;
   priceSpikePercent: number;
   hasDiscrepancy: boolean;
+  fieldConfidences?: ExtractedFieldConfidences;
+  clearedValidationFields?: string[];
+  extractionValidation?: ExtractionValidation;
 }
 
 const PRESET_CREDIT_TERMS = [
@@ -532,6 +538,13 @@ export function BatchUploadModal({
                   creditNoteAmount: '0.00',
                   grossTotal: ocrTotal,
                   total: ocrTotal.toFixed(2),
+                  ...(extracted.fieldConfidences
+                    ? { fieldConfidences: extracted.fieldConfidences }
+                    : {}),
+                  clearedValidationFields: [],
+                  ...(extracted.extractionValidation
+                    ? { extractionValidation: extracted.extractionValidation }
+                    : {}),
                 };
                 const flags = evaluateItemFlags(updated, prior);
                 return {
@@ -540,7 +553,8 @@ export function BatchUploadModal({
                   hasDiscrepancy:
                     flags.hasDiscrepancy ||
                     Boolean(extracted.needsTotalReview) ||
-                    Boolean(extracted.needsDateReview),
+                    Boolean(extracted.needsDateReview) ||
+                    Boolean(extracted.extractionValidation?.needsReview),
                 };
               });
             });
@@ -1043,6 +1057,26 @@ export function BatchUploadModal({
               : {}),
             taxAmount: parsedTax,
             originalTotal: effectiveOriginalTotal,
+            extractionValidation: validateInvoiceExtraction(
+              {
+                companyName: cleanSupplier,
+                invoiceNumber: cleanInvoiceNo,
+                invoiceDate: cleanDate,
+                dueDate: computedDueDate,
+                creditTerms: normalizedTerms,
+                currency: item.currency.trim().toUpperCase() || defaultCurrency || 'JMD',
+                items: cleanItems,
+                returnsTotal: Number(item.returnsTotal) || 0,
+                taxAmount: parsedTax,
+                creditNoteAmount: parsedCreditNote,
+                originalTotal: effectiveOriginalTotal,
+                total: parsedNetTotal,
+                ...(item.fieldConfidences
+                  ? { fieldConfidences: item.fieldConfidences }
+                  : {}),
+              },
+              { clearedFields: item.clearedValidationFields || [] },
+            ),
             creditNoteAmount: parsedCreditNote,
             total: parsedNetTotal,
             scannedByActor: 'Admin',
@@ -1722,6 +1756,40 @@ export function BatchUploadModal({
                 );
               }
 
+              const selectedValidation = validateInvoiceExtraction(
+                {
+                  companyName: selectedItem.supplier,
+                  invoiceNumber: selectedItem.invoiceNumber,
+                  invoiceDate: selectedItem.date,
+                  dueDate: selectedItem.dueDate,
+                  creditTerms: selectedItem.creditTerms,
+                  currency: selectedItem.currency,
+                  items: selectedItem.items,
+                  returnsTotal: Number(selectedItem.returnsTotal) || 0,
+                  taxAmount: Number(selectedItem.taxAmount) || 0,
+                  creditNoteAmount: Number(selectedItem.creditNoteAmount) || 0,
+                  originalTotal: selectedItem.grossTotal,
+                  total: Number(selectedItem.total) || 0,
+                  ...(selectedItem.fieldConfidences
+                    ? { fieldConfidences: selectedItem.fieldConfidences }
+                    : {}),
+                },
+                { clearedFields: selectedItem.clearedValidationFields || [] },
+              );
+              const batchReasonByField = new Map<string, string>();
+              for (const r of selectedValidation.reasons) {
+                if (r.field && !batchReasonByField.has(r.field)) {
+                  batchReasonByField.set(r.field, r.message);
+                }
+              }
+              const withCleared = (
+                it: BatchQueueItem,
+                fieldKey: string,
+              ): string[] => {
+                const prev = it.clearedValidationFields || [];
+                return prev.includes(fieldKey) ? prev : [...prev, fieldKey];
+              };
+
               return (
                 <div className="space-y-4">
                   {fullWidthPreview}
@@ -1736,16 +1804,32 @@ export function BatchUploadModal({
                       value={selectedItem.supplier}
                       disabled={selectedItem.status === 'saved'}
                       onChange={(nextVal) => {
-                        updateSelectedItem((it) => ({ ...it, supplier: nextVal }));
+                        updateSelectedItem((it) => ({
+                          ...it,
+                          supplier: nextVal,
+                          clearedValidationFields: withCleared(
+                            it,
+                            'merchant_details/merchant_name',
+                          ),
+                        }));
                       }}
                       suppliers={savedSupplierPool}
                       lang={lang}
                       ariaLabel={l.editSupplierLabel}
-                      wrapperClassName={`mt-1 flex h-[38px] w-full items-center rounded-xl border border-[#CBD5E1] transition focus-within:border-[#3B6E9C] ${
+                      wrapperClassName={`mt-1 flex h-[38px] w-full items-center rounded-xl border transition focus-within:border-[#3B6E9C] ${
+                        batchReasonByField.has('merchant_details/merchant_name')
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-[#CBD5E1]'
+                      } ${
                         selectedItem.status === 'saved' ? 'bg-slate-50' : 'bg-white'
                       }`}
                       inputClassName="h-full min-w-0 flex-1 bg-transparent pl-3 pr-1 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none disabled:cursor-not-allowed"
                     />
+                    {batchReasonByField.get('merchant_details/merchant_name') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {batchReasonByField.get('merchant_details/merchant_name')}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#475569]">
@@ -1759,10 +1843,23 @@ export function BatchUploadModal({
                         updateSelectedItem((it) => ({
                           ...it,
                           invoiceNumber: e.target.value,
+                          clearedValidationFields: withCleared(
+                            it,
+                            'invoice_details/invoice_number',
+                          ),
                         }))
                       }
-                      className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:outline-none disabled:bg-slate-50"
+                      className={`mt-1 w-full rounded-xl border px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:outline-none disabled:bg-slate-50 ${
+                        batchReasonByField.has('invoice_details/invoice_number')
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-[#CBD5E1]'
+                      }`}
                     />
+                    {batchReasonByField.get('invoice_details/invoice_number') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {batchReasonByField.get('invoice_details/invoice_number')}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#475569]">
@@ -1777,14 +1874,27 @@ export function BatchUploadModal({
                         updateSelectedItem((it) => ({
                           ...it,
                           date: nextDate,
+                          clearedValidationFields: withCleared(
+                            it,
+                            'invoice_details/invoice_date',
+                          ),
                           dueDate: computeAutoDueDate(
                             nextDate,
                             getEffectiveCreditTerms(it),
                           ),
                         }));
                       }}
-                      className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:outline-none disabled:bg-slate-50"
+                      className={`mt-1 w-full rounded-xl border px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:outline-none disabled:bg-slate-50 ${
+                        batchReasonByField.has('invoice_details/invoice_date')
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-[#CBD5E1]'
+                      }`}
                     />
+                    {batchReasonByField.get('invoice_details/invoice_date') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {batchReasonByField.get('invoice_details/invoice_date')}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#475569]">
@@ -1796,7 +1906,14 @@ export function BatchUploadModal({
                       onChange={(e) => {
                         const nextTerm = e.target.value;
                         updateSelectedItem((it) => {
-                          const updated = { ...it, creditTerms: nextTerm };
+                          const updated = {
+                            ...it,
+                            creditTerms: nextTerm,
+                            clearedValidationFields: withCleared(
+                              it,
+                              'invoice_details/terms',
+                            ),
+                          };
                           return {
                             ...updated,
                             dueDate: computeAutoDueDate(
@@ -1806,7 +1923,11 @@ export function BatchUploadModal({
                           };
                         });
                       }}
-                      className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:outline-none disabled:bg-slate-50"
+                      className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:outline-none disabled:bg-slate-50 ${
+                        batchReasonByField.has('invoice_details/terms')
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-[#CBD5E1] bg-white'
+                      }`}
                     >
                       {PRESET_CREDIT_TERMS.map((term) => (
                         <option key={term} value={term}>
@@ -1965,11 +2086,24 @@ export function BatchUploadModal({
                             taxAmount: nextTax,
                             grossTotal: nextGross,
                             total: Math.max(0, nextGross - parsedCredit).toFixed(2),
+                            clearedValidationFields: withCleared(
+                              it,
+                              'totals/total_gct',
+                            ),
                           };
                         });
                       }}
-                      className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2 font-mono text-sm text-[#0F172A]"
+                      className={`mt-1 w-full rounded-xl border px-3 py-2 font-mono text-sm text-[#0F172A] ${
+                        batchReasonByField.has('totals/total_gct')
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-[#CBD5E1]'
+                      }`}
                     />
+                    {batchReasonByField.get('totals/total_gct') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {batchReasonByField.get('totals/total_gct')}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#475569]">
@@ -2007,10 +2141,23 @@ export function BatchUploadModal({
                         updateSelectedItem((it) => ({
                           ...it,
                           total: e.target.value,
+                          clearedValidationFields: withCleared(
+                            it,
+                            'totals/invoice_total',
+                          ),
                         }))
                       }
-                      className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2 font-mono text-sm font-extrabold text-[#0F172A]"
+                      className={`mt-1 w-full rounded-xl border px-3 py-2 font-mono text-sm font-extrabold text-[#0F172A] ${
+                        batchReasonByField.has('totals/invoice_total')
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-[#CBD5E1]'
+                      }`}
                     />
+                    {batchReasonByField.get('totals/invoice_total') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {batchReasonByField.get('totals/invoice_total')}
+                      </p>
+                    )}
                   </div>
                 </div>
 

@@ -49,6 +49,7 @@ import {
   dismissDuplicateInvoiceFlag,
   dismissInvoicePriceAlert,
   downloadPdfStatement,
+  markInvoiceExtractionReviewed,
   exportInvoicesCsv,
   exportQuickBooksCsv,
   fetchAllStoreReceiptsForAlerts,
@@ -1664,6 +1665,47 @@ export function AdminDashboard({
       setDeletingInvoiceSaving(false);
     }
   };
+
+  const handleMarkInvoiceReviewed = useCallback(
+    async (inv: InvoiceRecord) => {
+      setLedgerError(null);
+      const reviewedAt = new Date().toISOString();
+      const optimisticValidation = {
+        ...(inv.extractionValidation || { reasons: [], flaggedFields: [] }),
+        needsReview: false,
+        reviewedAt,
+      };
+      const patch = { extractionValidation: optimisticValidation };
+      setOlderInvoices((prev) =>
+        prev.map((item) => (item.id === inv.id ? { ...item, ...patch } : item)),
+      );
+      setAllAlertInvoices((prev) =>
+        prev.map((item) => (item.id === inv.id ? { ...item, ...patch } : item)),
+      );
+      setOpenUnpaidInvoices((prev) =>
+        prev.map((item) => (item.id === inv.id ? { ...item, ...patch } : item)),
+      );
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              invoices: prev.invoices.map((item) =>
+                item.id === inv.id ? { ...item, ...patch } : item,
+              ),
+            }
+          : prev,
+      );
+      setSelectedInvoice((prev) =>
+        prev?.id === inv.id ? { ...prev, ...patch } : prev,
+      );
+      try {
+        await markInvoiceExtractionReviewed(inv);
+      } catch {
+        setLedgerError(l.statusUpdateError);
+      }
+    },
+    [l.statusUpdateError],
+  );
 
   const handleDismissDuplicate = useCallback(
     async (inv: InvoiceRecord) => {
@@ -4522,6 +4564,7 @@ export function AdminDashboard({
             selectedInvoice && duplicateInvoiceIds.has(selectedInvoice.id),
           )}
           onDismissDuplicate={handleDismissDuplicate}
+          onMarkReviewed={handleMarkInvoiceReviewed}
           onClose={() => setSelectedInvoice(null)}
         />
 

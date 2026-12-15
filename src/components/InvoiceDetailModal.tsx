@@ -38,6 +38,7 @@ interface InvoiceDetailModalProps {
   usdRates?: Record<string, number>;
   isDuplicate?: boolean;
   onDismissDuplicate?: (invoice: InvoiceRecord) => void;
+  onMarkReviewed?: (invoice: InvoiceRecord) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -142,8 +143,10 @@ export function InvoiceDetailModal({
   usdRates = DEFAULT_USD_RATES,
   isDuplicate = false,
   onDismissDuplicate,
+  onMarkReviewed,
   onClose,
 }: InvoiceDetailModalProps) {
+  const [markingReviewed, setMarkingReviewed] = useState(false);
   const {
     imageUrl,
     hasStoredImage,
@@ -388,6 +391,11 @@ export function InvoiceDetailModal({
                     </button>
                   )}
                 </>
+              )}
+              {invoice.extractionValidation?.needsReview === true && (
+                <span className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
+                  {lang === 'zh' ? '待核对' : 'Needs Review'}
+                </span>
               )}
             </div>
             <p className="mt-0.5 truncate font-mono text-xs text-[#64748B]">
@@ -634,6 +642,55 @@ export function InvoiceDetailModal({
           {/* Right Pane: Extracted Details & Line Items */}
           <div className="flex flex-col justify-between p-5 lg:col-span-6">
             <div>
+              {invoice.extractionValidation?.needsReview === true && (
+                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-amber-900">
+                        {lang === 'zh'
+                          ? '待核对 — 检测到以下 OCR 置信度或金额异常'
+                          : 'Needs Review — Verify flagged extraction fields'}
+                      </p>
+                      {invoice.extractionValidation.reasons.length > 0 && (
+                        <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11.5px] text-amber-900/90">
+                          {invoice.extractionValidation.reasons.map((reason, rIdx) => (
+                            <li key={`${reason.code}-${reason.field || rIdx}`}>
+                              {reason.message}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    {onMarkReviewed && (
+                      <button
+                        type="button"
+                        disabled={markingReviewed}
+                        onClick={async () => {
+                          if (markingReviewed) return;
+                          setMarkingReviewed(true);
+                          try {
+                            await onMarkReviewed(invoice);
+                          } finally {
+                            setMarkingReviewed(false);
+                          }
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 shadow-xs transition hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {markingReviewed
+                            ? lang === 'zh'
+                              ? '保存中…'
+                              : 'Saving…'
+                            : lang === 'zh'
+                              ? '标记为已核对'
+                              : 'Mark Reviewed'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               <h4 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
                 {c.detailsTitle}
               </h4>

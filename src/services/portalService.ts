@@ -17,6 +17,8 @@ import {
   getDuplicateInvoiceIds as coreGetDuplicateInvoiceIds,
   normalizeLedgerLineItem,
   normalizeLedgerReceipt,
+  sanitizeExtractionValidation,
+  type ExtractionValidation,
 } from '@bim/ledger-core';
 import {
   extractPackSizeToken,
@@ -146,6 +148,7 @@ export interface InvoiceRecord {
   mergedFromSupplierId?: string | null;
   mergedFromSupplierName?: string | null;
   mergedFromSupplierKey?: string | null;
+  extractionValidation?: ExtractionValidation;
   _docPaths?: string[];
   items: InvoiceLineItem[];
 }
@@ -912,6 +915,9 @@ function hydrateSummaryReceiptRecord(
       mergedFromSupplierKey: data.mergedFromSupplierKey
         ? String(data.mergedFromSupplierKey).trim()
         : null,
+      ...(core.extractionValidation
+        ? { extractionValidation: core.extractionValidation }
+        : {}),
       items,
     },
   };
@@ -5155,6 +5161,7 @@ export interface UpdateInvoicePayload {
   dueDate?: string | null;
   markupPercent?: number | null;
   defaultMinMarkupPercent?: number;
+  extractionValidation?: ExtractionValidation;
 }
 
 export interface CreateInvoicePayload extends UpdateInvoicePayload {
@@ -5244,6 +5251,16 @@ export async function createInvoiceRecord(
       ? String(payload.duplicatedFromInvoiceId || '').trim() || null
       : null;
 
+  const sanitizedValidation = sanitizeExtractionValidation(
+    payload.extractionValidation,
+  );
+  const shouldPersistValidation = Boolean(
+    sanitizedValidation &&
+      (sanitizedValidation.needsReview ||
+        sanitizedValidation.reasons.length > 0 ||
+        sanitizedValidation.reviewedAt),
+  );
+
   const newReceiptDoc = {
     uid: cleanUid,
     userId: cleanUid,
@@ -5289,6 +5306,9 @@ export async function createInvoiceRecord(
     ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
     ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
     isDuplicate: Boolean(payload.isDuplicate),
+    ...(shouldPersistValidation && sanitizedValidation
+      ? { extractionValidation: sanitizedValidation }
+      : {}),
     scannedByRole: 'admin',
     scannedByLabel: payload.scannedByActor || 'Admin',
     scannedAt: nowIso,
@@ -5334,8 +5354,37 @@ export async function createInvoiceRecord(
     postedToQuickBooks: false,
     paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
     isDuplicate: Boolean(payload.isDuplicate),
+    ...(shouldPersistValidation && sanitizedValidation
+      ? { extractionValidation: sanitizedValidation }
+      : {}),
     items: serializedItems,
   };
+}
+
+export async function markInvoiceExtractionReviewed(
+  invoice: InvoiceRecord,
+): Promise<ExtractionValidation> {
+  const reviewedAt = new Date().toISOString();
+  const nextValidation: ExtractionValidation =
+    sanitizeExtractionValidation({
+      ...(invoice.extractionValidation || {}),
+      needsReview: false,
+      reasons: invoice.extractionValidation?.reasons || [],
+      flaggedFields: invoice.extractionValidation?.flaggedFields || [],
+      reviewedAt,
+    }) || {
+      needsReview: false,
+      reasons: [],
+      flaggedFields: [],
+      reviewedAt,
+    };
+
+  const receiptRef = doc(db, 'receipts', invoice.id);
+  await updateDoc(receiptRef, {
+    extractionValidation: nextValidation,
+    updatedAt: serverTimestamp(),
+  });
+  return nextValidation;
 }
 
 export async function uploadInvoiceImageToStorage(
@@ -6576,6 +6625,14 @@ export async function updateInvoiceRecord(
       Number.isFinite(Number(payload.markupPercent))
         ? Math.max(0, Number(payload.markupPercent))
         : deleteField(),
+    ...(payload.extractionValidation
+      ? (() => {
+          const cleanVal = sanitizeExtractionValidation(
+            payload.extractionValidation,
+          );
+          return cleanVal ? { extractionValidation: cleanVal } : {};
+        })()
+      : {}),
     updatedByUid: auth.currentUser?.uid || '',
     actorRole: 'admin',
     updatedAt: serverTimestamp(),

@@ -3,6 +3,10 @@ export type {
   ActiveCheckPriceItemAlert,
   ActivePriceHikeItemAlert,
   ExcludedInterval,
+  ExtractedFieldConfidences,
+  ExtractedLineItemFieldConfidences,
+  ExtractionValidation,
+  ExtractionValidationReason,
   ForecastConfidence,
   ForecastHistoryEntry,
   InvoicePriceAlertSummary,
@@ -62,6 +66,7 @@ export {
   BIM_V1_THRESHOLDS,
   DOCUMENT_AI_DEFAULT_LOCATION,
   DOCUMENT_AI_DEFAULT_PROCESSOR_NAME,
+  FIELD_CONFIDENCE_THRESHOLDS,
   KNOWN_SUPPLIER_SIGNATURES,
   extractHeaderInvoiceDateFromText,
   extractPackMultipliersFromDescription,
@@ -77,6 +82,8 @@ export {
   reconcileDualQuantityColumn,
   resolveDocumentAiProcessorUrl,
   resolveMerchantNameFromHeader,
+  sanitizeExtractionValidation,
+  validateInvoiceExtraction,
 } from './documentAiPipeline';
 export type {
   CasePackMathResult,
@@ -92,4 +99,5 @@ export type {
   NormalizedExtractedInvoice,
   NormalizedExtractedLineItem,
   SupplierSignature,
+  ValidateInvoiceExtractionOptions,
 } from './documentAiPipeline';

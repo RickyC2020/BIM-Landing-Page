@@ -4,6 +4,8 @@ import {
   normalizeExtractedInvoicePayload,
   parseInvoiceDateToISO,
   type DocumentAiValidationDiagnostics,
+  type ExtractedFieldConfidences,
+  type ExtractionValidation,
 } from '@bim/ledger-core';
 import { functions } from '../firebase';
 
@@ -46,6 +48,8 @@ export interface ExtractedInvoiceData {
   reviewFlags?: string[];
   extractionSource?: 'document_ai' | 'gemini_fallback' | 'gemini';
   extractionDiagnostics?: DocumentAiValidationDiagnostics;
+  fieldConfidences?: ExtractedFieldConfidences;
+  extractionValidation?: ExtractionValidation;
 }
 
 export interface PreparedReceiptImage {
@@ -403,6 +407,8 @@ export async function extractInvoiceFromImage(
         salesTotal?: number;
         totalGct?: number;
         subtotal?: number;
+        fieldConfidences?: ExtractedFieldConfidences;
+        extractionValidation?: ExtractionValidation;
       };
     }
   >(functions, 'scanInvoiceWithGemini');
@@ -416,6 +422,8 @@ export async function extractInvoiceFromImage(
       salesTotal?: number;
       totalGct?: number;
       subtotal?: number;
+      fieldConfidences?: ExtractedFieldConfidences;
+      extractionValidation?: ExtractionValidation;
     };
   } | null = null;
   const maxRetries = 2;
@@ -514,6 +522,16 @@ export async function extractInvoiceFromImage(
     metaSubtotal > 0
       ? { subtotal: metaSubtotal }
       : {}),
+    ...(!parsed.fieldConfidences &&
+    json?.bimMeta?.fieldConfidences &&
+    typeof json.bimMeta.fieldConfidences === 'object'
+      ? { fieldConfidences: json.bimMeta.fieldConfidences }
+      : {}),
+    ...(!parsed.extractionValidation &&
+    json?.bimMeta?.extractionValidation &&
+    typeof json.bimMeta.extractionValidation === 'object'
+      ? { extractionValidation: json.bimMeta.extractionValidation }
+      : {}),
   };
   const normalized = normalizeExtractedInvoicePayload(parsedWithMeta, {
     defaultCurrency,
@@ -593,6 +611,12 @@ export async function extractInvoiceFromImage(
       : {}),
     ...(normalized.extractionDiagnostics
       ? { extractionDiagnostics: normalized.extractionDiagnostics }
+      : {}),
+    ...(normalized.fieldConfidences
+      ? { fieldConfidences: normalized.fieldConfidences }
+      : {}),
+    ...(normalized.extractionValidation
+      ? { extractionValidation: normalized.extractionValidation }
       : {}),
   };
 }

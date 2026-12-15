@@ -58,6 +58,41 @@ export interface LedgerInvoiceRecord {
   dismissedAlertKeys?: string[];
   dismissedPriceAlerts?: Record<string, Record<string, boolean>>;
   dismissedAlerts?: Record<string, Record<string, boolean>>;
+  extractionValidation?: ExtractionValidation;
+}
+
+export interface ExtractionValidationReason {
+  code: 'MATH_MISMATCH' | 'LOW_CONFIDENCE' | 'MISSING_TOTALS';
+  message: string;
+  field?: string;
+  lineIndex?: number;
+  expected?: number;
+  actual?: number;
+  confidence?: number;
+  threshold?: number;
+}
+
+export interface ExtractionValidation {
+  needsReview: boolean;
+  reasons: ExtractionValidationReason[];
+  flaggedFields: string[];
+  mathDelta?: number;
+  reviewedAt?: string | null;
+}
+
+export interface ExtractedLineItemFieldConfidences {
+  code?: number;
+  description?: number;
+  uom?: number;
+  quantity?: number;
+  unit_price?: number;
+  total_amount?: number;
+  gct_amount?: number;
+}
+
+export interface ExtractedFieldConfidences {
+  header?: Record<string, number>;
+  lineItems?: ExtractedLineItemFieldConfidences[];
 }
 
 export interface ItemPriceHistoryEntry {

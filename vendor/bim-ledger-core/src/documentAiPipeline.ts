@@ -1,7 +1,32 @@
+import type {
+  ExtractedFieldConfidences,
+  ExtractedLineItemFieldConfidences,
+  ExtractionValidation,
+  ExtractionValidationReason,
+} from './types';
+
 export const DOCUMENT_AI_DEFAULT_PROCESSOR_NAME =
   'projects/supermarket-receipt-bot/locations/us/processors/9fe539733b0da67f';
 
 export const DOCUMENT_AI_DEFAULT_LOCATION = 'us';
+
+export const FIELD_CONFIDENCE_THRESHOLDS: Readonly<Record<string, number>> = {
+  'delivery_details/payment_due_on': 0.91,
+  'invoice_details/invoice_number': 0.75,
+  'totals/total_gct': 0.67,
+  'invoice_details/terms': 0.65,
+  'line_item/description': 0.57,
+  'line_item/quantity': 0.54,
+  'line_item/uom': 0.51,
+  'merchant_details/merchant_name': 0.49,
+  'invoice_details/invoice_date': 0.44,
+  'line_item/code': 0.14,
+  'customer_details/customer_number': 0.08,
+  'line_item/total_amount': 0.0,
+  'line_item/unit_price': 0.0,
+  'totals/invoice_total': 0.0,
+  'totals/subtotal': 0.0,
+} as const;
 
 export const BIM_V1_THRESHOLDS = {
   LINE_GCT_MIN_CONFIDENCE: 0.95,
@@ -211,6 +236,7 @@ export interface DocumentAiValidationDiagnostics {
 
 export interface NormalizedExtractedInvoice {
   companyName: string;
+  accountNumber?: string;
   invoiceNumber: string;
   invoiceDate: string;
   creditTerms: string;
@@ -231,6 +257,8 @@ export interface NormalizedExtractedInvoice {
   reviewFlags?: string[];
   extractionSource?: 'document_ai' | 'gemini_fallback' | 'gemini';
   extractionDiagnostics?: DocumentAiValidationDiagnostics;
+  fieldConfidences?: ExtractedFieldConfidences;
+  extractionValidation?: ExtractionValidation;
 }
 
 export interface CasePackMathResult {
@@ -1544,14 +1572,21 @@ export function processDocumentAiInvoice(
     'invoice_date',
   ]);
   const dueDateEntity = pickBestEntity(allHeaderEntities, [
+    'delivery_details/payment_due_on',
     'invoice_details/due_date',
     'due_date',
   ]);
   const termsEntity = pickBestEntity(allHeaderEntities, [
+    'invoice_details/terms',
     'invoice_details/payment_terms',
     'invoice_details/credit_terms',
     'payment_terms',
     'credit_terms',
+  ]);
+  const customerNumEntity = pickBestEntity(allHeaderEntities, [
+    'customer_details/customer_number',
+    'customer_number',
+    'account_number',
   ]);
   const currencyEntity = pickBestEntity(allHeaderEntities, ['currency']);
 
@@ -1631,6 +1666,7 @@ export function processDocumentAiInvoice(
     totalConfidence: number | null;
     rawGctVal: number | null;
     gctConfidence: number;
+    fieldConfs: ExtractedLineItemFieldConfidences;
     isReturn: boolean;
   }
 
@@ -1678,23 +1714,55 @@ export function processDocumentAiInvoice(
       returnsBounds,
     );
 
+    const lineFieldConfs: ExtractedLineItemFieldConfidences = {};
+    const recordLineConf = (
+      key: keyof ExtractedLineItemFieldConfidences,
+      ent: DocumentAiEntity | undefined,
+      populated: boolean,
+    ) => {
+      if (
+        populated &&
+        ent &&
+        typeof ent.confidence === 'number' &&
+        Number.isFinite(ent.confidence)
+      ) {
+        lineFieldConfs[key] = Number(ent.confidence.toFixed(4));
+      }
+    };
+    const codeText = codeEnt ? getEntityRawText(codeEnt, fullText) : '';
+    const uomText = uomEnt ? getEntityRawText(uomEnt, fullText) : '';
+    const qtyText = qtyEnt ? getEntityRawText(qtyEnt, fullText) : '';
+    const unitText = unitPriceEnt ? getEntityRawText(unitPriceEnt, fullText) : '';
+    const totalText = totalEnt ? getEntityRawText(totalEnt, fullText) : '';
+    const rawUnitVal = getEntityNumericValue(unitPriceEnt, fullText);
+    const rawGctVal = getEntityNumericValue(gctEnt, fullText);
+
+    recordLineConf('code', codeEnt, Boolean(codeText));
+    recordLineConf('description', descEnt, Boolean(description));
+    recordLineConf('uom', uomEnt, Boolean(uomText));
+    recordLineConf('quantity', qtyEnt, rawQtyVal !== null || Boolean(qtyText));
+    recordLineConf('unit_price', unitPriceEnt, rawUnitVal !== null || Boolean(unitText));
+    recordLineConf('total_amount', totalEnt, rawTotalVal !== null || Boolean(totalText));
+    recordLineConf('gct_amount', gctEnt, rawGctVal !== null && rawGctVal > 0);
+
     return {
-      code: codeEnt ? getEntityRawText(codeEnt, fullText) : '',
+      code: codeText,
       description,
-      uom: uomEnt ? getEntityRawText(uomEnt, fullText) : '',
-      rawQtyText: qtyEnt ? getEntityRawText(qtyEnt, fullText) : '',
+      uom: uomText,
+      rawQtyText: qtyText,
       rawQtyVal,
-      rawUnitText: unitPriceEnt ? getEntityRawText(unitPriceEnt, fullText) : '',
-      rawUnitVal: getEntityNumericValue(unitPriceEnt, fullText),
-      rawTotalText: totalEnt ? getEntityRawText(totalEnt, fullText) : '',
+      rawUnitText: unitText,
+      rawUnitVal,
+      rawTotalText: totalText,
       rawTotalVal,
       totalConfidence:
         totalEnt && typeof totalEnt.confidence === 'number'
           ? totalEnt.confidence
           : null,
-      rawGctVal: getEntityNumericValue(gctEnt, fullText),
+      rawGctVal,
       gctConfidence:
         gctEnt && typeof gctEnt.confidence === 'number' ? gctEnt.confidence : 0,
+      fieldConfs: lineFieldConfs,
       isReturn,
     };
   });
@@ -2174,13 +2242,79 @@ export function processDocumentAiInvoice(
   const taxRate =
     totalGct > 0 && subtotal > 0 ? round2((totalGct / subtotal) * 100) : 0;
 
+  const resolvedInvoiceNumber = invoiceNumEntity
+    ? getEntityRawText(invoiceNumEntity, fullText)
+    : '';
+  const resolvedTerms = termsEntity ? getEntityRawText(termsEntity, fullText) : '';
+  const resolvedCustomerNumber = customerNumEntity
+    ? getEntityRawText(customerNumEntity, fullText)
+    : '';
+
+  const headerFieldConfs: Record<string, number> = {};
+  const recordHeaderConf = (
+    key: string,
+    ent: DocumentAiEntity | undefined,
+    populated: boolean,
+  ) => {
+    if (
+      populated &&
+      ent &&
+      typeof ent.confidence === 'number' &&
+      Number.isFinite(ent.confidence)
+    ) {
+      headerFieldConfs[key] = Number(ent.confidence.toFixed(4));
+    }
+  };
+  recordHeaderConf(
+    'merchant_details/merchant_name',
+    merchantEntity,
+    Boolean(merchantResolved.merchantName),
+  );
+  recordHeaderConf(
+    'invoice_details/invoice_number',
+    invoiceNumEntity,
+    Boolean(resolvedInvoiceNumber),
+  );
+  recordHeaderConf(
+    'invoice_details/invoice_date',
+    invoiceDateEntity,
+    Boolean(resolvedInvoiceDate) && dateResolutionSource !== 'fallback_today',
+  );
+  recordHeaderConf(
+    'delivery_details/payment_due_on',
+    dueDateEntity,
+    Boolean(resolvedDueDate),
+  );
+  recordHeaderConf('invoice_details/terms', termsEntity, Boolean(resolvedTerms));
+  recordHeaderConf(
+    'customer_details/customer_number',
+    customerNumEntity,
+    Boolean(resolvedCustomerNumber),
+  );
+  recordHeaderConf('totals/subtotal', subtotalEntity, subtotal > 0);
+  recordHeaderConf('totals/total_gct', totalGctEntity, totalGct > 0);
+  recordHeaderConf('totals/invoice_total', invoiceTotalEntity, invoiceTotal > 0);
+
+  const lineFieldConfList: ExtractedLineItemFieldConfidences[] = rawLines.map(
+    (line) => ({ ...line.fieldConfs }),
+  );
+  const hasAnyLineConf = lineFieldConfList.some((c) => Object.keys(c).length > 0);
+  const fieldConfidences: ExtractedFieldConfidences | undefined =
+    Object.keys(headerFieldConfs).length > 0 || hasAnyLineConf
+      ? {
+          ...(Object.keys(headerFieldConfs).length > 0
+            ? { header: headerFieldConfs }
+            : {}),
+          ...(hasAnyLineConf ? { lineItems: lineFieldConfList } : {}),
+        }
+      : undefined;
+
   const invoice: NormalizedExtractedInvoice = {
     companyName: merchantResolved.merchantName,
-    invoiceNumber: invoiceNumEntity
-      ? getEntityRawText(invoiceNumEntity, fullText)
-      : '',
+    ...(resolvedCustomerNumber ? { accountNumber: resolvedCustomerNumber } : {}),
+    invoiceNumber: resolvedInvoiceNumber,
     invoiceDate: resolvedInvoiceDate,
-    creditTerms: termsEntity ? getEntityRawText(termsEntity, fullText) : '',
+    creditTerms: resolvedTerms,
     dueDate: resolvedDueDate,
     currency,
     ...(subtotal > 0 ? { subtotal } : {}),
@@ -2198,7 +2332,10 @@ export function processDocumentAiInvoice(
     ...(needsDateReview ? { needsDateReview: true } : {}),
     extractionSource: 'document_ai',
     extractionDiagnostics: diagnostics,
+    ...(fieldConfidences ? { fieldConfidences } : {}),
   };
+
+  invoice.extractionValidation = validateInvoiceExtraction(invoice);
 
   return {
     invoice,
@@ -2206,6 +2343,362 @@ export function processDocumentAiInvoice(
     fallbackReasons,
     diagnostics,
   };
+}
+
+const CONFIDENCE_FIELD_LABELS: Readonly<Record<string, string>> = {
+  'delivery_details/payment_due_on': 'Due Date',
+  'totals/total_gct': 'GCT / Tax',
+  'invoice_details/invoice_number': 'Invoice #',
+  'invoice_details/terms': 'Payment Terms',
+  'customer_details/customer_number': 'Account #',
+  'invoice_details/invoice_date': 'Invoice Date',
+  'merchant_details/merchant_name': 'Supplier Name',
+  'totals/invoice_total': 'Invoice Total',
+  'totals/subtotal': 'Subtotal',
+  'line_item/uom': 'UOM',
+  'line_item/total_amount': 'Line Total',
+  'line_item/quantity': 'Quantity',
+  'line_item/code': 'SKU / Code',
+  'line_item/description': 'Description',
+  'line_item/unit_price': 'Unit Price',
+};
+
+function sanitizeValidationReason(
+  raw: Partial<ExtractionValidationReason> | null | undefined,
+): ExtractionValidationReason | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const code = raw.code;
+  if (
+    code !== 'MATH_MISMATCH' &&
+    code !== 'LOW_CONFIDENCE' &&
+    code !== 'MISSING_TOTALS'
+  ) {
+    return null;
+  }
+  const message = String(raw.message || '').trim();
+  if (!message) return null;
+  const out: ExtractionValidationReason = { code, message };
+  if (typeof raw.field === 'string' && raw.field.trim()) {
+    out.field = raw.field.trim();
+  }
+  if (typeof raw.lineIndex === 'number' && Number.isInteger(raw.lineIndex) && raw.lineIndex >= 0) {
+    out.lineIndex = raw.lineIndex;
+  }
+  if (typeof raw.expected === 'number' && Number.isFinite(raw.expected)) {
+    out.expected = round2(raw.expected);
+  }
+  if (typeof raw.actual === 'number' && Number.isFinite(raw.actual)) {
+    out.actual = round2(raw.actual);
+  }
+  if (typeof raw.confidence === 'number' && Number.isFinite(raw.confidence)) {
+    out.confidence = Number(raw.confidence.toFixed(4));
+  }
+  if (typeof raw.threshold === 'number' && Number.isFinite(raw.threshold)) {
+    out.threshold = Number(raw.threshold.toFixed(4));
+  }
+  return out;
+}
+
+/**
+ * Strips any `undefined` properties recursively so ExtractionValidation is always
+ * safe to serialize into Firestore (`addDoc` / `updateDoc`).
+ */
+export function sanitizeExtractionValidation(
+  raw: unknown,
+): ExtractionValidation | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, unknown>;
+  const reasons: ExtractionValidationReason[] = Array.isArray(src.reasons)
+    ? src.reasons
+        .map((r) => sanitizeValidationReason(r as Partial<ExtractionValidationReason>))
+        .filter((r): r is ExtractionValidationReason => r !== null)
+    : [];
+  const flaggedSet = new Set<string>();
+  if (Array.isArray(src.flaggedFields)) {
+    for (const f of src.flaggedFields) {
+      const clean = String(f ?? '').trim();
+      if (clean) flaggedSet.add(clean);
+    }
+  }
+  const reviewedAt =
+    typeof src.reviewedAt === 'string' && src.reviewedAt.trim()
+      ? src.reviewedAt.trim()
+      : src.reviewedAt === null
+        ? null
+        : undefined;
+  const needsReview = reviewedAt ? false : Boolean(src.needsReview);
+  const out: ExtractionValidation = {
+    needsReview,
+    reasons,
+    flaggedFields: Array.from(flaggedSet),
+  };
+  if (typeof src.mathDelta === 'number' && Number.isFinite(src.mathDelta)) {
+    out.mathDelta = round2(src.mathDelta);
+  }
+  if (reviewedAt !== undefined) {
+    out.reviewedAt = reviewedAt;
+  }
+  return out;
+}
+
+export interface ValidateInvoiceExtractionOptions {
+  tolerance?: number;
+  thresholds?: Partial<Record<string, number>>;
+  clearedFields?: string[];
+  ignoreReviewed?: boolean;
+}
+
+/**
+ * Centralized post-extraction invoice validator combining:
+ * 1. Missing totals / empty line items (`MISSING_TOTALS`)
+ * 2. Tax-exclusive & tax-inclusive totals math check (`MATH_MISMATCH`)
+ * 3. Per-field Document AI confidence threshold checks (`LOW_CONFIDENCE`)
+ *
+ * Strictly diagnostic (never triggers Gemini fallback). Always returns a
+ * Firestore-safe object with zero `undefined` properties.
+ */
+export function validateInvoiceExtraction(
+  invoice: Record<string, unknown> | NormalizedExtractedInvoice | null | undefined,
+  options?: ValidateInvoiceExtractionOptions,
+): ExtractionValidation {
+  const src = (invoice && typeof invoice === 'object'
+    ? invoice
+    : {}) as Record<string, unknown>;
+
+  const existingValidation =
+    src.extractionValidation && typeof src.extractionValidation === 'object'
+      ? (src.extractionValidation as Record<string, unknown>)
+      : null;
+  if (
+    !options?.ignoreReviewed &&
+    existingValidation &&
+    typeof existingValidation.reviewedAt === 'string' &&
+    existingValidation.reviewedAt.trim()
+  ) {
+    return (
+      sanitizeExtractionValidation({
+        ...existingValidation,
+        needsReview: false,
+      }) || {
+        needsReview: false,
+        reasons: [],
+        flaggedFields: [],
+        reviewedAt: existingValidation.reviewedAt.trim(),
+      }
+    );
+  }
+
+  const tolerance =
+    typeof options?.tolerance === 'number' &&
+    Number.isFinite(options.tolerance) &&
+    options.tolerance >= 0
+      ? options.tolerance
+      : BIM_V1_THRESHOLDS.MATH_TOLERANCE;
+  const thresholds: Record<string, number> = {
+    ...FIELD_CONFIDENCE_THRESHOLDS,
+    ...((options?.thresholds as Record<string, number> | undefined) || {}),
+  };
+  const clearedSet = new Set(
+    Array.isArray(options?.clearedFields)
+      ? options!.clearedFields.map((f) => String(f || '').trim()).filter(Boolean)
+      : [],
+  );
+
+  const reasons: ExtractionValidationReason[] = [];
+  const flaggedSet = new Set<string>();
+
+  const rawItems = Array.isArray(src.items) ? src.items : [];
+  const activeItems = rawItems.filter(
+    (it) => it && typeof it === 'object' && !(it as Record<string, unknown>).isReturn,
+  ) as Record<string, unknown>[];
+
+  const lineItemsSum = round2(
+    activeItems.reduce((sum, it) => {
+      const val = parseSafeNumber(it.totalPrice ?? it.price, 0);
+      return sum + (val > 0 ? val : 0);
+    }, 0),
+  );
+  const returnsTotal = round2(Math.abs(parseSafeNumber(src.returnsTotal, 0)));
+  const discountAmount = round2(
+    Math.abs(parseSafeNumber(src.discountAmount ?? src.discount, 0)),
+  );
+  const creditNoteAmount = round2(
+    Math.abs(parseSafeNumber(src.creditNoteAmount ?? src.creditAmount, 0)),
+  );
+  const totalGct = round2(
+    Math.max(0, parseSafeNumber(src.taxAmount ?? src.totalGct ?? src.tax, 0)),
+  );
+  const subtotal = round2(Math.max(0, parseSafeNumber(src.subtotal, 0)));
+  const invoiceTotal = round2(
+    Math.max(0, parseSafeNumber(src.total ?? src.invoiceTotal, 0)),
+  );
+  const originalTotal = round2(Math.max(0, parseSafeNumber(src.originalTotal, 0)));
+  const currPrefix =
+    String(src.currency || 'JMD')
+      .trim()
+      .toUpperCase() === 'USD'
+      ? 'US$'
+      : '$';
+
+  // 1. Missing Totals / Empty Line Items
+  if (activeItems.length === 0) {
+    reasons.push({
+      code: 'MISSING_TOTALS',
+      field: 'items',
+      message: 'No line items were extracted from this invoice.',
+    });
+    flaggedSet.add('items');
+  }
+  if (invoiceTotal <= 0) {
+    reasons.push({
+      code: 'MISSING_TOTALS',
+      field: 'totals/invoice_total',
+      actual: invoiceTotal,
+      message: 'Invoice total is missing or zero.',
+    });
+    flaggedSet.add('totals/invoice_total');
+  }
+
+  // 2. Totals Reconciliation (tax-exclusive & tax-inclusive aware)
+  let mathDelta: number | undefined;
+  if (activeItems.length > 0 && invoiceTotal > 0 && lineItemsSum > 0) {
+    const netItemsSum = round2(
+      Math.max(0, lineItemsSum - returnsTotal - discountAmount),
+    );
+    const candidateTargets = [invoiceTotal];
+    if (creditNoteAmount > 0) {
+      candidateTargets.push(round2(invoiceTotal + creditNoteAmount));
+      if (originalTotal > 0) candidateTargets.push(originalTotal);
+    }
+
+    const matchesTarget = (target: number): boolean => {
+      const exclusiveMatch = Math.abs(netItemsSum + totalGct - target) <= tolerance;
+      const inclusiveMatch =
+        Math.abs(netItemsSum - target) <= tolerance ||
+        (returnsTotal === 0 &&
+          discountAmount === 0 &&
+          Math.abs(lineItemsSum - target) <= tolerance);
+      const subtotalGctMatch =
+        subtotal > 0 &&
+        Math.abs(subtotal + totalGct - target) <= tolerance &&
+        (Math.abs(netItemsSum - subtotal) <= tolerance ||
+          Math.abs(lineItemsSum - subtotal) <= tolerance ||
+          Math.abs(lineItemsSum - target) <= tolerance);
+      return exclusiveMatch || inclusiveMatch || subtotalGctMatch;
+    };
+
+    const reconciled = candidateTargets.some(matchesTarget);
+    if (!reconciled) {
+      const expectedExclusive = round2(netItemsSum + totalGct);
+      const expectedInclusive = netItemsSum;
+      const diffExclusive = round2(Math.abs(expectedExclusive - invoiceTotal));
+      const diffInclusive = round2(Math.abs(expectedInclusive - invoiceTotal));
+      const useExclusive =
+        totalGct > 0 &&
+        (diffExclusive <= diffInclusive ||
+          (subtotal > 0 && Math.abs(netItemsSum - subtotal) <= tolerance));
+      const expected = useExclusive ? expectedExclusive : expectedInclusive;
+      mathDelta = round2(Math.abs(expected - invoiceTotal));
+      const fmtVal = (n: number) =>
+        `${currPrefix}${n.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`;
+      const label = useExclusive && totalGct > 0 ? 'Line items + GCT' : 'Line items';
+      reasons.push({
+        code: 'MATH_MISMATCH',
+        field: 'totals/invoice_total',
+        expected,
+        actual: invoiceTotal,
+        message: `${label} (${fmtVal(expected)}) ≠ Total (${fmtVal(invoiceTotal)})`,
+      });
+      flaggedSet.add('totals/invoice_total');
+    }
+  }
+
+  // 3. Per-Field Confidence Checks (gracefully skipped when confidences absent / Gemini fallback)
+  const fieldConfs =
+    src.fieldConfidences && typeof src.fieldConfidences === 'object'
+      ? (src.fieldConfidences as ExtractedFieldConfidences)
+      : null;
+
+  if (fieldConfs && fieldConfs.header && typeof fieldConfs.header === 'object') {
+    for (const [fieldKey, rawConf] of Object.entries(fieldConfs.header)) {
+      if (clearedSet.has(fieldKey)) continue;
+      if (typeof rawConf !== 'number' || !Number.isFinite(rawConf)) continue;
+      const threshold = thresholds[fieldKey];
+      if (typeof threshold !== 'number' || threshold <= 0) continue;
+      if (rawConf < threshold) {
+        const pct = Math.round(rawConf * 100);
+        const label = CONFIDENCE_FIELD_LABELS[fieldKey] || fieldKey;
+        reasons.push({
+          code: 'LOW_CONFIDENCE',
+          field: fieldKey,
+          confidence: Number(rawConf.toFixed(4)),
+          threshold,
+          message: `Low OCR confidence (${pct}%) — verify ${label}`,
+        });
+        flaggedSet.add(fieldKey);
+      }
+    }
+  }
+
+  const lineConfsArray = Array.isArray(fieldConfs?.lineItems)
+    ? fieldConfs!.lineItems
+    : null;
+  for (let idx = 0; idx < activeItems.length; idx += 1) {
+    const item = activeItems[idx];
+    const perLineConfs =
+      (lineConfsArray && lineConfsArray[idx]) ||
+      (item.fieldConfidences && typeof item.fieldConfidences === 'object'
+        ? (item.fieldConfidences as ExtractedLineItemFieldConfidences)
+        : null);
+    if (!perLineConfs || typeof perLineConfs !== 'object') continue;
+
+    for (const [subKey, rawConf] of Object.entries(perLineConfs)) {
+      if (typeof rawConf !== 'number' || !Number.isFinite(rawConf)) continue;
+      const thresholdKey = subKey.startsWith('line_item/')
+        ? subKey
+        : `line_item/${subKey}`;
+      const cleanSub = subKey.startsWith('line_item/')
+        ? subKey.slice('line_item/'.length)
+        : subKey;
+      const fieldId = `line_item[${idx}].${cleanSub}`;
+      if (clearedSet.has(fieldId)) continue;
+
+      // Never flag missing SKU/codes
+      if (cleanSub === 'code') {
+        const codeVal = String(item.itemCode ?? item.sku ?? item.code ?? '').trim();
+        if (!codeVal) continue;
+      }
+
+      const threshold = thresholds[thresholdKey];
+      if (typeof threshold !== 'number' || threshold <= 0) continue;
+      if (rawConf < threshold) {
+        const pct = Math.round(rawConf * 100);
+        const label = CONFIDENCE_FIELD_LABELS[thresholdKey] || cleanSub;
+        reasons.push({
+          code: 'LOW_CONFIDENCE',
+          field: fieldId,
+          lineIndex: idx,
+          confidence: Number(rawConf.toFixed(4)),
+          threshold,
+          message: `Line #${idx + 1} ${label}: Low OCR confidence (${pct}%)`,
+        });
+        flaggedSet.add(fieldId);
+      }
+    }
+  }
+
+  const result: ExtractionValidation = {
+    needsReview: reasons.length > 0,
+    reasons,
+    flaggedFields: Array.from(flaggedSet),
+  };
+  if (mathDelta !== undefined) {
+    result.mathDelta = mathDelta;
+  }
+  return sanitizeExtractionValidation(result) || result;
 }
 
 /**
@@ -2485,8 +2978,17 @@ export function normalizeExtractedInvoicePayload(
   const needsDateReview = Boolean(src.needsDateReview) || !parsedInvoiceDate;
   const parsedDueDate = parseInvoiceDateToISO(src.dueDate) || '';
 
-  return {
+  const rawAccountNumber = String(
+    src.accountNumber ?? src.customerNumber ?? '',
+  ).trim();
+  const fieldConfidences =
+    src.fieldConfidences && typeof src.fieldConfidences === 'object'
+      ? (src.fieldConfidences as ExtractedFieldConfidences)
+      : undefined;
+
+  const out: NormalizedExtractedInvoice = {
     companyName: String(src.companyName ?? src.supplierName ?? '').trim(),
+    ...(rawAccountNumber ? { accountNumber: rawAccountNumber } : {}),
     invoiceNumber: String(src.invoiceNumber ?? '').trim(),
     invoiceDate,
     creditTerms: String(src.creditTerms ?? '').trim(),
@@ -2517,5 +3019,17 @@ export function normalizeExtractedInvoicePayload(
             src.extractionDiagnostics as DocumentAiValidationDiagnostics,
         }
       : {}),
+    ...(fieldConfidences ? { fieldConfidences } : {}),
   };
+
+  out.extractionValidation =
+    src.extractionValidation &&
+    typeof src.extractionValidation === 'object' &&
+    typeof (src.extractionValidation as Record<string, unknown>).reviewedAt ===
+      'string' &&
+    String((src.extractionValidation as Record<string, unknown>).reviewedAt).trim()
+      ? sanitizeExtractionValidation(src.extractionValidation)
+      : validateInvoiceExtraction(out);
+
+  return out;
 }

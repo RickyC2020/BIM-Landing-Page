@@ -95,6 +95,19 @@ export const LedgerRow = memo(function LedgerRow({
                 {lang === 'zh' ? '重复' : 'Duplicate'}
               </span>
             )}
+            {inv.extractionValidation?.needsReview === true && (
+              <span
+                title={
+                  inv.extractionValidation.reasons
+                    ?.map((r) => r.message)
+                    .join(' • ') ||
+                  (lang === 'zh' ? '需要核对提取数据' : 'Needs Review')
+                }
+                className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800"
+              >
+                {lang === 'zh' ? '待核对' : 'Needs Review'}
+              </span>
+            )}
             {(inv.hasCreditNote || (inv.creditAmount ?? 0) > 0) && (
               <span className="inline-flex items-center whitespace-nowrap rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700 tabular-nums">
                 {lang === 'zh' ? '贷项通知单' : 'Credit Note'}

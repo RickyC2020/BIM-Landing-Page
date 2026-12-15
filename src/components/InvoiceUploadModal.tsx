@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calculator,
@@ -47,6 +47,8 @@ import {
   formatTodayLocalISO,
   parseInvoiceDateToISO,
   reconcileDualQuantityColumn,
+  validateInvoiceExtraction,
+  type ExtractedFieldConfidences,
 } from '@bim/ledger-core';
 import { SupplierCombobox } from './SupplierCombobox';
 import {
@@ -212,6 +214,67 @@ export function InvoiceUploadModal({
   const [activeItemInputIdx, setActiveItemInputIdx] = useState<number | null>(
     null,
   );
+  const [fieldConfidences, setFieldConfidences] =
+    useState<ExtractedFieldConfidences | null>(null);
+  const [clearedValidationFields, setClearedValidationFields] = useState<
+    string[]
+  >([]);
+
+  const clearValidationField = useCallback((fieldKey: string) => {
+    setClearedValidationFields((prev) =>
+      prev.includes(fieldKey) ? prev : [...prev, fieldKey],
+    );
+  }, []);
+
+  const liveValidation = useMemo(() => {
+    const parsedTax = Math.max(0, Number(taxAmount) || 0);
+    const parsedCredit = Math.max(0, Number(creditNoteAmount) || 0);
+    const parsedNet = Math.max(0, Number(total) || 0);
+    const effectiveGross = Math.max(grossTotal, parsedNet + parsedCredit);
+    return validateInvoiceExtraction(
+      {
+        companyName: supplier,
+        invoiceNumber,
+        invoiceDate: date,
+        dueDate,
+        creditTerms,
+        currency,
+        items,
+        returnsTotal,
+        taxAmount: parsedTax,
+        creditNoteAmount: parsedCredit,
+        originalTotal: effectiveGross,
+        total: parsedNet,
+        ...(fieldConfidences ? { fieldConfidences } : {}),
+      },
+      { clearedFields: clearedValidationFields },
+    );
+  }, [
+    supplier,
+    invoiceNumber,
+    date,
+    dueDate,
+    creditTerms,
+    currency,
+    items,
+    returnsTotal,
+    taxAmount,
+    creditNoteAmount,
+    grossTotal,
+    total,
+    fieldConfidences,
+    clearedValidationFields,
+  ]);
+
+  const validationReasonByField = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of liveValidation.reasons) {
+      if (r.field && !map.has(r.field)) {
+        map.set(r.field, r.message);
+      }
+    }
+    return map;
+  }, [liveValidation]);
 
   const savedSupplierPool = useMemo(
     () => [
@@ -420,6 +483,8 @@ export function InvoiceUploadModal({
       const ocrTotal = Math.max(0, Number(extracted.total) || 0);
       setGrossTotal(ocrTotal);
       setTotal(ocrTotal.toFixed(2));
+      setFieldConfidences(extracted.fieldConfidences ?? null);
+      setClearedValidationFields([]);
       const warningParts: string[] = [];
       if (extracted.needsTotalReview) {
         warningParts.push(
@@ -549,6 +614,14 @@ export function InvoiceUploadModal({
     field: 'itemCode' | 'nameEn' | 'quantity' | 'unitPrice' | 'totalPrice',
     value: string,
   ) => {
+    const confFieldMap: Record<typeof field, string> = {
+      itemCode: 'code',
+      nameEn: 'description',
+      quantity: 'quantity',
+      unitPrice: 'unit_price',
+      totalPrice: 'total_amount',
+    };
+    clearValidationField(`line_item[${idx}].${confFieldMap[field]}`);
     const next = items.map((it, i) => {
       if (i !== idx) return it;
       if (field === 'nameEn') {
@@ -768,6 +841,7 @@ export function InvoiceUploadModal({
           hasPriceSpike,
           priceSpikePercent,
           hasDiscrepancy,
+          extractionValidation: liveValidation,
         },
         prepared?.blob ?? null,
         existingSuppliers,
@@ -1204,7 +1278,10 @@ export function InvoiceUploadModal({
                     </label>
                     <SupplierCombobox
                       value={supplier}
-                      onChange={(nextVal) => setSupplier(nextVal)}
+                      onChange={(nextVal) => {
+                        setSupplier(nextVal);
+                        clearValidationField('merchant_details/merchant_name');
+                      }}
                       suppliers={savedSupplierPool}
                       lang={lang}
                       required
@@ -1213,6 +1290,11 @@ export function InvoiceUploadModal({
                         lang === 'zh' ? '输入供应商名称' : 'e.g. Wisynco Group Ltd.'
                       }
                     />
+                    {validationReasonByField.get('merchant_details/merchant_name') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {validationReasonByField.get('merchant_details/merchant_name')}
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1223,9 +1305,21 @@ export function InvoiceUploadModal({
                       type="text"
                       required
                       value={invoiceNumber}
-                      onChange={(e) => setInvoiceNumber(e.target.value)}
-                      className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                      onChange={(e) => {
+                        setInvoiceNumber(e.target.value);
+                        clearValidationField('invoice_details/invoice_number');
+                      }}
+                      className={`mt-1.5 h-10 w-full rounded-xl border px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none ${
+                        validationReasonByField.has('invoice_details/invoice_number')
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                      }`}
                     />
+                    {validationReasonByField.get('invoice_details/invoice_number') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {validationReasonByField.get('invoice_details/invoice_number')}
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1250,7 +1344,13 @@ export function InvoiceUploadModal({
                       {l.editDateLabel}
                     </label>
                     <div className="relative mt-1.5">
-                      <div className="flex h-10 w-full items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-3.5 pr-3 font-mono text-sm text-[#0F172A]">
+                      <div
+                        className={`flex h-10 w-full items-center justify-between rounded-xl border pl-3.5 pr-3 font-mono text-sm text-[#0F172A] ${
+                          validationReasonByField.has('invoice_details/invoice_date')
+                            ? 'border-amber-400 bg-amber-50/40'
+                            : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                        }`}
+                      >
                         <span>
                           {date ? formatAbbreviatedDate(date) : '—'}
                         </span>
@@ -1261,7 +1361,10 @@ export function InvoiceUploadModal({
                         type="date"
                         required
                         value={date}
-                        onChange={(e) => setDate(e.target.value)}
+                        onChange={(e) => {
+                          setDate(e.target.value);
+                          clearValidationField('invoice_details/invoice_date');
+                        }}
                         onClick={() => {
                           try {
                             dateInputRef.current?.showPicker?.();
@@ -1273,6 +1376,11 @@ export function InvoiceUploadModal({
                         className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                       />
                     </div>
+                    {validationReasonByField.get('invoice_details/invoice_date') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {validationReasonByField.get('invoice_details/invoice_date')}
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1281,7 +1389,11 @@ export function InvoiceUploadModal({
                     </label>
                     <div
                       aria-label={lang === 'zh' ? '到期日' : 'Due Date'}
-                      className="mt-1.5 flex h-10 w-full items-center rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] px-3.5 font-mono text-sm text-[#64748B] cursor-not-allowed select-none"
+                      className={`mt-1.5 flex h-10 w-full items-center rounded-xl border px-3.5 font-mono text-sm text-[#64748B] cursor-not-allowed select-none ${
+                        validationReasonByField.has('delivery_details/payment_due_on')
+                          ? 'border-amber-400 bg-amber-50/50'
+                          : 'border-[#E2E8F0] bg-[#F1F5F9]'
+                      }`}
                     >
                       {dueDate
                         ? formatAbbreviatedDate(dueDate)
@@ -1289,6 +1401,11 @@ export function InvoiceUploadModal({
                           ? '无到期日'
                           : 'No due date'}
                     </div>
+                    {validationReasonByField.get('delivery_details/payment_due_on') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {validationReasonByField.get('delivery_details/payment_due_on')}
+                      </p>
+                    )}
                   </div>
 
                   <div className="sm:col-span-2">
@@ -1302,11 +1419,17 @@ export function InvoiceUploadModal({
                         onChange={(e) => {
                           const nextTerm = e.target.value;
                           setCreditTerms(nextTerm);
+                          clearValidationField('invoice_details/terms');
+                          clearValidationField('delivery_details/payment_due_on');
                           if (nextTerm !== 'Custom') {
                             setCustomCreditDays('');
                           }
                         }}
-                        className="h-10 flex-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                        className={`h-10 flex-1 rounded-xl border px-3.5 font-mono text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none ${
+                          validationReasonByField.has('invoice_details/terms')
+                            ? 'border-amber-400 bg-amber-50/40'
+                            : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                        }`}
                       >
                         {PRESET_CREDIT_TERMS.map((term) => (
                           <option key={term} value={term}>
@@ -1368,7 +1491,11 @@ export function InvoiceUploadModal({
                     </p>
                   ) : (
                     <div className="space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                      {items.map((it, idx) => (
+                      {items.map((it, idx) => {
+                        const lineFlagReasons = liveValidation.reasons.filter(
+                          (r) => r.lineIndex === idx,
+                        );
+                        return (
                         <div
                           key={it._uid || `upload-item-${idx}`}
                           onFocusCapture={() => setActiveItemInputIdx(idx)}
@@ -1377,7 +1504,11 @@ export function InvoiceUploadModal({
                               prev === idx ? null : prev,
                             )
                           }
-                          className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.75rem_6.25rem_4.25rem]"
+                          className={`grid grid-cols-12 items-center gap-2 rounded-lg border bg-white p-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.75rem_6.25rem_4.25rem] ${
+                            lineFlagReasons.length > 0
+                              ? 'border-amber-400 bg-amber-50/30'
+                              : 'border-[#E2E8F0]'
+                          }`}
                         >
                           <input
                             type="text"
@@ -1395,7 +1526,11 @@ export function InvoiceUploadModal({
                               handleItemChange(idx, 'nameEn', e.target.value)
                             }
                             placeholder={l.itemDescPlaceholder}
-                            className="col-span-8 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
+                            className={`col-span-8 h-9 rounded-lg border px-2.5 text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1 ${
+                              validationReasonByField.has(`line_item[${idx}].description`)
+                                ? 'border-amber-400 bg-amber-50/40'
+                                : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                            }`}
                           />
                           <input
                             type="number"
@@ -1405,7 +1540,11 @@ export function InvoiceUploadModal({
                             onChange={(e) =>
                               handleItemChange(idx, 'quantity', e.target.value)
                             }
-                            className="col-span-3 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-right font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
+                            className={`col-span-3 h-9 rounded-lg border px-2 text-right font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1 ${
+                              validationReasonByField.has(`line_item[${idx}].quantity`)
+                                ? 'border-amber-400 bg-amber-50/40'
+                                : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                            }`}
                           />
                           <input
                             type="number"
@@ -1425,7 +1564,11 @@ export function InvoiceUploadModal({
                             onChange={(e) =>
                               handleItemChange(idx, 'totalPrice', e.target.value)
                             }
-                            className="col-span-4 h-9 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-right font-mono text-xs font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1"
+                            className={`col-span-4 h-9 rounded-lg border px-2 text-right font-mono text-xs font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:bg-white focus:outline-none sm:col-span-1 ${
+                              validationReasonByField.has(`line_item[${idx}].total_amount`)
+                                ? 'border-amber-400 bg-amber-50/40'
+                                : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                            }`}
                           />
                           {(() => {
                             const orig = originalItemsRef.current[idx];
@@ -1486,8 +1629,14 @@ export function InvoiceUploadModal({
                               </div>
                             );
                           })()}
+                          {lineFlagReasons.length > 0 && (
+                            <p className="col-span-12 text-[11px] font-medium text-amber-800 sm:col-span-6">
+                              {lineFlagReasons.map((r) => r.message).join(' • ')}
+                            </p>
+                          )}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1506,10 +1655,20 @@ export function InvoiceUploadModal({
                         value={taxAmount}
                         onChange={(e) => {
                           setTaxAmount(e.target.value);
+                          clearValidationField('totals/total_gct');
                           recalculateTotals(items, e.target.value);
                         }}
-                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
+                        className={`mt-1.5 h-10 w-full rounded-xl border px-3.5 text-right font-mono text-sm text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none ${
+                          validationReasonByField.has('totals/total_gct')
+                            ? 'border-amber-400 bg-amber-50/40'
+                            : 'border-[#E2E8F0] bg-white'
+                        }`}
                       />
+                      {validationReasonByField.get('totals/total_gct') && (
+                        <p className="mt-1 text-[11px] font-medium text-amber-800">
+                          {validationReasonByField.get('totals/total_gct')}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-[#475569]">
@@ -1555,6 +1714,7 @@ export function InvoiceUploadModal({
                         onChange={(e) => {
                           const nextTotalStr = e.target.value;
                           setTotal(nextTotalStr);
+                          clearValidationField('totals/invoice_total');
                           const parsedNet = Math.max(
                             0,
                             Number(nextTotalStr) || 0,
@@ -1567,8 +1727,17 @@ export function InvoiceUploadModal({
                             Number((parsedNet + parsedCredit).toFixed(2)),
                           );
                         }}
-                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-right font-mono text-sm font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none"
+                        className={`mt-1.5 h-10 w-full rounded-xl border px-3.5 text-right font-mono text-sm font-bold text-[#0F172A] tabular-nums focus:border-[#3B6E9C] focus:outline-none ${
+                          validationReasonByField.has('totals/invoice_total')
+                            ? 'border-amber-400 bg-amber-50/40'
+                            : 'border-[#E2E8F0] bg-white'
+                        }`}
                       />
+                      {validationReasonByField.get('totals/invoice_total') && (
+                        <p className="mt-1 text-[11px] font-medium text-amber-800">
+                          {validationReasonByField.get('totals/invoice_total')}
+                        </p>
+                      )}
                     </div>
                   </div>
                   {(() => {
