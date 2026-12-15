@@ -298,7 +298,7 @@ const LABEL_FIRST_SUMMARY_RE =
   /^\s*(?:(?:T\s*O\s*T\s*A\s*L\s+)?(?:S\s*A\s*L\s*E\s*S|R\s*E\s*T\s*U\s*R\s*N\s*S)|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|GCT(?:\s*\d+%?)?|TAX(?:ES)?)\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}\)?\s*$/i;
 const TOTAL_SALES_LINE_RE = /\bT\s*O\s*T\s*A\s*L\s+S\s*A\s*L\s*E\s*S\b/im;
 const RETURNS_STOP_LINE_RE =
-  /\b(?:T\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L)\b/im;
+  /\b(?:T\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|I\s*N\s*V\s*O\s*I\s*C\s*E\s+T\s*O\s*T\s*A\s*L|T\s*O\s*T\s*A\s*L\s+(?:D\s*U\s*E|G\s*C\s*T)|A\s*M\s*O\s*U\s*N\s*T\s+D\s*U\s*E)\b/im;
 const RETURN_PREFIX_DESC_RE = /^\s*(?:return\s*:|\(\s*return\s*\))/i;
 
 function isReturnsSectionHeaderText(lineText: string): boolean {
@@ -846,6 +846,132 @@ export function reconcileDualQuantityColumn<
   } as T & { quantity: number; uom?: string; caseQty?: number };
 }
 
+/**
+ * Recovers loose-unit `(quantity, unitPrice)` pairs from raw thermal distributor
+ * rows (`Cases | Units | Bonus | Unit Price | Line Total`) when `Cases === 0`
+ * caused Document AI to fall back to `quantity: 1` and `unitPrice === totalAmount`.
+ *
+ * Strictly math-verified: only triggers when `quantity === 1`,
+ * `Math.abs(unitPrice - totalAmount) <= 0.05`, and a standalone integer quantity
+ * (`2 <= units <= 999`, excluding SKU codes) paired with a following decimal unit
+ * price reconciles within `Math.max(0.05, totalAmount * 0.005)`.
+ */
+export function recoverLooseUnitsFromRawLineText(params: {
+  rawLineText: string;
+  itemCode?: string;
+  description?: string;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+}): { quantity: number; unitPrice: number; recovered: boolean } {
+  const { rawLineText, itemCode, quantity, unitPrice, totalAmount } = params;
+  if (
+    quantity !== 1 ||
+    !Number.isFinite(totalAmount) ||
+    totalAmount <= 0 ||
+    !Number.isFinite(unitPrice) ||
+    unitPrice <= 0 ||
+    Math.abs(unitPrice - totalAmount) > 0.05
+  ) {
+    return { quantity, unitPrice, recovered: false };
+  }
+
+  const normalizedLine = String(rawLineText || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalizedLine) {
+    return { quantity, unitPrice, recovered: false };
+  }
+
+  const cleanCode = String(itemCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  const tokens = normalizedLine.split(' ').filter(Boolean);
+  if (tokens.length < 3) {
+    return { quantity, unitPrice, recovered: false };
+  }
+
+  const priceCandidates: Array<{ idx: number; val: number }> = [];
+  const qtyCandidates: Array<{ idx: number; val: number; precededByZero: boolean }> =
+    [];
+
+  let totalTokenIdx = -1;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    const tokClean = tok.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    // Never treat the SKU / itemCode or leading 4+ digit code as a quantity or price
+    if (cleanCode && tokClean === cleanCode) continue;
+    if (i === 0 && /^\d{4,}$/.test(tokClean)) continue;
+
+    // Standalone decimal monetary token (e.g. 139.14, 1,669.68, $139.14)
+    if (/^\$?\d{1,3}(?:,\d{3})*\.\d{2,4}$|^\$?\d+\.\d{2,4}$/.test(tok)) {
+      const val = parseFuzzyNumber(tok);
+      if (val !== null && val > 0) {
+        if (Math.abs(val - totalAmount) <= 0.05) {
+          if (totalTokenIdx < 0) totalTokenIdx = i;
+        } else if (val < totalAmount - 0.05) {
+          priceCandidates.push({ idx: i, val });
+        }
+      }
+      continue;
+    }
+
+    // Standalone integer quantity token (2..999, e.g. "12" or "12.000", never 4+ digit SKU)
+    if (/^\d{1,3}(?:\.0{1,3})?$/.test(tok)) {
+      const val = Math.round(Number(tok));
+      if (Number.isInteger(val) && val >= 2 && val <= 999) {
+        const prevTok = i > 0 ? tokens[i - 1] : '';
+        const precededByZero = /^0(?:\.0{1,3})?$/.test(prevTok);
+        qtyCandidates.push({ idx: i, val, precededByZero });
+      }
+    }
+  }
+
+  if (priceCandidates.length === 0 || qtyCandidates.length === 0) {
+    return { quantity, unitPrice, recovered: false };
+  }
+
+  const tol = Math.max(0.05, totalAmount * 0.005);
+  let best: {
+    qty: number;
+    unit: number;
+    diff: number;
+    precededByZero: boolean;
+    distance: number;
+  } | null = null;
+
+  for (const p of priceCandidates) {
+    if (totalTokenIdx >= 0 && p.idx > totalTokenIdx) continue;
+    for (const q of qtyCandidates) {
+      if (q.idx >= p.idx) continue;
+      const diff = Math.abs(q.val * p.val - totalAmount);
+      if (diff > tol) continue;
+      const distance = p.idx - q.idx;
+      if (
+        !best ||
+        (q.precededByZero && !best.precededByZero) ||
+        (q.precededByZero === best.precededByZero &&
+          (diff < best.diff - 0.005 ||
+            (Math.abs(diff - best.diff) <= 0.005 && distance < best.distance)))
+      ) {
+        best = {
+          qty: q.val,
+          unit: round2(p.val),
+          diff,
+          precededByZero: q.precededByZero,
+          distance,
+        };
+      }
+    }
+  }
+
+  if (!best) {
+    return { quantity, unitPrice, recovered: false };
+  }
+  return { quantity: best.qty, unitPrice: best.unit, recovered: true };
+}
+
 export function reconcileCasePackLineMath(params: {
   quantity: number;
   caseQty?: number;
@@ -1164,8 +1290,8 @@ function detectReturnsSectionBounds(
   const pages = Array.isArray(document?.pages) ? document.pages : [];
   for (let pIdx = 0; pIdx < pages.length; pIdx += 1) {
     const page = pages[pIdx];
-    const layoutItems = [
-      ...(Array.isArray(page?.lines) ? page.lines : []),
+    const singleLineItems = Array.isArray(page?.lines) ? page.lines : [];
+    const containerItems = [
       ...(Array.isArray(page?.paragraphs) ? page.paragraphs : []),
       ...(Array.isArray(page?.blocks) ? page.blocks : []),
     ];
@@ -1193,12 +1319,24 @@ function detectReturnsSectionBounds(
       }
     };
 
-    for (const li of layoutItems) {
+    for (const li of singleLineItems) {
       const layout = li?.layout;
       if (!layout) continue;
       const y = getBoundingPolyCenterY(layout.boundingPoly);
       if (y === null) continue;
       const lineText = getLayoutItemText(layout, fullText);
+      inspectRowText(lineText, y);
+    }
+
+    // Only inspect single-line paragraphs/blocks so multi-line table containers
+    // never pull returnsMaxY or totalSalesY to their vertical midpoint.
+    for (const ci of containerItems) {
+      const layout = ci?.layout;
+      if (!layout) continue;
+      const lineText = getLayoutItemText(layout, fullText);
+      if (!lineText || /[\r\n]/.test(lineText)) continue;
+      const y = getBoundingPolyCenterY(layout.boundingPoly);
+      if (y === null) continue;
       inspectRowText(lineText, y);
     }
 
@@ -1363,9 +1501,10 @@ function extractSalesAndReturnsTotalsFromText(
   }
 
   if (returnsTotal <= 0 && fullText) {
-    // 2a. Label-first: "TOTAL RETURNS: -568.40" or "Returns: (1,415.71)"
+    // 2a. Label-first: "TOTAL RETURNS: -568.40", "LESS RETURNS: 1,415.71", "RETURNS TOTAL -568.40",
+    // including single-newline label/amount splits
     const labelReturns =
-      /(?:^|\n)[ \t]*(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L[ \t]+)?R[ \t]*E[ \t]*T[ \t]*U[ \t]*R[ \t]*N[ \t]*S[ \t]*:?[ \t]*(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}\)?)/i.exec(
+      /(?:^|\n)[ \t]*(?:(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L|L[ \t]*E[ \t]*S[ \t]*S|C[ \t]*R[ \t]*E[ \t]*D[ \t]*I[ \t]*T)[ \t]+)?R[ \t]*E[ \t]*T[ \t]*U[ \t]*R[ \t]*N[ \t]*S(?:[ \t]+T[ \t]*O[ \t]*T[ \t]*A[ \t]*L)?[ \t]*:?[ \t]*(?:\n[ \t]*)?(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}\)?)/i.exec(
         fullText,
       );
     if (labelReturns) {
@@ -1667,6 +1806,7 @@ export function processDocumentAiInvoice(
     rawGctVal: number | null;
     gctConfidence: number;
     fieldConfs: ExtractedLineItemFieldConfidences;
+    rawEntityText: string;
     isReturn: boolean;
   }
 
@@ -1745,6 +1885,18 @@ export function processDocumentAiInvoice(
     recordLineConf('total_amount', totalEnt, rawTotalVal !== null || Boolean(totalText));
     recordLineConf('gct_amount', gctEnt, rawGctVal !== null && rawGctVal > 0);
 
+    let rawEntityText = getEntityRawText(lineEntity, fullText);
+    if (!rawEntityText && fullText) {
+      const startIdx = getEntityStartIndex(lineEntity);
+      if (startIdx !== null) {
+        const lineStart = fullText.lastIndexOf('\n', startIdx) + 1;
+        const nextNl = fullText.indexOf('\n', startIdx);
+        rawEntityText = fullText
+          .slice(lineStart, nextNl >= 0 ? nextNl : fullText.length)
+          .trim();
+      }
+    }
+
     return {
       code: codeText,
       description,
@@ -1763,6 +1915,7 @@ export function processDocumentAiInvoice(
       gctConfidence:
         gctEnt && typeof gctEnt.confidence === 'number' ? gctEnt.confidence : 0,
       fieldConfs: lineFieldConfs,
+      rawEntityText,
       isReturn,
     };
   });
@@ -1996,7 +2149,7 @@ export function processDocumentAiInvoice(
     let quantity = qtyNorm.quantity;
     let resolvedUom = line.uom;
     let displacedCaseQty: number | undefined;
-    const unitPrice =
+    let unitPrice =
       rawUnit > 0
         ? round2(rawUnit)
         : quantity > 0 && rawTotal > 0
@@ -2008,6 +2161,27 @@ export function processDocumentAiInvoice(
         : quantity > 0 && unitPrice > 0
           ? round2(quantity * unitPrice)
           : 0;
+
+    // Loose-units recovery (`Cases = 0, Units > 0`, e.g. "430258 EXOTICA 0 12 0 139.14 1669.68")
+    if (
+      quantity === 1 &&
+      totalPrice > 0 &&
+      Math.abs(unitPrice - totalPrice) <= 0.05 &&
+      line.rawEntityText
+    ) {
+      const loose = recoverLooseUnitsFromRawLineText({
+        rawLineText: line.rawEntityText,
+        itemCode: line.code,
+        description: line.description,
+        quantity,
+        unitPrice,
+        totalAmount: totalPrice,
+      });
+      if (loose.recovered) {
+        quantity = loose.quantity;
+        unitPrice = loose.unitPrice;
+      }
+    }
 
     if (line.totalConfidence !== null) {
       coreConfidences.push(line.totalConfidence);
@@ -2518,7 +2692,21 @@ export function validateInvoiceExtraction(
       return sum + (val > 0 ? val : 0);
     }, 0),
   );
-  const returnsTotal = round2(Math.abs(parseSafeNumber(src.returnsTotal, 0)));
+  const explicitReturnsTotal = round2(
+    Math.abs(parseSafeNumber(src.returnsTotal, 0)),
+  );
+  const returnedItemsArr = Array.isArray(src.returnedItems)
+    ? (src.returnedItems as Record<string, unknown>[])
+    : [];
+  const returnedItemsSum = round2(
+    returnedItemsArr.reduce((sum, it) => {
+      if (!it || typeof it !== 'object') return sum;
+      const val = Math.abs(parseSafeNumber(it.totalPrice ?? it.price, 0));
+      return sum + (val > 0 ? val : 0);
+    }, 0),
+  );
+  const returnsTotal =
+    explicitReturnsTotal > 0 ? explicitReturnsTotal : returnedItemsSum;
   const discountAmount = round2(
     Math.abs(parseSafeNumber(src.discountAmount ?? src.discount, 0)),
   );

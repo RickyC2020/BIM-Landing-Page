@@ -80,6 +80,7 @@ export {
   processDocumentAiInvoice,
   reconcileCasePackLineMath,
   reconcileDualQuantityColumn,
+  recoverLooseUnitsFromRawLineText,
   resolveDocumentAiProcessorUrl,
   resolveMerchantNameFromHeader,
   sanitizeExtractionValidation,
