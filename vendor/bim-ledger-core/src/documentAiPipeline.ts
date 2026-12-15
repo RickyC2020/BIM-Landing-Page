@@ -972,6 +972,186 @@ export function recoverLooseUnitsFromRawLineText(params: {
   return { quantity: best.qty, unitPrice: best.unit, recovered: true };
 }
 
+/**
+ * Recovers clipped/halved line totals (e.g. a creased thermal line where OCR clipped
+ * `120 × 52.18 = 6,261.60` down to `60 × 52.18 = 3,130.80` while `6261.60` appears on
+ * the raw OCR line) strictly gated on closing an invoice-level SALES shortfall without
+ * overshooting past tolerance. Never modifies rows on invoices that already reconcile.
+ */
+export function recoverClippedLineTotalsFromShortfall(params: {
+  items: NormalizedExtractedLineItem[];
+  rawLineTexts: string[];
+  salesTotal?: number;
+  subtotal?: number;
+  returnsTotal?: number;
+  totalGct?: number;
+  invoiceTotal: number;
+}): { items: NormalizedExtractedLineItem[]; recoveredCount: number } {
+  const {
+    items,
+    rawLineTexts,
+    salesTotal = 0,
+    subtotal = 0,
+    returnsTotal = 0,
+    totalGct = 0,
+    invoiceTotal,
+  } = params;
+
+  if (!Array.isArray(items) || items.length === 0 || invoiceTotal <= 0) {
+    return { items, recoveredCount: 0 };
+  }
+
+  const minShortfallTol = Math.max(1.0, invoiceTotal * 0.005);
+  const maxOvershootTol = Math.max(1.0, invoiceTotal * 0.01);
+
+  const initialSum = round2(
+    items.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0),
+  );
+  const netInitial = round2(Math.max(0, initialSum - returnsTotal));
+
+  // Never touch invoices that already reconcile cleanly (tax-exclusive or tax-inclusive)
+  const alreadyReconciled =
+    (salesTotal > 0 && Math.abs(initialSum - salesTotal) <= minShortfallTol) ||
+    Math.abs(netInitial + totalGct - invoiceTotal) <= minShortfallTol ||
+    Math.abs(netInitial - invoiceTotal) <= minShortfallTol ||
+    (returnsTotal === 0 && Math.abs(initialSum - invoiceTotal) <= minShortfallTol) ||
+    (subtotal > 0 &&
+      Math.abs(subtotal + totalGct - invoiceTotal) <= minShortfallTol &&
+      (Math.abs(netInitial - subtotal) <= minShortfallTol ||
+        Math.abs(initialSum - subtotal) <= minShortfallTol));
+
+  if (alreadyReconciled) {
+    return { items, recoveredCount: 0 };
+  }
+
+  const targetSalesSum =
+    salesTotal > 0
+      ? round2(salesTotal)
+      : round2(Math.max(0, invoiceTotal - totalGct + returnsTotal));
+
+  let remainingShortfall = round2(targetSalesSum - initialSum);
+  if (remainingShortfall <= minShortfallTol) {
+    return { items, recoveredCount: 0 };
+  }
+
+  interface ClippedCandidate {
+    rowIdx: number;
+    candidateQty: number;
+    candidateTotal: number;
+    delta: number;
+  }
+
+  const rowCandidates = new Map<number, ClippedCandidate[]>();
+  for (let i = 0; i < items.length; i += 1) {
+    const it = items[i];
+    if (!it || it.isPromotional || it.isSample || it.isCasePackPricing) continue;
+    const qty = Number(it.quantity) || 0;
+    const unitPrice = Number(it.unitPrice) || 0;
+    const totalPrice = Number(it.totalPrice) || 0;
+    if (qty <= 0 || unitPrice <= 0 || totalPrice <= 0) continue;
+
+    // Only inspect rows whose extracted math looks internally consistent
+    const rowTol = Math.max(0.05, totalPrice * 0.005);
+    if (Math.abs(qty * unitPrice - totalPrice) > rowTol) continue;
+
+    const rawText = String(rawLineTexts[i] || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!rawText) continue;
+
+    const cleanCode = String(it.itemCode || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    const tokens = rawText.split(' ').filter(Boolean);
+    const candidates: ClippedCandidate[] = [];
+
+    for (let t = 0; t < tokens.length; t += 1) {
+      const tok = tokens[t];
+      const tokClean = tok.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (cleanCode && tokClean === cleanCode) continue;
+      if (t === 0 && /^\d{4,}$/.test(tokClean)) continue;
+
+      if (!/^\$?\d{1,3}(?:,\d{3})*\.\d{2}[A-Za-z]?$|^\$?\d+\.\d{2}[A-Za-z]?$/.test(tok)) {
+        continue;
+      }
+      const candTotal = parseFuzzyNumber(tok);
+      if (candTotal === null || candTotal <= totalPrice + 0.05) continue;
+
+      const impliedQty = candTotal / unitPrice;
+      const candQty = Math.round(impliedQty);
+      if (
+        !Number.isFinite(impliedQty) ||
+        candQty < 2 ||
+        candQty === qty ||
+        Math.abs(impliedQty - candQty) > 0.05
+      ) {
+        continue;
+      }
+      const candTol = Math.max(0.05, candTotal * 0.005);
+      if (Math.abs(candQty * unitPrice - candTotal) > candTol) continue;
+
+      const roundedCandTotal = round2(candTotal);
+      const delta = round2(roundedCandTotal - totalPrice);
+      if (delta > 0) {
+        candidates.push({
+          rowIdx: i,
+          candidateQty: candQty,
+          candidateTotal: roundedCandTotal,
+          delta,
+        });
+      }
+    }
+
+    if (candidates.length > 0) {
+      rowCandidates.set(i, candidates);
+    }
+  }
+
+  if (rowCandidates.size === 0) {
+    return { items, recoveredCount: 0 };
+  }
+
+  const nextItems = items.map((it) => ({ ...it }));
+  const usedRows = new Set<number>();
+  let recoveredCount = 0;
+
+  while (remainingShortfall > minShortfallTol) {
+    let bestPick: ClippedCandidate | null = null;
+    let bestResidual = Math.abs(remainingShortfall);
+
+    rowCandidates.forEach((cands, rowIdx) => {
+      if (usedRows.has(rowIdx)) return;
+      for (const c of cands) {
+        // Must not overshoot past tolerance and must strictly reduce absolute discrepancy
+        if (c.delta > remainingShortfall + maxOvershootTol) continue;
+        const nextResidual = Math.abs(round2(remainingShortfall - c.delta));
+        if (nextResidual < bestResidual - 0.005) {
+          bestResidual = nextResidual;
+          bestPick = c;
+        }
+      }
+    });
+
+    if (!bestPick) break;
+    const pick = bestPick as ClippedCandidate;
+    usedRows.add(pick.rowIdx);
+    nextItems[pick.rowIdx] = {
+      ...nextItems[pick.rowIdx],
+      quantity: pick.candidateQty,
+      totalPrice: pick.candidateTotal,
+      price: pick.candidateTotal,
+    };
+    remainingShortfall = round2(remainingShortfall - pick.delta);
+    recoveredCount += 1;
+  }
+
+  return {
+    items: recoveredCount > 0 ? nextItems : items,
+    recoveredCount,
+  };
+}
+
 export function reconcileCasePackLineMath(params: {
   quantity: number;
   caseQty?: number;
@@ -2089,7 +2269,7 @@ export function processDocumentAiInvoice(
     coreConfidences.push(subtotalEntity.confidence);
   }
 
-  const normalizedItems: NormalizedExtractedLineItem[] = rawLines.map((line) => {
+  let normalizedItems: NormalizedExtractedLineItem[] = rawLines.map((line) => {
     // Rule 1 per-line GCT check
     let gctAmount: number | null = null;
     if (line.rawGctVal !== null && line.rawGctVal > 0) {
@@ -2254,6 +2434,23 @@ export function processDocumentAiInvoice(
         : {}),
     };
   });
+
+  // Shortfall-guided recovery for creased/clipped line totals where row math looks
+  // internally consistent (e.g. 60 × 52.18 = 3,130.80) but raw line has 6,261.60.
+  if (invoiceTotal > 0 && normalizedItems.length > 0) {
+    const clippedRecovery = recoverClippedLineTotalsFromShortfall({
+      items: normalizedItems,
+      rawLineTexts: rawLines.map((l) => l.rawEntityText),
+      salesTotal,
+      subtotal,
+      returnsTotal,
+      totalGct,
+      invoiceTotal,
+    });
+    if (clippedRecovery.recoveredCount > 0) {
+      normalizedItems = clippedRecovery.items;
+    }
+  }
 
   const lineItemsSum = round2(
     normalizedItems.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0),
