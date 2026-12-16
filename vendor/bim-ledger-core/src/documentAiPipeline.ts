@@ -1015,6 +1015,7 @@ export function reconcileDualQuantityColumn<
     totalPrice?: number | string | null;
     price?: number | string | null;
     uom?: string | null;
+    gctAmount?: number | null;
     isPromotional?: boolean;
     isSample?: boolean;
     isCasePackPricing?: boolean;
@@ -1047,6 +1048,27 @@ export function reconcileDualQuantityColumn<
   // Already reconciles within rounding tolerance (max($1.00, 0.5% of lineTotal)) -> leave untouched
   const lineTol = Math.max(1.0, totalPrice * 0.005);
   if (quantity > 0 && Math.abs(quantity * unitPrice - totalPrice) <= lineTol) {
+    return rawItem as T & { quantity: number; uom?: string; caseQty?: number };
+  }
+
+  // Never clobber an explicit quantity when totalPrice is actually the tax column
+  // (e.g. 15% GCT on qty=10 gives tax / unitPrice = 1.5) or already tax-inclusive.
+  const gctAmount =
+    rawItem.gctAmount !== undefined && rawItem.gctAmount !== null
+      ? parseSafeNumber(rawItem.gctAmount, 0)
+      : 0;
+  if (
+    quantity > 0 &&
+    ((gctAmount > 0 && Math.abs(totalPrice - gctAmount) <= 0.05) ||
+      Math.abs(totalPrice - round2(quantity * unitPrice * 0.15)) <=
+        Math.max(0.5, round2(quantity * unitPrice * 0.01)) ||
+      isTaxInclusiveLineMathValid({
+        quantity,
+        unitPrice,
+        totalAmount: totalPrice,
+        gctAmount: gctAmount > 0 ? gctAmount : null,
+      }).valid)
+  ) {
     return rawItem as T & { quantity: number; uom?: string; caseQty?: number };
   }
 
@@ -1308,9 +1330,18 @@ export function recoverClippedLineTotalsFromShortfall(params: {
     const totalPrice = Number(it.totalPrice) || 0;
     if (qty <= 0 || unitPrice <= 0 || totalPrice <= 0) continue;
 
-    // Only inspect rows whose extracted math looks internally consistent
+    // Inspect rows whose extracted math looks internally consistent (pre-tax or tax-inclusive)
+    // or where tax/GCT context indicates a creased/mis-mapped line total.
     const rowTol = Math.max(0.05, totalPrice * 0.005);
-    if (Math.abs(qty * unitPrice - totalPrice) > rowTol) continue;
+    const hasGctContext = typeof it.gctAmount === 'number' && it.gctAmount > 0;
+    const isPreTaxOk = Math.abs(qty * unitPrice - totalPrice) <= rowTol;
+    const isTaxIncOk = isTaxInclusiveLineMathValid({
+      quantity: qty,
+      unitPrice,
+      totalAmount: totalPrice,
+      gctAmount: it.gctAmount,
+    }).valid;
+    if (!isPreTaxOk && !isTaxIncOk && !hasGctContext) continue;
 
     const rawText = String(rawLineTexts[i] || '')
       .replace(/\s+/g, ' ')
@@ -1337,24 +1368,52 @@ export function recoverClippedLineTotalsFromShortfall(params: {
       if (candTotal === null || candTotal <= totalPrice + 0.05) continue;
 
       const impliedQty = candTotal / unitPrice;
-      const candQty = Math.round(impliedQty);
-      if (
-        !Number.isFinite(impliedQty) ||
-        candQty < 2 ||
-        candQty === qty ||
-        Math.abs(impliedQty - candQty) > 0.05
-      ) {
-        continue;
-      }
+      const candQtyPreTax = Math.round(impliedQty);
       const candTol = Math.max(0.05, candTotal * 0.005);
-      if (Math.abs(candQty * unitPrice - candTotal) > candTol) continue;
+      let matchedCandQty: number | null = null;
+      if (
+        Number.isFinite(impliedQty) &&
+        candQtyPreTax >= 2 &&
+        candQtyPreTax !== qty &&
+        Math.abs(impliedQty - candQtyPreTax) <= 0.05 &&
+        Math.abs(candQtyPreTax * unitPrice - candTotal) <= candTol
+      ) {
+        matchedCandQty = candQtyPreTax;
+      } else if (
+        isTaxInclusiveLineMathValid({
+          quantity: qty,
+          unitPrice,
+          totalAmount: candTotal,
+          gctAmount: it.gctAmount,
+        }).valid
+      ) {
+        matchedCandQty = qty;
+      } else {
+        const impliedTaxQty = candTotal / (unitPrice * 1.15);
+        const candQtyTax = Math.round(impliedTaxQty);
+        if (
+          Number.isFinite(impliedTaxQty) &&
+          candQtyTax >= 2 &&
+          candQtyTax !== qty &&
+          Math.abs(impliedTaxQty - candQtyTax) <= 0.05 &&
+          isTaxInclusiveLineMathValid({
+            quantity: candQtyTax,
+            unitPrice,
+            totalAmount: candTotal,
+            gctAmount: it.gctAmount,
+          }).valid
+        ) {
+          matchedCandQty = candQtyTax;
+        }
+      }
+      if (matchedCandQty === null) continue;
 
       const roundedCandTotal = round2(candTotal);
       const delta = round2(roundedCandTotal - totalPrice);
       if (delta > 0) {
         candidates.push({
           rowIdx: i,
-          candidateQty: candQty,
+          candidateQty: matchedCandQty,
           candidateTotal: roundedCandTotal,
           delta,
         });
@@ -1693,66 +1752,81 @@ export function recoverRightColumnTotalFromRawLineText(params: {
     }
   }
 
-  if (moneyTokens.length < 2) return noop;
+  if (moneyTokens.length >= 2) {
+    // Scan from rightmost token to leftmost so right-hand line totals take precedence
+    for (let r = moneyTokens.length - 1; r >= 0; r -= 1) {
+      const rightTok = moneyTokens[r];
+      if (Math.abs(rightTok.val - unitPrice) <= 0.01) continue;
 
-  // Scan from rightmost token to leftmost so right-hand line totals take precedence
-  for (let r = moneyTokens.length - 1; r >= 0; r -= 1) {
-    const rightTok = moneyTokens[r];
-    if (Math.abs(rightTok.val - unitPrice) <= 0.01) continue;
-
-    // 1. Tax-inclusive right column with explicit middle tax token to its left
-    if (rightTok.val > preTaxSubtotal) {
-      const tolR = Math.max(
-        0.2,
-        Number((quantity * 0.006).toFixed(2)),
-        round2(rightTok.val * 0.002),
-      );
-      for (let m = r - 1; m >= 0; m -= 1) {
-        const midTok = moneyTokens[m];
-        if (Math.abs(midTok.val - unitPrice) <= 0.01) continue;
-        if (
-          midTok.val > 0 &&
-          midTok.val < rightTok.val &&
-          Math.abs(preTaxSubtotal + midTok.val - rightTok.val) <= tolR
-        ) {
+      // 1. Tax-inclusive right column with explicit middle tax token to its left
+      if (rightTok.val > preTaxSubtotal) {
+        const tolR = Math.max(
+          0.2,
+          Number((quantity * 0.006).toFixed(2)),
+          round2(rightTok.val * 0.002),
+        );
+        for (let m = r - 1; m >= 0; m -= 1) {
+          const midTok = moneyTokens[m];
+          if (Math.abs(midTok.val - unitPrice) <= 0.01) continue;
+          if (
+            midTok.val > 0 &&
+            midTok.val < rightTok.val &&
+            Math.abs(preTaxSubtotal + midTok.val - rightTok.val) <= tolR
+          ) {
+            return {
+              recovered: true,
+              totalAmount: rightTok.val,
+              gctAmount: midTok.val,
+            };
+          }
+        }
+        const taxCheck = isTaxInclusiveLineMathValid({
+          quantity,
+          unitPrice,
+          totalAmount: rightTok.val,
+          gctAmount,
+        });
+        if (taxCheck.valid) {
           return {
             recovered: true,
             totalAmount: rightTok.val,
-            gctAmount: midTok.val,
+            gctAmount: taxCheck.inferredGctAmount ?? gctAmount,
           };
         }
       }
-      const taxCheck = isTaxInclusiveLineMathValid({
-        quantity,
-        unitPrice,
-        totalAmount: rightTok.val,
-        gctAmount,
-      });
-      if (taxCheck.valid) {
+
+      // 2. Exact pre-tax right-column total (when Document AI mapped middle tax into total_amount)
+      if (Math.abs(preTaxSubtotal - rightTok.val) <= baseTol) {
+        let preservedGct = gctAmount;
+        if (
+          (preservedGct === null || preservedGct <= 0) &&
+          totalAmount > 0 &&
+          totalAmount < rightTok.val &&
+          Math.abs(totalAmount - round2(rightTok.val * 0.15)) <=
+            Math.max(0.5, rightTok.val * 0.01)
+        ) {
+          preservedGct = round2(totalAmount);
+        }
         return {
           recovered: true,
           totalAmount: rightTok.val,
-          gctAmount: taxCheck.inferredGctAmount ?? gctAmount,
+          gctAmount: preservedGct,
         };
       }
     }
+  }
 
-    // 2. Exact pre-tax right-column total (when Document AI mapped middle tax into total_amount)
-    if (Math.abs(preTaxSubtotal - rightTok.val) <= baseTol) {
-      let preservedGct = gctAmount;
-      if (
-        (preservedGct === null || preservedGct <= 0) &&
-        totalAmount > 0 &&
-        totalAmount < rightTok.val &&
-        Math.abs(totalAmount - round2(rightTok.val * 0.15)) <=
-          Math.max(0.5, rightTok.val * 0.01)
-      ) {
-        preservedGct = round2(totalAmount);
-      }
+  // 3. Creased/missing right-column total fallback when explicit gctAmount is known
+  if (gctAmount !== null && Number.isFinite(gctAmount) && gctAmount > 0) {
+    const expectedWithGct = round2(preTaxSubtotal + gctAmount);
+    if (
+      expectedWithGct > preTaxSubtotal &&
+      (totalAmount <= 0 || Math.abs(totalAmount - expectedWithGct) > baseTol)
+    ) {
       return {
         recovered: true,
-        totalAmount: rightTok.val,
-        gctAmount: preservedGct,
+        totalAmount: expectedWithGct,
+        gctAmount: round2(gctAmount),
       };
     }
   }
@@ -2777,6 +2851,16 @@ export function processDocumentAiInvoice(
         rawEntityText = fullText
           .slice(lineStart, nextNl >= 0 ? nextNl : fullText.length)
           .trim();
+        const decimalMatches = rawEntityText.match(/\d+\.\d{2}/g) || [];
+        if (decimalMatches.length < 2 && nextNl >= 0) {
+          const secondNl = fullText.indexOf('\n', nextNl + 1);
+          const nextLine = fullText
+            .slice(nextNl + 1, secondNl >= 0 ? secondNl : fullText.length)
+            .trim();
+          if (nextLine && (nextLine.match(/\d+\.\d{2}/g) || []).length >= 2) {
+            rawEntityText = `${rawEntityText} ${nextLine}`.trim();
+          }
+        }
       }
     }
 
@@ -3127,6 +3211,7 @@ export function processDocumentAiInvoice(
         quantity,
         unitPrice,
         totalPrice,
+        gctAmount,
         uom: resolvedUom,
         nameEn: line.description,
       });
