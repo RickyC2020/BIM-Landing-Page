@@ -82,6 +82,7 @@ export {
   reconcileDualQuantityColumn,
   recoverClippedLineTotalsFromShortfall,
   recoverLooseUnitsFromRawLineText,
+  resolveCasePackUnitSync,
   resolveDocumentAiProcessorUrl,
   resolveMerchantNameFromHeader,
   sanitizeExtractionValidation,
@@ -89,6 +90,7 @@ export {
 } from './documentAiPipeline';
 export type {
   CasePackMathResult,
+  CasePackUnitSyncResult,
   DocumentAiDateValue,
   DocumentAiDocumentInput,
   DocumentAiEntity,

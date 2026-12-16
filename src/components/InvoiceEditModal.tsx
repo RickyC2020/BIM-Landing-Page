@@ -32,8 +32,15 @@ import {
   evaluatePreSavePriceChecks,
   type PreSavePriceCheckResult,
 } from '../utils/priceCheck';
+import {
+  resolveCasePackUnitSync,
+  type CasePackUnitSyncResult,
+} from '@bim/ledger-core';
 
-type EditableLineItem = InvoiceLineItem & { _uid?: string };
+type EditableLineItem = InvoiceLineItem & {
+  _uid?: string;
+  _casePackConverted?: boolean;
+};
 
 function makeEditLineItemUid(suffix?: number): string {
   return `item-${Date.now()}-${suffix ?? 0}-${Math.random().toString(36).slice(2, 7)}`;
@@ -193,10 +200,36 @@ export function InvoiceEditModal({
       normalizePaymentRef(invoice.paymentConfirmationNumber) || '',
     );
     setItems(
-      invoice.items.map((it, idx) => ({
-        ...it,
-        _uid: makeEditLineItemUid(idx),
-      })),
+      invoice.items.map((it, idx) => {
+        const desc = String(it.nameEn || it.nameZh || '');
+        const caseSync = resolveCasePackUnitSync({
+          description: desc,
+          quantity: Number(it.quantity) || 0,
+          unitPrice: Number(it.unitPrice) || 0,
+          totalPrice: Number(it.totalPrice) || 0,
+          isCasePackPricing: Boolean(it.isCasePackPricing),
+          casePackMultiplier:
+            typeof it.casePackMultiplier === 'number'
+              ? it.casePackMultiplier
+              : null,
+          allowCasePriceSplit: false,
+        });
+        if (caseSync.applicable && caseSync.mode === 'expand_case_qty') {
+          return {
+            ...it,
+            quantity: caseSync.quantity,
+            unitPrice: caseSync.unitPrice,
+            totalPrice: caseSync.totalPrice,
+            isCasePackPricing: false,
+            _casePackConverted: true,
+            _uid: makeEditLineItemUid(idx),
+          };
+        }
+        return {
+          ...it,
+          _uid: makeEditLineItemUid(idx),
+        };
+      }),
     );
     originalLineTotalsRef.current = invoice.items.map(
       (it) => Number(it.totalPrice) || 0,
@@ -286,14 +319,36 @@ export function InvoiceEditModal({
       const safeNum = Number.isFinite(num) ? num : 0;
       if (field === 'quantity') {
         const totalPrice = +(safeNum * (Number(it.unitPrice) || 0)).toFixed(2);
-        return { ...it, quantity: safeNum, totalPrice };
+        return { ...it, quantity: safeNum, totalPrice, _casePackConverted: true };
       }
       if (field === 'unitPrice') {
         const totalPrice = +((Number(it.quantity) || 0) * safeNum).toFixed(2);
-        return { ...it, unitPrice: safeNum, totalPrice };
+        return { ...it, unitPrice: safeNum, totalPrice, _casePackConverted: true };
       }
       return { ...it, totalPrice: safeNum };
     });
+    setItems(next);
+    recalculateTotals(next);
+  };
+
+  const handleApplyCasePackUnitSync = (
+    idx: number,
+    sync: CasePackUnitSyncResult,
+  ) => {
+    if (!sync.applicable) return;
+    const next = items.map((it, i) =>
+      i === idx
+        ? {
+            ...it,
+            quantity: sync.quantity,
+            unitPrice: sync.unitPrice,
+            totalPrice: sync.totalPrice,
+            isCasePackPricing: false,
+            _casePackConverted: true,
+          }
+        : it,
+    );
+    originalLineTotalsRef.current[idx] = sync.totalPrice;
     setItems(next);
     recalculateTotals(next);
   };
@@ -418,7 +473,7 @@ export function InvoiceEditModal({
     const cleanDate = formatDisplayDate(date.trim() || invoice.date);
     const cleanItems = items
       .filter((it) => it.nameEn.trim() || it.nameZh.trim() || it.totalPrice > 0)
-      .map((it) => ({
+      .map(({ _uid: _ignoredUid, _casePackConverted: _ignoredConverted, ...it }) => ({
         ...it,
         nameEn: it.nameEn.trim() || it.nameZh.trim() || 'Item',
         nameZh: it.nameZh.trim() || it.nameEn.trim() || 'Item',
@@ -1228,6 +1283,34 @@ export function InvoiceEditModal({
                             </div>
                           </div>
                         )}
+                        {!it._casePackConverted && !hasRowWarning && (() => {
+                          const caseSync = resolveCasePackUnitSync({
+                            description: `${it.nameEn || ''} ${it.nameZh || ''}`,
+                            quantity: qtyNum,
+                            unitPrice: unitNum,
+                            totalPrice: totalNum,
+                            allowCasePriceSplit: true,
+                          });
+                          if (!caseSync.applicable || caseSync.mode !== 'split_case_price') {
+                            return null;
+                          }
+                          return (
+                            <div className="mt-1.5 flex items-center">
+                              <button
+                                type="button"
+                                onClick={() => handleApplyCasePackUnitSync(idx, caseSync)}
+                                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[10.5px] font-semibold text-blue-800 transition hover:bg-blue-100 cursor-pointer"
+                              >
+                                <Calculator className="h-3 w-3 text-blue-600" />
+                                <span>
+                                  {lang === 'zh'
+                                    ? `按单件换算 (×${caseSync.multiplier}): ${caseSync.quantity} × ${invoice.currency} ${caseSync.unitPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                    : `Convert to per-unit (×${caseSync.multiplier}): ${caseSync.quantity} × ${invoice.currency} ${caseSync.unitPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}

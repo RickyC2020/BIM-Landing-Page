@@ -291,11 +291,11 @@ const RETURNS_ALT_HEADER_RE =
 const RETURNS_HEADER_LOOSE_RE = /\bR\s*E\s*T\s*U\s*R\s*N\s*S\b/i;
 const TOTAL_RETURNS_RE = /\bT\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S\b/i;
 const AMOUNT_FIRST_SUMMARY_RE =
-  /^\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}\)?\s+(?:Sales|Returns|Sub[\-\s]?Total|GCT|Taxes|Tax|Grand\s*Total|Net\s*Total|Total)\b/i;
+  /^\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}[TEZ]?\)?\s+(?:Sales|Returns|Sub[\-\s]?Total|GCT|Taxes|Tax|Grand\s*Total|Net\s*Total|Total)\b/i;
 const LABEL_FIRST_RETURNS_AMOUNT_RE =
-  /^\s*(?:T\s*O\s*T\s*A\s*L\s+)?R\s*E\s*T\s*U\s*R\s*N\s*S\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}\)?\s*$/i;
+  /^\s*(?:T\s*O\s*T\s*A\s*L\s+)?R\s*E\s*T\s*U\s*R\s*N\s*S\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}[TEZ]?\)?\s*$/i;
 const LABEL_FIRST_SUMMARY_RE =
-  /^\s*(?:(?:T\s*O\s*T\s*A\s*L\s+)?(?:S\s*A\s*L\s*E\s*S|R\s*E\s*T\s*U\s*R\s*N\s*S)|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|GCT(?:\s*\d+%?)?|TAX(?:ES)?)\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}\)?\s*$/i;
+  /^\s*(?:(?:T\s*O\s*T\s*A\s*L\s+)?(?:S\s*A\s*L\s*E\s*S|R\s*E\s*T\s*U\s*R\s*N\s*S)|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|GCT(?:\s*\d+%?)?|TAX(?:ES)?)\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}[TEZ]?\)?\s*$/i;
 const TOTAL_SALES_LINE_RE = /\bT\s*O\s*T\s*A\s*L\s+S\s*A\s*L\s*E\s*S\b/im;
 const RETURNS_STOP_LINE_RE =
   /\b(?:T\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|I\s*N\s*V\s*O\s*I\s*C\s*E\s+T\s*O\s*T\s*A\s*L|T\s*O\s*T\s*A\s*L\s+(?:D\s*U\s*E|G\s*C\s*T)|A\s*M\s*O\s*U\s*N\s*T\s+D\s*U\s*E)\b/im;
@@ -624,6 +624,10 @@ export function parseFuzzyNumber(raw: unknown): number | null {
     cleaned = cleaned.slice(1);
   }
 
+  // Strip a single trailing tax-code suffix ('T' = taxable, 'E' = exempt, 'Z' = zero-rated)
+  // immediately following a valid numeric/decimal value (e.g. "4675.20T", "30052.80E").
+  cleaned = cleaned.replace(/^(\d+(?:\.\d+)?)[TEZ]$/i, '$1');
+
   if (!/^\d+(?:\.\d+)?$/.test(cleaned)) {
     // Attempt extracting a single clean number token if surrounded by punctuation (e.g. "$ 20400/-")
     const tokenMatch = /(\d+(?:\.\d+)?)/.exec(cleaned);
@@ -674,7 +678,166 @@ export function extractPackMultipliersFromDescription(description: string): numb
     compMatch = compoundRe.exec(text);
   }
 
+  // Also detect standalone pack-count suffixes like "96's", "24's", "24pk", "12 pack"
+  const suffixRe = /\b(\d+)\s*(?:['’]s\b|pks?\b|packs?\b|pcs?\b|ct\b)/gi;
+  let suffixMatch: RegExpExecArray | null = suffixRe.exec(text);
+  while (suffixMatch !== null) {
+    const val = parseInt(suffixMatch[1], 10);
+    if (
+      Number.isInteger(val) &&
+      val >= BIM_V1_THRESHOLDS.CASE_PACK_MIN_MULTIPLIER &&
+      val <= BIM_V1_THRESHOLDS.CASE_PACK_MAX_MULTIPLIER
+    ) {
+      multipliers.add(val);
+    }
+    suffixMatch = suffixRe.exec(text);
+  }
+
   return Array.from(multipliers);
+}
+
+export interface CasePackUnitSyncResult {
+  applicable: boolean;
+  mode: 'none' | 'expand_case_qty' | 'split_case_price';
+  multiplier: number | null;
+  caseQty: number | null;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+}
+
+/**
+ * Synchronizes case-pack line items to per-unit quantities and unit prices without
+ * double-counting cases (`cases * packMultiplier`, never `cases * packMultiplier + cases`):
+ * - `expand_case_qty`: Item already has per-unit `unitPrice` and case-count `quantity`
+ *   where `quantity * multiplier * unitPrice ≈ totalPrice` (e.g., `2 cases × 24 × 97.40 = 4675.20`).
+ *   Expands `quantity` to `48` while keeping `unitPrice = 97.40` and `totalPrice = 4675.20`.
+ * - `split_case_price`: Item has per-case `unitPrice` (`quantity * unitPrice ≈ totalPrice`,
+ *   e.g., `2 × 2337.60 = 4675.20` on `"24 x 105g"`). Computes synchronized per-unit conversion
+ *   (`48 × 97.40 = 4675.20`) for explicit one-tap conversion in Edit modals.
+ */
+export function resolveCasePackUnitSync(params: {
+  description?: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  isCasePackPricing?: boolean;
+  casePackMultiplier?: number | null;
+  allowCasePriceSplit?: boolean;
+}): CasePackUnitSyncResult {
+  const {
+    description = '',
+    quantity,
+    unitPrice,
+    totalPrice,
+    isCasePackPricing = false,
+    casePackMultiplier = null,
+    allowCasePriceSplit = false,
+  } = params;
+
+  const qty = Number(quantity) || 0;
+  const unit = Number(unitPrice) || 0;
+  const total = Number(totalPrice) || 0;
+  const noop: CasePackUnitSyncResult = {
+    applicable: false,
+    mode: 'none',
+    multiplier: null,
+    caseQty: null,
+    quantity: qty,
+    unitPrice: unit,
+    totalPrice: total,
+  };
+
+  if (qty <= 0 || unit <= 0 || total <= 0) return noop;
+
+  const descMults = extractPackMultipliersFromDescription(description).sort(
+    (a, b) => b - a,
+  );
+  const candidateMults: number[] = [];
+  if (
+    typeof casePackMultiplier === 'number' &&
+    Number.isInteger(casePackMultiplier) &&
+    casePackMultiplier >= BIM_V1_THRESHOLDS.CASE_PACK_MIN_MULTIPLIER &&
+    casePackMultiplier <= BIM_V1_THRESHOLDS.CASE_PACK_MAX_MULTIPLIER
+  ) {
+    candidateMults.push(casePackMultiplier);
+  }
+  for (const m of descMults) {
+    if (!candidateMults.includes(m)) candidateMults.push(m);
+  }
+
+  const lineTol = Math.max(0.05, total * 0.005);
+  const directMatches = Math.abs(qty * unit - total) <= lineTol;
+
+  // Case A: Per-unit price stored with case-count quantity (e.g. qty=2, unit=97.40, total=4675.20, mult=24 -> qty=48)
+  if (!directMatches) {
+    for (const mult of candidateMults) {
+      const expandedQty = Number((qty * mult).toFixed(3));
+      if (Math.abs(expandedQty * unit - total) <= lineTol) {
+        return {
+          applicable: true,
+          mode: 'expand_case_qty',
+          multiplier: mult,
+          caseQty: qty,
+          quantity: expandedQty,
+          unitPrice: round2(unit),
+          totalPrice: round2(total),
+        };
+      }
+    }
+    // Also support explicit isCasePackPricing when multiplier is inferred from ratio
+    if (isCasePackPricing) {
+      const impliedMult = total / (qty * unit);
+      const roundedMult = Math.round(impliedMult);
+      if (
+        Number.isInteger(roundedMult) &&
+        roundedMult >= BIM_V1_THRESHOLDS.CASE_PACK_MIN_MULTIPLIER &&
+        roundedMult <= BIM_V1_THRESHOLDS.CASE_PACK_MAX_MULTIPLIER &&
+        Math.abs(impliedMult - roundedMult) <= 0.02
+      ) {
+        const expandedQty = Number((qty * roundedMult).toFixed(3));
+        if (Math.abs(expandedQty * unit - total) <= lineTol) {
+          return {
+            applicable: true,
+            mode: 'expand_case_qty',
+            multiplier: roundedMult,
+            caseQty: qty,
+            quantity: expandedQty,
+            unitPrice: round2(unit),
+            totalPrice: round2(total),
+          };
+        }
+      }
+    }
+    return noop;
+  }
+
+  // Case B: Per-case price stored with case-count quantity (e.g. qty=2, unit=2337.60, total=4675.20, desc="24 x 105g")
+  if (!allowCasePriceSplit || candidateMults.length === 0) {
+    return noop;
+  }
+
+  const bestMult = candidateMults[0];
+  // Avoid suggesting a split when the row already looks like per-unit pricing (e.g. qty=48, unit=97.40 on 24x)
+  if (qty >= bestMult && unit < 200) {
+    return noop;
+  }
+  const splitUnit = round2(unit / bestMult);
+  const splitQty = Number((qty * bestMult).toFixed(3));
+  const splitTol = Math.max(0.5, total * 0.005);
+  if (splitUnit <= 0 || Math.abs(splitQty * splitUnit - total) > splitTol) {
+    return noop;
+  }
+
+  return {
+    applicable: true,
+    mode: 'split_case_price',
+    multiplier: bestMult,
+    caseQty: qty,
+    quantity: splitQty,
+    unitPrice: splitUnit,
+    totalPrice: round2(total),
+  };
 }
 
 export function normalizeQuantityValue(params: {
@@ -904,8 +1067,8 @@ export function recoverLooseUnitsFromRawLineText(params: {
     if (cleanCode && tokClean === cleanCode) continue;
     if (i === 0 && /^\d{4,}$/.test(tokClean)) continue;
 
-    // Standalone decimal monetary token (e.g. 139.14, 1,669.68, $139.14)
-    if (/^\$?\d{1,3}(?:,\d{3})*\.\d{2,4}$|^\$?\d+\.\d{2,4}$/.test(tok)) {
+    // Standalone decimal monetary token (e.g. 139.14, 1,669.68, $139.14, 4675.20T)
+    if (/^\$?\d{1,3}(?:,\d{3})*\.\d{2,4}[TEZ]?$|^\$?\d+\.\d{2,4}[TEZ]?$/i.test(tok)) {
       const val = parseFuzzyNumber(tok);
       if (val !== null && val > 0) {
         if (Math.abs(val - totalAmount) <= 0.05) {
@@ -1072,7 +1235,7 @@ export function recoverClippedLineTotalsFromShortfall(params: {
       if (cleanCode && tokClean === cleanCode) continue;
       if (t === 0 && /^\d{4,}$/.test(tokClean)) continue;
 
-      if (!/^\$?\d{1,3}(?:,\d{3})*\.\d{2}[A-Za-z]?$|^\$?\d+\.\d{2}[A-Za-z]?$/.test(tok)) {
+      if (!/^\$?\d{1,3}(?:,\d{3})*\.\d{2}[TEZ]?$|^\$?\d+\.\d{2}[TEZ]?$/i.test(tok)) {
         continue;
       }
       const candTotal = parseFuzzyNumber(tok);
@@ -1658,19 +1821,19 @@ function extractSalesAndReturnsTotalsFromText(
   }
 
   if (salesTotal <= 0 && fullText) {
-    // 1a. Label-first: "TOTAL SALES: 138,531.84" or "Sales: $9,456.54"
+    // 1a. Label-first: "TOTAL SALES: 138,531.84" or "Sales: $9,456.54T"
     const labelSales =
-      /(?:^|\n)[ \t]*(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L[ \t]+)?S[ \t]*A[ \t]*L[ \t]*E[ \t]*S\b[^\d\-(\n]*([\(\-]?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}\)?)/i.exec(
+      /(?:^|\n)[ \t]*(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L[ \t]+)?S[ \t]*A[ \t]*L[ \t]*E[ \t]*S\b[^\d\-(\n]*([\(\-]?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}[TEZ]?\)?)/i.exec(
         fullText,
       );
     if (labelSales) {
       const parsed = parseFuzzyNumber(labelSales[1]);
       if (parsed !== null && parsed > 0) salesTotal = round2(parsed);
     }
-    // 1b. Amount-first (Kiss Baking style): "9,456.54 Sales" (same line only)
+    // 1b. Amount-first (Kiss Baking style): "9,456.54 Sales" or "9,456.54T Sales" (same line only)
     if (salesTotal <= 0) {
       const amtFirstSales =
-        /(?:^|\n|[ \t])(?:JMD|USD|J?\$)?[ \t]*([\d,]+\.\d{2})[ \t]+Sales\b(?![ \t]*:)/i.exec(
+        /(?:^|\n|[ \t])(?:JMD|USD|J?\$)?[ \t]*([\d,]+\.\d{2}[TEZ]?)[ \t]+Sales\b(?![ \t]*:)/i.exec(
           fullText,
         );
       if (amtFirstSales) {
@@ -1681,10 +1844,10 @@ function extractSalesAndReturnsTotalsFromText(
   }
 
   if (returnsTotal <= 0 && fullText) {
-    // 2a. Label-first: "TOTAL RETURNS: -568.40", "LESS RETURNS: 1,415.71", "RETURNS TOTAL -568.40",
+    // 2a. Label-first: "TOTAL RETURNS: -568.40", "LESS RETURNS: 1,415.71T", "RETURNS TOTAL -568.40",
     // including single-newline label/amount splits
     const labelReturns =
-      /(?:^|\n)[ \t]*(?:(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L|L[ \t]*E[ \t]*S[ \t]*S|C[ \t]*R[ \t]*E[ \t]*D[ \t]*I[ \t]*T)[ \t]+)?R[ \t]*E[ \t]*T[ \t]*U[ \t]*R[ \t]*N[ \t]*S(?:[ \t]+T[ \t]*O[ \t]*T[ \t]*A[ \t]*L)?[ \t]*:?[ \t]*(?:\n[ \t]*)?(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}\)?)/i.exec(
+      /(?:^|\n)[ \t]*(?:(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L|L[ \t]*E[ \t]*S[ \t]*S|C[ \t]*R[ \t]*E[ \t]*D[ \t]*I[ \t]*T)[ \t]+)?R[ \t]*E[ \t]*T[ \t]*U[ \t]*R[ \t]*N[ \t]*S(?:[ \t]+T[ \t]*O[ \t]*T[ \t]*A[ \t]*L)?[ \t]*:?[ \t]*(?:\n[ \t]*)?(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}[TEZ]?\)?)/i.exec(
         fullText,
       );
     if (labelReturns) {
@@ -1693,10 +1856,10 @@ function extractSalesAndReturnsTotalsFromText(
         returnsTotal = round2(Math.abs(parsed));
       }
     }
-    // 2b. Amount-first (Kiss Baking style): "1,415.71 Returns" (same line only)
+    // 2b. Amount-first (Kiss Baking style): "1,415.71 Returns" or "1,415.71T Returns" (same line only)
     if (returnsTotal <= 0) {
       const amtFirstReturns =
-        /(?:^|\n|[ \t])(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}\)?)[ \t]+Returns\b(?![ \t]*:)/i.exec(
+        /(?:^|\n|[ \t])(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}[TEZ]?\)?)[ \t]+Returns\b(?![ \t]*:)/i.exec(
           fullText,
         );
       if (amtFirstReturns) {
@@ -1710,7 +1873,7 @@ function extractSalesAndReturnsTotalsFromText(
 
   if (fullText) {
     const amtFirstSub =
-      /(?:^|\n|[ \t])(?:JMD|USD|J?\$)?[ \t]*([\d,]+\.\d{2})[ \t]+Sub[\- ]?Total\b/i.exec(
+      /(?:^|\n|[ \t])(?:JMD|USD|J?\$)?[ \t]*([\d,]+\.\d{2}[TEZ]?)[ \t]+Sub[\- ]?Total\b/i.exec(
         fullText,
       );
     if (amtFirstSub) {

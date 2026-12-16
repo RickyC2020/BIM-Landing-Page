@@ -765,6 +765,17 @@ function normalizeLineItem(raw: unknown): InvoiceLineItem {
     totalPrice: item.totalPrice,
     ...(explicitSku ? { itemCode: explicitSku, sku: explicitSku } : {}),
     ...(rawObj.isSample === true ? { isSample: true } : {}),
+    ...(rawObj.isCasePackPricing === true
+      ? {
+          isCasePackPricing: true,
+          casePackMultiplier:
+            typeof rawObj.casePackMultiplier === 'number' &&
+            Number.isFinite(rawObj.casePackMultiplier) &&
+            rawObj.casePackMultiplier > 1
+              ? rawObj.casePackMultiplier
+              : null,
+        }
+      : {}),
   };
 }
 
