@@ -300,6 +300,8 @@ export interface DocumentAiPostProcessResult {
 
 const PROMO_TEXT_RE = /no\s*charge|free|bonus|foc/i;
 const ZERO_SAMPLE_DESC_RE = /\b(no\s*charge|free|bonus|foc|samples?)\b/i;
+const FREE_GOODS_DESC_RE =
+  /\b(no\s*charge|free|bonus|foc|samples?|bogo|promo(?:tion(?:al)?)?|100%\s*discount)\b/i;
 const RETURNS_HEADER_LINE_RE =
   /^\s*[-=*]*\s*R\s*E\s*T\s*U\s*R\s*N\s*S(?:\s*[:\-–—]\s*.*)?\s*[-=*]*\s*$/i;
 const RETURNS_ALT_HEADER_RE =
@@ -607,6 +609,53 @@ export function resolveDocumentAiProcessorUrl(options?: {
 export function isPromotionalText(raw: unknown): boolean {
   if (raw === null || raw === undefined) return false;
   return PROMO_TEXT_RE.test(String(raw).trim());
+}
+
+/**
+ * Returns true for unpurchased pre-printed catalog/order-form rows that have
+ * explicit non-positive quantity (`<= 0`) and zero/missing line total—even if a
+ * catalog list/unit price is printed—while preserving returns (`< 0`), genuine
+ * promotional/free/sample rows, and zero-cost rows with `quantity > 0`.
+ */
+export function isUnpurchasedZeroCatalogRow(params: {
+  rawQuantity: unknown;
+  rawTotal: unknown;
+  rawUnitText?: unknown;
+  rawTotalText?: unknown;
+  description?: string;
+  isPromotional?: boolean;
+  isSample?: boolean;
+  isReturn?: boolean;
+}): boolean {
+  if (params.isReturn || params.isPromotional || params.isSample) {
+    return false;
+  }
+  const desc = String(params.description || '').trim();
+  if (
+    isPromotionalText(params.rawTotalText) ||
+    isPromotionalText(params.rawUnitText) ||
+    isPromotionalText(params.rawTotal) ||
+    FREE_GOODS_DESC_RE.test(desc) ||
+    RETURN_PREFIX_DESC_RE.test(desc)
+  ) {
+    return false;
+  }
+
+  const parsedQty = parseFuzzyNumber(params.rawQuantity);
+  const parsedTotal = parseFuzzyNumber(params.rawTotal);
+
+  if (
+    (parsedQty !== null && parsedQty < 0) ||
+    (parsedTotal !== null && parsedTotal < 0)
+  ) {
+    return false;
+  }
+
+  return (
+    parsedQty !== null &&
+    parsedQty <= 0 &&
+    (parsedTotal === null || parsedTotal <= 0)
+  );
 }
 
 /**
@@ -2816,7 +2865,19 @@ export function processDocumentAiInvoice(
     coreConfidences.push(subtotalEntity.confidence);
   }
 
-  let normalizedItems: NormalizedExtractedLineItem[] = rawLines.map((line) => {
+  const activeRawLines = rawLines.filter(
+    (line) =>
+      !isUnpurchasedZeroCatalogRow({
+        rawQuantity: line.rawQtyVal ?? line.rawQtyText,
+        rawTotal: line.rawTotalVal ?? line.rawTotalText,
+        rawUnitText: line.rawUnitText,
+        rawTotalText: line.rawTotalText,
+        description: line.description,
+        isReturn: line.isReturn,
+      }),
+  );
+
+  let normalizedItems: NormalizedExtractedLineItem[] = activeRawLines.map((line) => {
     // Rule 1 per-line GCT check
     let gctAmount: number | null = null;
     if (line.rawGctVal !== null && line.rawGctVal > 0) {
@@ -3022,7 +3083,7 @@ export function processDocumentAiInvoice(
   if (invoiceTotal > 0 && normalizedItems.length > 0) {
     const clippedRecovery = recoverClippedLineTotalsFromShortfall({
       items: normalizedItems,
-      rawLineTexts: rawLines.map((l) => l.rawEntityText),
+      rawLineTexts: activeRawLines.map((l) => l.rawEntityText),
       salesTotal,
       subtotal,
       returnsTotal,
@@ -3804,6 +3865,21 @@ export function normalizeExtractedInvoicePayload(
         isSample: true,
         mathResolved: true,
       });
+      continue;
+    }
+
+    if (
+      isUnpurchasedZeroCatalogRow({
+        rawQuantity: it.quantity ?? it.qty,
+        rawTotal: it.totalPrice ?? it.price,
+        rawUnitText: it.unitPrice,
+        rawTotalText: it.totalPrice ?? it.price,
+        description: `${nameEn} ${nameZh}`,
+        isPromotional: Boolean(it.isPromotional),
+        isSample: Boolean(it.isSample),
+        isReturn: Boolean(it.isReturn),
+      })
+    ) {
       continue;
     }
 

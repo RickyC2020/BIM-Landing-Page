@@ -75,6 +75,7 @@ export {
   formatTodayLocalISO,
   isPromotionalText,
   isTaxInclusiveLineMathValid,
+  isUnpurchasedZeroCatalogRow,
   normalizeExtractedInvoicePayload,
   normalizeInvoiceTaxMode,
   normalizeLineItemTaxMode,
