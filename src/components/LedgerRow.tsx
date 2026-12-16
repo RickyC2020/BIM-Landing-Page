@@ -108,6 +108,11 @@ export const LedgerRow = memo(function LedgerRow({
                 {lang === 'zh' ? '待核对' : 'Needs Review'}
               </span>
             )}
+            {inv.invoiceTaxMode === 'tax_inclusive' && (
+              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700">
+                {lang === 'zh' ? '含税' : 'GCT incl.'}
+              </span>
+            )}
             {(inv.hasCreditNote || (inv.creditAmount ?? 0) > 0) && (
               <span className="inline-flex items-center whitespace-nowrap rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700 tabular-nums">
                 {lang === 'zh' ? '贷项通知单' : 'Credit Note'}
@@ -401,6 +406,11 @@ export const LedgerRow = memo(function LedgerRow({
                         <div className="min-w-0 text-left font-medium text-[#0F172A]">
                           <div className="flex flex-wrap items-center gap-2">
                             <span>{primaryName}</span>
+                            {item.taxMode === 'tax_inclusive' && (
+                              <span className="inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700">
+                                {lang === 'zh' ? '含税' : 'GCT incl.'}
+                              </span>
+                            )}
                             {showHike && (
                               <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-700">
                                 ▲ +{hikePct}%

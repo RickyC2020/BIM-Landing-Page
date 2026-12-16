@@ -1,4 +1,10 @@
 export type LedgerLanguage = 'en' | 'zh';
+export type LineItemTaxMode = 'tax_inclusive' | 'tax_exclusive' | 'tax_exempt';
+export type InvoiceTaxMode =
+  | 'tax_inclusive'
+  | 'tax_exclusive'
+  | 'mixed'
+  | 'tax_exempt';
 
 export interface LedgerLineItem {
   sku?: string | null;
@@ -20,6 +26,7 @@ export interface LedgerLineItem {
   skuLinked?: boolean;
   uom?: string | null;
   gctAmount?: number | null;
+  taxMode?: LineItemTaxMode;
   isPromotional?: boolean;
   isSample?: boolean;
   isReturn?: boolean;
@@ -46,6 +53,9 @@ export interface LedgerInvoiceRecord {
   total?: number | null;
   subtotal?: number | null;
   taxAmount?: number | null;
+  taxLabel?: string | null;
+  taxRate?: number | null;
+  invoiceTaxMode?: InvoiceTaxMode;
   items?: LedgerLineItem[];
   isDuplicate?: boolean;
   duplicateDismissed?: boolean;

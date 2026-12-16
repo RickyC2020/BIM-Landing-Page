@@ -3,6 +3,8 @@ import type {
   ExtractedLineItemFieldConfidences,
   ExtractionValidation,
   ExtractionValidationReason,
+  InvoiceTaxMode,
+  LineItemTaxMode,
 } from './types';
 
 export const DOCUMENT_AI_DEFAULT_PROCESSOR_NAME =
@@ -202,6 +204,7 @@ export interface NormalizedExtractedLineItem {
   price: number;
   uom?: string;
   gctAmount?: number | null;
+  taxMode?: LineItemTaxMode;
   isPromotional?: boolean;
   isSample?: boolean;
   isReturn?: boolean;
@@ -249,6 +252,7 @@ export interface NormalizedExtractedInvoice {
   taxAmount: number;
   taxLabel: string;
   taxRate: number;
+  invoiceTaxMode?: InvoiceTaxMode;
   items: NormalizedExtractedLineItem[];
   returnedItems?: NormalizedExtractedLineItem[];
   needsTotalReview?: boolean;
@@ -1383,6 +1387,147 @@ export function isTaxInclusiveLineMathValid(params: {
   }
 
   return { valid: false, preTaxSubtotal, inferredGctAmount: null };
+}
+
+const VALID_LINE_TAX_MODES = new Set<LineItemTaxMode>([
+  'tax_inclusive',
+  'tax_exclusive',
+  'tax_exempt',
+]);
+const VALID_INVOICE_TAX_MODES = new Set<InvoiceTaxMode>([
+  'tax_inclusive',
+  'tax_exclusive',
+  'mixed',
+  'tax_exempt',
+]);
+
+export function normalizeLineItemTaxMode(raw: unknown): LineItemTaxMode | undefined {
+  const clean = String(raw || '').trim().toLowerCase() as LineItemTaxMode;
+  return VALID_LINE_TAX_MODES.has(clean) ? clean : undefined;
+}
+
+export function normalizeInvoiceTaxMode(raw: unknown): InvoiceTaxMode | undefined {
+  const clean = String(raw || '').trim().toLowerCase() as InvoiceTaxMode;
+  return VALID_INVOICE_TAX_MODES.has(clean) ? clean : undefined;
+}
+
+/**
+ * Resolves the canonical tax treatment for a single line item.
+ */
+export function resolveLineItemTaxMode(params: {
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  gctAmount?: number | null;
+  invoiceTaxAmount?: number;
+  existingTaxMode?: unknown;
+}): LineItemTaxMode {
+  const explicit = normalizeLineItemTaxMode(params.existingTaxMode);
+  if (explicit) return explicit;
+
+  const qty = Number(params.quantity) || 0;
+  const unit = Number(params.unitPrice) || 0;
+  const total = Number(params.totalPrice) || 0;
+  const gct =
+    params.gctAmount !== undefined && params.gctAmount !== null
+      ? Number(params.gctAmount)
+      : 0;
+  const invTax = Number(params.invoiceTaxAmount) || 0;
+
+  if (
+    isTaxInclusiveLineMathValid({
+      quantity: qty,
+      unitPrice: unit,
+      totalAmount: total,
+      gctAmount: gct > 0 ? gct : null,
+    }).valid
+  ) {
+    return 'tax_inclusive';
+  }
+  if (Number.isFinite(gct) && gct > 0) {
+    return 'tax_exclusive';
+  }
+  if (invTax > 0) {
+    return 'tax_exclusive';
+  }
+  return 'tax_exempt';
+}
+
+/**
+ * Resolves the canonical document-level tax mode from line items and totals.
+ */
+export function resolveInvoiceTaxMode(params: {
+  items?: Array<{
+    quantity?: number | string | null;
+    qty?: number | string | null;
+    unitPrice?: number | string | null;
+    totalPrice?: number | string | null;
+    price?: number | string | null;
+    gctAmount?: number | null;
+    taxMode?: unknown;
+    isPromotional?: boolean;
+    isSample?: boolean;
+    isReturn?: boolean;
+  }>;
+  subtotal?: number;
+  taxAmount?: number;
+  total?: number;
+  returnsTotal?: number;
+  existingInvoiceTaxMode?: unknown;
+}): InvoiceTaxMode {
+  const explicit = normalizeInvoiceTaxMode(params.existingInvoiceTaxMode);
+  if (explicit) return explicit;
+
+  const items = Array.isArray(params.items) ? params.items : [];
+  const taxAmount = Math.max(0, Number(params.taxAmount) || 0);
+  const total = Math.max(0, Number(params.total) || 0);
+  const returnsTotal = Math.max(0, Number(params.returnsTotal) || 0);
+
+  let inclusiveCount = 0;
+  let nonInclusiveCount = 0;
+  let itemsSum = 0;
+
+  for (const it of items) {
+    if (!it || it.isPromotional || it.isSample || it.isReturn) continue;
+    const qty = Number(it.quantity ?? it.qty ?? 0) || 0;
+    const unit = Number(it.unitPrice ?? 0) || 0;
+    const lineTotal = Number(it.totalPrice ?? it.price ?? 0) || 0;
+    if (lineTotal > 0) itemsSum = round2(itemsSum + lineTotal);
+    const explicitMode = normalizeLineItemTaxMode(it.taxMode);
+    const isInc =
+      explicitMode === 'tax_inclusive' ||
+      (!explicitMode &&
+        isTaxInclusiveLineMathValid({
+          quantity: qty,
+          unitPrice: unit,
+          totalAmount: lineTotal,
+          gctAmount: it.gctAmount,
+        }).valid);
+    if (isInc) {
+      inclusiveCount += 1;
+    } else if (lineTotal > 0) {
+      nonInclusiveCount += 1;
+    }
+  }
+
+  if (inclusiveCount > 0 && nonInclusiveCount === 0) return 'tax_inclusive';
+  if (inclusiveCount > 0 && nonInclusiveCount > 0) return 'mixed';
+
+  if (taxAmount > 0) {
+    const netSum = round2(Math.max(0, itemsSum - returnsTotal));
+    const tol = Math.max(0.2, round2(total * 0.005));
+    if (
+      total > 0 &&
+      netSum > 0 &&
+      Math.abs(netSum - total) <= tol &&
+      Math.abs(netSum + taxAmount - total) > tol
+    ) {
+      return 'tax_inclusive';
+    }
+    return 'tax_exclusive';
+  }
+
+  return 'tax_exempt';
 }
 
 /**
@@ -2839,6 +2984,17 @@ export function processDocumentAiInvoice(
       failedLineMathCount += 1;
     }
 
+    const lineTaxMode: LineItemTaxMode =
+      mathCheck.mode === 'tax_inclusive'
+        ? 'tax_inclusive'
+        : resolveLineItemTaxMode({
+            quantity,
+            unitPrice,
+            totalPrice,
+            gctAmount,
+            invoiceTaxAmount: totalGct,
+          });
+
     return {
       itemCode: line.code,
       nameEn: line.description,
@@ -2850,6 +3006,7 @@ export function processDocumentAiInvoice(
       price: totalPrice,
       ...(resolvedUom ? { uom: resolvedUom } : {}),
       gctAmount,
+      taxMode: lineTaxMode,
       ...(isCasePackPricing
         ? {
             isCasePackPricing: true,
@@ -3105,6 +3262,14 @@ export function processDocumentAiInvoice(
         }
       : undefined;
 
+  const invoiceTaxMode = resolveInvoiceTaxMode({
+    items: normalizedItems,
+    subtotal,
+    taxAmount: totalGct,
+    total: invoiceTotal,
+    returnsTotal,
+  });
+
   const invoice: NormalizedExtractedInvoice = {
     companyName: merchantResolved.merchantName,
     ...(resolvedCustomerNumber ? { accountNumber: resolvedCustomerNumber } : {}),
@@ -3120,6 +3285,7 @@ export function processDocumentAiInvoice(
     taxAmount: totalGct,
     taxLabel,
     taxRate,
+    invoiceTaxMode,
     items: normalizedItems,
     ...(returnedItems.length > 0 ? { returnedItems } : {}),
     ...(inferredTotalUsed
@@ -3720,6 +3886,19 @@ export function normalizeExtractedInvoicePayload(
         ? it.casePackMultiplier
         : mathCheck.casePackMultiplier;
 
+    const resolvedLineTaxMode = resolveLineItemTaxMode({
+      quantity,
+      unitPrice,
+      totalPrice,
+      gctAmount: parsedGct ?? null,
+      invoiceTaxAmount: parseSafeNumber(
+        src.taxAmount ?? src.tax ?? src.gct ?? src.gst,
+        0,
+      ),
+      existingTaxMode:
+        mathCheck.mode === 'tax_inclusive' ? 'tax_inclusive' : it.taxMode,
+    });
+
     items.push({
       itemCode,
       nameEn,
@@ -3731,6 +3910,7 @@ export function normalizeExtractedInvoicePayload(
       price: totalPrice,
       ...(resolvedUom ? { uom: resolvedUom } : {}),
       ...(parsedGct !== undefined ? { gctAmount: parsedGct } : {}),
+      taxMode: resolvedLineTaxMode,
       ...(isCasePack
         ? {
             isCasePackPricing: true,
@@ -3799,6 +3979,15 @@ export function normalizeExtractedInvoicePayload(
       ? (src.fieldConfidences as ExtractedFieldConfidences)
       : undefined;
 
+  const resolvedInvoiceTaxMode = resolveInvoiceTaxMode({
+    items,
+    subtotal: rawSubtotal > 0 ? round2(rawSubtotal) : 0,
+    taxAmount,
+    total,
+    returnsTotal,
+    existingInvoiceTaxMode: src.invoiceTaxMode,
+  });
+
   const out: NormalizedExtractedInvoice = {
     companyName: String(src.companyName ?? src.supplierName ?? '').trim(),
     ...(rawAccountNumber ? { accountNumber: rawAccountNumber } : {}),
@@ -3814,6 +4003,7 @@ export function normalizeExtractedInvoicePayload(
     taxAmount,
     taxLabel: String(src.taxLabel ?? '').trim(),
     taxRate,
+    invoiceTaxMode: resolvedInvoiceTaxMode,
     items,
     ...(returnedItems.length > 0 ? { returnedItems } : {}),
     ...(needsTotalReview

@@ -6,6 +6,8 @@ import {
   type DocumentAiValidationDiagnostics,
   type ExtractedFieldConfidences,
   type ExtractionValidation,
+  type InvoiceTaxMode,
+  type LineItemTaxMode,
 } from '@bim/ledger-core';
 import { functions } from '../firebase';
 
@@ -18,6 +20,7 @@ export interface ExtractedLineItem {
   totalPrice: number;
   uom?: string;
   gctAmount?: number | null;
+  taxMode?: LineItemTaxMode;
   isPromotional?: boolean;
   isSample?: boolean;
   isReturn?: boolean;
@@ -40,6 +43,7 @@ export interface ExtractedInvoiceData {
   taxAmount: number;
   taxLabel: string;
   taxRate: number;
+  invoiceTaxMode?: InvoiceTaxMode;
   items: ExtractedLineItem[];
   returnedItems?: ExtractedLineItem[];
   needsTotalReview?: boolean;
@@ -546,6 +550,7 @@ export async function extractInvoiceFromImage(
     totalPrice: it.totalPrice,
     ...(it.uom ? { uom: it.uom } : {}),
     ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+    ...(it.taxMode ? { taxMode: it.taxMode } : {}),
     ...(it.isPromotional ? { isPromotional: true } : {}),
     ...(it.isSample ? { isSample: true } : {}),
     ...(it.isCasePackPricing
@@ -596,6 +601,9 @@ export async function extractInvoiceFromImage(
     taxAmount: normalized.taxAmount,
     taxLabel: normalized.taxLabel,
     taxRate: normalized.taxRate,
+    ...(normalized.invoiceTaxMode
+      ? { invoiceTaxMode: normalized.invoiceTaxMode }
+      : {}),
     items,
     ...(returnedItems && returnedItems.length > 0 ? { returnedItems } : {}),
     ...(normalized.needsTotalReview

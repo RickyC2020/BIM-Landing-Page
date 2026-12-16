@@ -1,13 +1,18 @@
 import {
   isPromotionalText,
+  normalizeInvoiceTaxMode,
+  normalizeLineItemTaxMode,
   parseFuzzyNumber,
+  resolveInvoiceTaxMode,
   sanitizeExtractionValidation,
 } from './documentAiPipeline';
 import { LEDGER_RULES } from './rules';
 import type {
   ExtractionValidation,
+  InvoiceTaxMode,
   LedgerInvoiceRecord,
   LedgerLineItem,
+  LineItemTaxMode,
 } from './types';
 
 const SKU_PLACEHOLDER_VALUES = new Set([
@@ -284,6 +289,14 @@ export function normalizeLedgerLineItem(raw: unknown): NormalizedLedgerLineItem 
     totalPrice = Math.round(unitPrice * qty * 100) / 100;
   }
 
+  const parsedGct =
+    it.gctAmount !== undefined && it.gctAmount !== null && it.gctAmount !== ''
+      ? parseFuzzyNumber(it.gctAmount)
+      : null;
+  const normalizedTaxMode: LineItemTaxMode | undefined = normalizeLineItemTaxMode(
+    it.taxMode,
+  );
+
   return {
     ...it,
     sku,
@@ -294,6 +307,8 @@ export function normalizeLedgerLineItem(raw: unknown): NormalizedLedgerLineItem 
     quantity: qty,
     unitPrice,
     totalPrice,
+    ...(parsedGct !== null && parsedGct >= 0 ? { gctAmount: parsedGct } : {}),
+    ...(normalizedTaxMode ? { taxMode: normalizedTaxMode } : {}),
   };
 }
 
@@ -326,6 +341,19 @@ export function normalizeLedgerReceipt(
   const total = parsedTotal !== null ? parsedTotal : 0;
   const parsedTax = parseFuzzyNumber(data.taxAmount ?? data.gctAmount ?? 0);
   const taxAmount = parsedTax !== null ? parsedTax : 0;
+  const taxLabel = String(data.taxLabel || '').trim();
+  const parsedTaxRate = parseFuzzyNumber(data.taxRate);
+  const taxRate = parsedTaxRate !== null && parsedTaxRate >= 0 ? parsedTaxRate : 0;
+  const explicitInvoiceTaxMode = normalizeInvoiceTaxMode(data.invoiceTaxMode);
+  const invoiceTaxMode: InvoiceTaxMode =
+    explicitInvoiceTaxMode ||
+    resolveInvoiceTaxMode({
+      items,
+      subtotal: parseFuzzyNumber(data.subtotal) ?? 0,
+      taxAmount,
+      total,
+      returnsTotal: Math.abs(parseFuzzyNumber(data.returnsTotal) ?? 0),
+    });
   const parsedSubtotal = parseFuzzyNumber(data.subtotal ?? Math.max(0, total - taxAmount));
   const subtotal = parsedSubtotal !== null ? parsedSubtotal : 0;
   const parsedCredit = parseFuzzyNumber(
@@ -375,6 +403,9 @@ export function normalizeLedgerReceipt(
     currency: String(data.currency || defaultCurrency).trim() || defaultCurrency,
     subtotal,
     taxAmount,
+    ...(taxLabel ? { taxLabel } : {}),
+    ...(taxRate > 0 ? { taxRate } : {}),
+    invoiceTaxMode,
     total,
     creditNoteAmount,
     isCreditNote,

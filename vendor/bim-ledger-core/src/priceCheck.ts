@@ -389,12 +389,14 @@ export function getLineItemCheckDetails({
       description: getRawItemName(item),
       requireDescriptionMatch: true,
     }).mode === 'case_pack';
-  const isTaxInclusiveValid = isTaxInclusiveLineMathValid({
-    quantity: qty,
-    unitPrice,
-    totalAmount: lineTotal,
-    gctAmount: item?.gctAmount,
-  }).valid;
+  const isTaxInclusiveValid =
+    item?.taxMode === 'tax_inclusive' ||
+    isTaxInclusiveLineMathValid({
+      quantity: qty,
+      unitPrice,
+      totalAmount: lineTotal,
+      gctAmount: item?.gctAmount,
+    }).valid;
   const mathMismatch =
     !isPromoOrCasePack &&
     !isTaxInclusiveValid &&
@@ -1320,12 +1322,14 @@ export function evaluatePreSavePriceChecks({
       );
     }
 
-    const isTaxInclusiveValid = isTaxInclusiveLineMathValid({
-      quantity: qty,
-      unitPrice,
-      totalAmount: lineTotal,
-      gctAmount: it?.gctAmount,
-    }).valid;
+    const isTaxInclusiveValid =
+      it?.taxMode === 'tax_inclusive' ||
+      isTaxInclusiveLineMathValid({
+        quantity: qty,
+        unitPrice,
+        totalAmount: lineTotal,
+        gctAmount: it?.gctAmount,
+      }).valid;
     const lineMathTolerance = Math.max(
       0.20,
       Number((qty * 0.006).toFixed(2)),

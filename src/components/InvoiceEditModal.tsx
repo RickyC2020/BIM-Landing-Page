@@ -290,7 +290,11 @@ export function InvoiceEditModal({
       (sum, it) => sum + (Number(it.totalPrice) || 0),
       0,
     );
-    const parsedTax = Number(nextTaxStr) || 0;
+    const isTaxInclusiveInvoice =
+      invoice?.invoiceTaxMode === 'tax_inclusive' ||
+      (nextItems.length > 0 &&
+        nextItems.every((it) => it.taxMode === 'tax_inclusive'));
+    const parsedTax = isTaxInclusiveInvoice ? 0 : Number(nextTaxStr) || 0;
     setTotal((itemsSubtotal + parsedTax).toFixed(2));
   };
 
@@ -318,22 +322,50 @@ export function InvoiceEditModal({
       const num = Number(rawValue);
       const safeNum = Number.isFinite(num) ? num : 0;
       if (field === 'quantity') {
-        const totalPrice = +(safeNum * (Number(it.unitPrice) || 0)).toFixed(2);
+        const preTax = +(safeNum * (Number(it.unitPrice) || 0)).toFixed(2);
+        if (it.taxMode === 'tax_inclusive') {
+          const rate =
+            Number(invoice?.taxRate) > 0 ? Number(invoice.taxRate) / 100 : 0.15;
+          const nextGct = +(preTax * rate).toFixed(2);
+          return {
+            ...it,
+            quantity: safeNum,
+            gctAmount: nextGct,
+            totalPrice: +(preTax + nextGct).toFixed(2),
+            isCasePackPricing: false,
+            casePackMultiplier: null,
+            _casePackConverted: true,
+          };
+        }
         return {
           ...it,
           quantity: safeNum,
-          totalPrice,
+          totalPrice: preTax,
           isCasePackPricing: false,
           casePackMultiplier: null,
           _casePackConverted: true,
         };
       }
       if (field === 'unitPrice') {
-        const totalPrice = +((Number(it.quantity) || 0) * safeNum).toFixed(2);
+        const preTax = +((Number(it.quantity) || 0) * safeNum).toFixed(2);
+        if (it.taxMode === 'tax_inclusive') {
+          const rate =
+            Number(invoice?.taxRate) > 0 ? Number(invoice.taxRate) / 100 : 0.15;
+          const nextGct = +(preTax * rate).toFixed(2);
+          return {
+            ...it,
+            unitPrice: safeNum,
+            gctAmount: nextGct,
+            totalPrice: +(preTax + nextGct).toFixed(2),
+            isCasePackPricing: false,
+            casePackMultiplier: null,
+            _casePackConverted: true,
+          };
+        }
         return {
           ...it,
           unitPrice: safeNum,
-          totalPrice,
+          totalPrice: preTax,
           isCasePackPricing: false,
           casePackMultiplier: null,
           _casePackConverted: true,
@@ -589,6 +621,9 @@ export function InvoiceEditModal({
           items: cleanItems,
           subtotal: computedSubtotal,
           taxAmount: parsedTax,
+          ...(invoice.invoiceTaxMode
+            ? { invoiceTaxMode: invoice.invoiceTaxMode }
+            : {}),
           originalTotal: adjustedOriginalTotal,
           creditNoteAmount: existingCreditNote,
           total: netTotal,
@@ -631,6 +666,9 @@ export function InvoiceEditModal({
         items: cleanItems,
         subtotal: computedSubtotal,
         taxAmount: parsedTax,
+        ...(invoice.invoiceTaxMode
+          ? { invoiceTaxMode: invoice.invoiceTaxMode }
+          : {}),
         originalTotal: adjustedOriginalTotal,
         creditNoteAmount: existingCreditNote,
         total: netTotal,
@@ -665,6 +703,9 @@ export function InvoiceEditModal({
         items: cleanItems,
         subtotal: computedSubtotal,
         taxAmount: parsedTax,
+        ...(invoice.invoiceTaxMode
+          ? { invoiceTaxMode: invoice.invoiceTaxMode }
+          : {}),
         originalTotal: adjustedOriginalTotal,
         creditNoteAmount: existingCreditNote,
         creditAmount: existingCreditNote,

@@ -107,6 +107,7 @@ interface BatchQueueItem {
   returnedItems?: InvoiceLineItem[];
   returnsTotal?: number;
   taxAmount: string;
+  invoiceTaxMode?: 'tax_inclusive' | 'tax_exclusive' | 'mixed' | 'tax_exempt';
   creditNoteAmount: string;
   grossTotal: number;
   total: string;
@@ -485,6 +486,7 @@ export function BatchUploadModal({
                 totalPrice: it.totalPrice,
                 ...(it.uom ? { uom: it.uom } : {}),
                 ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+                ...(it.taxMode ? { taxMode: it.taxMode } : {}),
                 ...(it.isPromotional ? { isPromotional: true } : {}),
                 ...(it.isSample ? { isSample: true } : {}),
                 ...(it.isCasePackPricing
@@ -535,6 +537,9 @@ export function BatchUploadModal({
                     : undefined,
                   returnsTotal: Math.max(0, Number(extracted.returnsTotal) || 0),
                   taxAmount: String((extracted.taxAmount || 0).toFixed(2)),
+                  ...(extracted.invoiceTaxMode
+                    ? { invoiceTaxMode: extracted.invoiceTaxMode }
+                    : {}),
                   creditNoteAmount: '0.00',
                   grossTotal: ocrTotal,
                   total: ocrTotal.toFixed(2),
@@ -1012,6 +1017,7 @@ export function BatchUploadModal({
           totalPrice: Number(li.totalPrice) || 0,
           ...(li.uom ? { uom: li.uom } : {}),
           ...(li.gctAmount !== undefined ? { gctAmount: li.gctAmount } : {}),
+          ...(li.taxMode ? { taxMode: li.taxMode } : {}),
           ...(li.isPromotional ? { isPromotional: true } : {}),
           ...(li.isSample ? { isSample: true } : {}),
           ...(li.isCasePackPricing
@@ -1056,6 +1062,9 @@ export function BatchUploadModal({
               ? { returnsTotal: Number(item.returnsTotal) }
               : {}),
             taxAmount: parsedTax,
+            ...(item.invoiceTaxMode
+              ? { invoiceTaxMode: item.invoiceTaxMode }
+              : {}),
             originalTotal: effectiveOriginalTotal,
             extractionValidation: validateInvoiceExtraction(
               {

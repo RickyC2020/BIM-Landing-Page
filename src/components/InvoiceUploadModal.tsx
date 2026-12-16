@@ -200,6 +200,9 @@ export function InvoiceUploadModal({
   const [currency, setCurrency] = useState(defaultCurrency || 'JMD');
   const [items, setItems] = useState<EditableLineItem[]>([]);
   const returnedItemsRef = useRef<InvoiceLineItem[]>([]);
+  const invoiceTaxModeRef = useRef<
+    'tax_inclusive' | 'tax_exclusive' | 'mixed' | 'tax_exempt' | undefined
+  >(undefined);
   const [returnsTotal, setReturnsTotal] = useState(0);
   const originalItemsRef = useRef<InvoiceLineItem[]>([]);
   const [taxAmount, setTaxAmount] = useState('0');
@@ -329,6 +332,7 @@ export function InvoiceUploadModal({
     setCurrency(defaultCurrency || 'JMD');
     setItems([]);
     returnedItemsRef.current = [];
+    invoiceTaxModeRef.current = undefined;
     setReturnsTotal(0);
     setTaxAmount('0');
     setCreditNoteAmount('0.00');
@@ -455,6 +459,7 @@ export function InvoiceUploadModal({
           totalPrice: it.totalPrice,
           ...(it.uom ? { uom: it.uom } : {}),
           ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+          ...(it.taxMode ? { taxMode: it.taxMode } : {}),
           ...(it.isPromotional ? { isPromotional: true } : {}),
           ...(it.isSample ? { isSample: true } : {}),
           ...(it.isCasePackPricing
@@ -480,6 +485,7 @@ export function InvoiceUploadModal({
         : [];
       setReturnsTotal(Math.max(0, Number(extracted.returnsTotal) || 0));
       setTaxAmount(String((extracted.taxAmount || 0).toFixed(2)));
+      invoiceTaxModeRef.current = extracted.invoiceTaxMode;
       const ocrTotal = Math.max(0, Number(extracted.total) || 0);
       setGrossTotal(ocrTotal);
       setTotal(ocrTotal.toFixed(2));
@@ -735,6 +741,7 @@ export function InvoiceUploadModal({
         totalPrice: Number(it.totalPrice) || 0,
         ...(it.uom ? { uom: it.uom } : {}),
         ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
+        ...(it.taxMode ? { taxMode: it.taxMode } : {}),
         ...(it.isPromotional ? { isPromotional: true } : {}),
         ...(it.isSample ? { isSample: true } : {}),
         ...(it.isCasePackPricing
@@ -833,6 +840,9 @@ export function InvoiceUploadModal({
           subtotal: computedSubtotal,
           ...(returnsTotal > 0 ? { returnsTotal } : {}),
           taxAmount: parsedTax,
+          ...(invoiceTaxModeRef.current
+            ? { invoiceTaxMode: invoiceTaxModeRef.current }
+            : {}),
           originalTotal: effectiveOriginalTotal,
           creditNoteAmount: parsedCreditNote,
           total: parsedNetTotal,

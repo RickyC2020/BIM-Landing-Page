@@ -15,10 +15,15 @@ import {
 } from 'firebase/auth';
 import {
   getDuplicateInvoiceIds as coreGetDuplicateInvoiceIds,
+  normalizeInvoiceTaxMode,
   normalizeLedgerLineItem,
   normalizeLedgerReceipt,
+  normalizeLineItemTaxMode,
+  resolveInvoiceTaxMode,
   sanitizeExtractionValidation,
   type ExtractionValidation,
+  type InvoiceTaxMode,
+  type LineItemTaxMode,
 } from '@bim/ledger-core';
 import {
   extractPackSizeToken,
@@ -91,6 +96,7 @@ export interface InvoiceLineItem {
   sku?: string;
   uom?: string;
   gctAmount?: number | null;
+  taxMode?: LineItemTaxMode;
   isSample?: boolean;
   isPromotional?: boolean;
   isCasePackPricing?: boolean;
@@ -110,6 +116,9 @@ export interface InvoiceRecord {
   originalTotal?: number;
   total: number;
   taxAmount: number;
+  taxLabel?: string;
+  taxRate?: number;
+  invoiceTaxMode?: InvoiceTaxMode;
   currency: string;
   ownerUid?: string | null;
   imageUrl: string | null;
@@ -757,6 +766,15 @@ function normalizeLineItem(raw: unknown): InvoiceLineItem {
     cleanedExplicitSku === 'UNDEFINED' ||
     /^0+$/.test(cleanedExplicitSku);
   const explicitSku = isPlaceholderSku ? '' : rawExplicitSku;
+  const parsedGct =
+    rawObj.gctAmount !== undefined && rawObj.gctAmount !== null && rawObj.gctAmount !== ''
+      ? Number(rawObj.gctAmount)
+      : item.gctAmount !== undefined && item.gctAmount !== null
+        ? Number(item.gctAmount)
+        : null;
+  const normalizedTaxMode = normalizeLineItemTaxMode(
+    rawObj.taxMode ?? item.taxMode,
+  );
   return {
     nameEn: item.nameEn,
     nameZh: item.nameZh,
@@ -764,7 +782,13 @@ function normalizeLineItem(raw: unknown): InvoiceLineItem {
     unitPrice: item.unitPrice,
     totalPrice: item.totalPrice,
     ...(explicitSku ? { itemCode: explicitSku, sku: explicitSku } : {}),
+    ...(rawObj.uom ? { uom: String(rawObj.uom).trim() } : {}),
+    ...(parsedGct !== null && Number.isFinite(parsedGct) && parsedGct >= 0
+      ? { gctAmount: Number(parsedGct.toFixed(2)) }
+      : {}),
+    ...(normalizedTaxMode ? { taxMode: normalizedTaxMode } : {}),
     ...(rawObj.isSample === true ? { isSample: true } : {}),
+    ...(rawObj.isPromotional === true ? { isPromotional: true } : {}),
     ...(rawObj.isCasePackPricing === true
       ? {
           isCasePackPricing: true,
@@ -869,6 +893,9 @@ function hydrateSummaryReceiptRecord(
         : core.total + core.creditNoteAmount,
       total: core.total,
       taxAmount: core.taxAmount,
+      ...(core.taxLabel ? { taxLabel: core.taxLabel } : {}),
+      ...(core.taxRate ? { taxRate: core.taxRate } : {}),
+      ...(core.invoiceTaxMode ? { invoiceTaxMode: core.invoiceTaxMode } : {}),
       currency: core.currency,
       ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
       imageUrl: directUrl,
@@ -2956,6 +2983,18 @@ export async function fetchStoreDashboardData(
           : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
         total: Number.isFinite(totalNum) ? totalNum : 0,
         taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+        ...(data.taxLabel ? { taxLabel: String(data.taxLabel).trim() } : {}),
+        ...(Number.isFinite(Number(data.taxRate)) && Number(data.taxRate) > 0
+          ? { taxRate: Number(data.taxRate) }
+          : {}),
+        invoiceTaxMode:
+          normalizeInvoiceTaxMode(data.invoiceTaxMode) ||
+          resolveInvoiceTaxMode({
+            items,
+            subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+            taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+            total: Number.isFinite(totalNum) ? totalNum : 0,
+          }),
         currency: String(data.currency || settings.currency || 'JMD'),
         ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
         imageUrl: directUrl,
@@ -5165,6 +5204,9 @@ export interface UpdateInvoicePayload {
   items: InvoiceLineItem[];
   subtotal: number;
   taxAmount: number;
+  taxLabel?: string;
+  taxRate?: number;
+  invoiceTaxMode?: InvoiceTaxMode;
   originalTotal?: number;
   creditNoteAmount?: number;
   total: number;
@@ -5296,6 +5338,19 @@ export async function createInvoiceRecord(
       ? { returnsTotal: Number(Math.abs(Number(payload.returnsTotal)).toFixed(2)) }
       : {}),
     taxAmount,
+    ...(payload.taxLabel ? { taxLabel: String(payload.taxLabel).trim() } : {}),
+    ...(typeof payload.taxRate === 'number' && payload.taxRate > 0
+      ? { taxRate: payload.taxRate }
+      : {}),
+    invoiceTaxMode:
+      normalizeInvoiceTaxMode(payload.invoiceTaxMode) ||
+      resolveInvoiceTaxMode({
+        items: serializedItems,
+        subtotal,
+        taxAmount,
+        total,
+        returnsTotal: Number(payload.returnsTotal) || 0,
+      }),
     originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
     creditNoteAmount: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0),
     creditAmount: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0),
@@ -5472,6 +5527,9 @@ export async function saveScannedInvoiceWithImage(
       ...(item.gctAmount !== undefined && item.gctAmount !== null
         ? { gctAmount: Number(item.gctAmount) || 0 }
         : {}),
+      ...(normalizeLineItemTaxMode(item.taxMode)
+        ? { taxMode: normalizeLineItemTaxMode(item.taxMode) }
+        : {}),
       ...(item.isPromotional ? { isPromotional: true } : {}),
       ...(item.isSample ? { isSample: true } : {}),
       ...(item.isCasePackPricing
@@ -5542,6 +5600,19 @@ export async function saveScannedInvoiceWithImage(
       ? { returnsTotal: Number(Math.abs(Number(payload.returnsTotal)).toFixed(2)) }
       : {}),
     taxAmount,
+    ...(payload.taxLabel ? { taxLabel: String(payload.taxLabel).trim() } : {}),
+    ...(typeof payload.taxRate === 'number' && payload.taxRate > 0
+      ? { taxRate: payload.taxRate }
+      : {}),
+    invoiceTaxMode:
+      normalizeInvoiceTaxMode(payload.invoiceTaxMode) ||
+      resolveInvoiceTaxMode({
+        items: serializedItems,
+        subtotal,
+        taxAmount,
+        total,
+        returnsTotal: Number(payload.returnsTotal) || 0,
+      }),
     originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
     creditNoteAmount,
     creditAmount: creditNoteAmount,
@@ -5853,6 +5924,18 @@ export function subscribeToStoreReceipts(
             : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
           total: Number.isFinite(totalNum) ? totalNum : 0,
           taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+          ...(data.taxLabel ? { taxLabel: String(data.taxLabel).trim() } : {}),
+          ...(Number.isFinite(Number(data.taxRate)) && Number(data.taxRate) > 0
+            ? { taxRate: Number(data.taxRate) }
+            : {}),
+          invoiceTaxMode:
+            normalizeInvoiceTaxMode(data.invoiceTaxMode) ||
+            resolveInvoiceTaxMode({
+              items,
+              subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+              taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+              total: Number.isFinite(totalNum) ? totalNum : 0,
+            }),
           currency: String(data.currency || defaultCurrency),
           ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
           imageUrl: directUrl,
@@ -6574,6 +6657,9 @@ export async function updateInvoiceRecord(
       ...(item.gctAmount !== undefined && item.gctAmount !== null
         ? { gctAmount: Number(item.gctAmount) || 0 }
         : {}),
+      ...(normalizeLineItemTaxMode(item.taxMode)
+        ? { taxMode: normalizeLineItemTaxMode(item.taxMode) }
+        : {}),
       ...(item.isPromotional ? { isPromotional: true } : {}),
       ...(item.isSample ? { isSample: true } : {}),
       ...(item.isCasePackPricing
@@ -6622,6 +6708,19 @@ export async function updateInvoiceRecord(
     lineItems: deleteField(),
     subtotal: Number(payload.subtotal) || 0,
     taxAmount: Number(payload.taxAmount) || 0,
+    ...(payload.taxLabel ? { taxLabel: String(payload.taxLabel).trim() } : {}),
+    ...(typeof payload.taxRate === 'number' && payload.taxRate > 0
+      ? { taxRate: payload.taxRate }
+      : {}),
+    invoiceTaxMode:
+      normalizeInvoiceTaxMode(payload.invoiceTaxMode) ||
+      normalizeInvoiceTaxMode(prevRaw?.invoiceTaxMode) ||
+      resolveInvoiceTaxMode({
+        items: serializedItems,
+        subtotal: Number(payload.subtotal) || 0,
+        taxAmount: Number(payload.taxAmount) || 0,
+        total: netTotal,
+      }),
     originalTotal: adjustedOriginalTotal,
     creditNoteAmount,
     creditAmount: creditNoteAmount,
