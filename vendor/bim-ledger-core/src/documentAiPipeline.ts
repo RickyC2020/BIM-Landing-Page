@@ -263,9 +263,21 @@ export interface NormalizedExtractedInvoice {
 
 export interface CasePackMathResult {
   valid: boolean;
-  mode: 'promotional' | 'standard' | 'case_pack' | 'mismatch';
+  mode: 'promotional' | 'standard' | 'case_pack' | 'tax_inclusive' | 'mismatch';
   casePackMultiplier: number | null;
   diff: number;
+}
+
+export interface TaxInclusiveLineMathResult {
+  valid: boolean;
+  preTaxSubtotal: number;
+  inferredGctAmount: number | null;
+}
+
+export interface RightColumnTotalRecoveryResult {
+  recovered: boolean;
+  totalAmount: number;
+  gctAmount: number | null;
 }
 
 export interface DocumentAiPostProcessOptions {
@@ -1315,11 +1327,221 @@ export function recoverClippedLineTotalsFromShortfall(params: {
   };
 }
 
+/**
+ * Checks whether a line item reconciles as a tax-inclusive row where explicit
+ * pre-tax `unitPrice` × `quantity` plus per-line GCT (either explicit `gctAmount`
+ * or standard 15% Jamaican GCT) equals the right-column `totalAmount`.
+ * Examples:
+ * - `198 × 125.22 = 24,793.56` + `3,719.03` (15% GCT) = `28,512.59`
+ * - Holsum 5oz Bun: `132 × 125.22 = 16,529.04` + `2,479.36` (15% GCT) = `19,008.40`
+ */
+export function isTaxInclusiveLineMathValid(params: {
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+  gctAmount?: number | null;
+}): TaxInclusiveLineMathResult {
+  const qty = Number(params.quantity) || 0;
+  const unit = Number(params.unitPrice) || 0;
+  const total = Number(params.totalAmount) || 0;
+  const gct =
+    params.gctAmount !== undefined && params.gctAmount !== null
+      ? Number(params.gctAmount)
+      : 0;
+
+  const preTaxSubtotal = qty > 0 && unit > 0 ? round2(qty * unit) : 0;
+  if (qty <= 0 || unit <= 0 || total <= 0 || total <= preTaxSubtotal) {
+    return { valid: false, preTaxSubtotal, inferredGctAmount: null };
+  }
+
+  const tol = Math.max(
+    0.2,
+    Number((qty * 0.006).toFixed(2)),
+    round2(total * 0.002),
+  );
+
+  // 1. Explicit per-line GCT / surcharge column matches `preTaxSubtotal + gct ≈ total`
+  if (Number.isFinite(gct) && gct > 0) {
+    if (Math.abs(preTaxSubtotal + gct - total) <= tol) {
+      return {
+        valid: true,
+        preTaxSubtotal,
+        inferredGctAmount: round2(gct),
+      };
+    }
+  }
+
+  // 2. Standard 15% GCT-inclusive line total (`preTaxSubtotal * 1.15 ≈ total`)
+  const expected15Gct = round2(preTaxSubtotal * 0.15);
+  const expected15Total = round2(preTaxSubtotal + expected15Gct);
+  if (Math.abs(expected15Total - total) <= tol) {
+    return {
+      valid: true,
+      preTaxSubtotal,
+      inferredGctAmount: round2(total - preTaxSubtotal),
+    };
+  }
+
+  return { valid: false, preTaxSubtotal, inferredGctAmount: null };
+}
+
+/**
+ * Resolves multi-column bakery/supplier rows where an explicit unit price, a middle
+ * tax/GCT column, and a right-hand line total appear on the same line
+ * (e.g., `198 ... 125.22  3,719.03  28,512.59`).
+ *
+ * Strictly non-destructive:
+ * - If the existing `totalAmount` already reconciles (standard or 15% tax-inclusive,
+ *   e.g. Holsum `132 × 125.22 = 16,529.04` + `2,479.36` -> `19,008.40`), returns
+ *   `{ recovered: false }` and never strips or alters valid totals.
+ * - Only triggers when `totalAmount` does NOT reconcile (e.g., Document AI picked
+ *   the middle tax column `3,719.03` as `total_amount`) and a right-hand currency
+ *   token on the raw line mathematically reconciles with `quantity × unitPrice`.
+ */
+export function recoverRightColumnTotalFromRawLineText(params: {
+  rawLineText: string;
+  itemCode?: string;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+  gctAmount?: number | null;
+}): RightColumnTotalRecoveryResult {
+  const { rawLineText, itemCode, quantity, unitPrice, totalAmount, gctAmount = null } =
+    params;
+  const noop: RightColumnTotalRecoveryResult = {
+    recovered: false,
+    totalAmount,
+    gctAmount,
+  };
+
+  if (
+    !rawLineText ||
+    !Number.isFinite(quantity) ||
+    quantity <= 0 ||
+    !Number.isFinite(unitPrice) ||
+    unitPrice <= 0
+  ) {
+    return noop;
+  }
+
+  const preTaxSubtotal = round2(quantity * unitPrice);
+  const baseTol = Math.max(
+    0.2,
+    Number((quantity * 0.006).toFixed(2)),
+    round2(Math.max(preTaxSubtotal, totalAmount) * 0.002),
+  );
+
+  // Never alter a line total that already reconciles (pre-tax OR tax-inclusive)
+  if (
+    totalAmount > 0 &&
+    (Math.abs(preTaxSubtotal - totalAmount) <= baseTol ||
+      isTaxInclusiveLineMathValid({
+        quantity,
+        unitPrice,
+        totalAmount,
+        gctAmount,
+      }).valid)
+  ) {
+    return noop;
+  }
+
+  const normalizedLine = String(rawLineText).replace(/\s+/g, ' ').trim();
+  if (!normalizedLine) return noop;
+
+  const cleanCode = String(itemCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  const tokens = normalizedLine.split(' ').filter(Boolean);
+  const decRe =
+    /^\$?\d{1,3}(?:,\d{3})*\.\d{2}[TEZ]?$|^\$?\d+\.\d{2}[TEZ]?$/i;
+
+  const moneyTokens: Array<{ idx: number; val: number }> = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    const tokClean = tok.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleanCode && tokClean === cleanCode) continue;
+    if (i === 0 && /^\d{4,}$/.test(tokClean)) continue;
+    if (!decRe.test(tok)) continue;
+    const val = parseFuzzyNumber(tok);
+    if (val !== null && val > 0) {
+      moneyTokens.push({ idx: i, val: round2(val) });
+    }
+  }
+
+  if (moneyTokens.length < 2) return noop;
+
+  // Scan from rightmost token to leftmost so right-hand line totals take precedence
+  for (let r = moneyTokens.length - 1; r >= 0; r -= 1) {
+    const rightTok = moneyTokens[r];
+    if (Math.abs(rightTok.val - unitPrice) <= 0.01) continue;
+
+    // 1. Tax-inclusive right column with explicit middle tax token to its left
+    if (rightTok.val > preTaxSubtotal) {
+      const tolR = Math.max(
+        0.2,
+        Number((quantity * 0.006).toFixed(2)),
+        round2(rightTok.val * 0.002),
+      );
+      for (let m = r - 1; m >= 0; m -= 1) {
+        const midTok = moneyTokens[m];
+        if (Math.abs(midTok.val - unitPrice) <= 0.01) continue;
+        if (
+          midTok.val > 0 &&
+          midTok.val < rightTok.val &&
+          Math.abs(preTaxSubtotal + midTok.val - rightTok.val) <= tolR
+        ) {
+          return {
+            recovered: true,
+            totalAmount: rightTok.val,
+            gctAmount: midTok.val,
+          };
+        }
+      }
+      const taxCheck = isTaxInclusiveLineMathValid({
+        quantity,
+        unitPrice,
+        totalAmount: rightTok.val,
+        gctAmount,
+      });
+      if (taxCheck.valid) {
+        return {
+          recovered: true,
+          totalAmount: rightTok.val,
+          gctAmount: taxCheck.inferredGctAmount ?? gctAmount,
+        };
+      }
+    }
+
+    // 2. Exact pre-tax right-column total (when Document AI mapped middle tax into total_amount)
+    if (Math.abs(preTaxSubtotal - rightTok.val) <= baseTol) {
+      let preservedGct = gctAmount;
+      if (
+        (preservedGct === null || preservedGct <= 0) &&
+        totalAmount > 0 &&
+        totalAmount < rightTok.val &&
+        Math.abs(totalAmount - round2(rightTok.val * 0.15)) <=
+          Math.max(0.5, rightTok.val * 0.01)
+      ) {
+        preservedGct = round2(totalAmount);
+      }
+      return {
+        recovered: true,
+        totalAmount: rightTok.val,
+        gctAmount: preservedGct,
+      };
+    }
+  }
+
+  return noop;
+}
+
 export function reconcileCasePackLineMath(params: {
   quantity: number;
   caseQty?: number;
   unitPrice: number;
   totalAmount: number;
+  gctAmount?: number | null;
   description?: string;
   isPromotional?: boolean;
   requireDescriptionMatch?: boolean;
@@ -1328,6 +1550,7 @@ export function reconcileCasePackLineMath(params: {
     quantity,
     unitPrice,
     totalAmount,
+    gctAmount = null,
     description = '',
     isPromotional = false,
     requireDescriptionMatch = false,
@@ -1369,6 +1592,22 @@ export function reconcileCasePackLineMath(params: {
           diff: round2(diff),
         };
       }
+    }
+
+    if (
+      isTaxInclusiveLineMathValid({
+        quantity,
+        unitPrice,
+        totalAmount,
+        gctAmount,
+      }).valid
+    ) {
+      return {
+        valid: true,
+        mode: 'tax_inclusive',
+        casePackMultiplier: null,
+        diff: 0,
+      };
     }
 
     if (!requireDescriptionMatch) {
@@ -2498,12 +2737,32 @@ export function processDocumentAiInvoice(
         : quantity > 0 && rawTotal > 0
           ? round2(rawTotal / quantity)
           : 0;
-    const totalPrice =
+    let totalPrice =
       rawTotal > 0
         ? round2(rawTotal)
         : quantity > 0 && unitPrice > 0
           ? round2(quantity * unitPrice)
           : 0;
+
+    // Multi-column bakery/supplier total recovery: if Document AI picked a middle tax
+    // column (e.g. 3,719.03) instead of the right-hand total (28,512.59), recover the
+    // right-hand total from the raw line while preserving explicit pre-tax unitPrice.
+    if (quantity > 0 && unitPrice > 0 && line.rawEntityText) {
+      const rightCol = recoverRightColumnTotalFromRawLineText({
+        rawLineText: line.rawEntityText,
+        itemCode: line.code,
+        quantity,
+        unitPrice,
+        totalAmount: totalPrice,
+        gctAmount,
+      });
+      if (rightCol.recovered) {
+        totalPrice = rightCol.totalAmount;
+        if (rightCol.gctAmount !== null && rightCol.gctAmount > 0) {
+          gctAmount = rightCol.gctAmount;
+        }
+      }
+    }
 
     // Loose-units recovery (`Cases = 0, Units > 0`, e.g. "430258 EXOTICA 0 12 0 139.14 1669.68")
     if (
@@ -2535,6 +2794,7 @@ export function processDocumentAiInvoice(
       quantity,
       unitPrice,
       totalAmount: totalPrice,
+      gctAmount,
       description: line.description,
       isPromotional: false,
       requireDescriptionMatch: true,
@@ -2556,6 +2816,7 @@ export function processDocumentAiInvoice(
           quantity,
           unitPrice,
           totalAmount: totalPrice,
+          gctAmount,
           description: line.description,
           isPromotional: false,
         });
@@ -2564,6 +2825,7 @@ export function processDocumentAiInvoice(
           quantity,
           unitPrice,
           totalAmount: totalPrice,
+          gctAmount,
           description: line.description,
           isPromotional: false,
         });
@@ -3402,10 +3664,16 @@ export function normalizeExtractedInvoicePayload(
           ? round2(quantity * unitPrice)
           : 0;
 
+    const parsedGct =
+      it.gctAmount !== undefined && it.gctAmount !== null
+        ? parseFuzzyNumber(it.gctAmount)
+        : undefined;
+
     let mathCheck = reconcileCasePackLineMath({
       quantity,
       unitPrice,
       totalAmount: totalPrice,
+      gctAmount: parsedGct ?? null,
       description: nameEn,
       isPromotional: false,
       requireDescriptionMatch: true,
@@ -3430,6 +3698,7 @@ export function normalizeExtractedInvoicePayload(
           quantity,
           unitPrice,
           totalAmount: totalPrice,
+          gctAmount: parsedGct ?? null,
           description: nameEn,
           isPromotional: false,
         });
@@ -3438,6 +3707,7 @@ export function normalizeExtractedInvoicePayload(
           quantity,
           unitPrice,
           totalAmount: totalPrice,
+          gctAmount: parsedGct ?? null,
           description: nameEn,
           isPromotional: false,
         });
@@ -3449,11 +3719,6 @@ export function normalizeExtractedInvoicePayload(
       typeof it.casePackMultiplier === 'number'
         ? it.casePackMultiplier
         : mathCheck.casePackMultiplier;
-
-    const parsedGct =
-      it.gctAmount !== undefined && it.gctAmount !== null
-        ? parseFuzzyNumber(it.gctAmount)
-        : undefined;
 
     items.push({
       itemCode,

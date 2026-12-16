@@ -1,6 +1,7 @@
 import { getDuplicateInvoiceIds, normalizeDuplicateSupplierKey } from './duplicates';
 import {
   extractPackMultipliersFromDescription,
+  isTaxInclusiveLineMathValid,
   parseSafeNumber,
   reconcileCasePackLineMath,
 } from './documentAiPipeline';
@@ -388,8 +389,15 @@ export function getLineItemCheckDetails({
       description: getRawItemName(item),
       requireDescriptionMatch: true,
     }).mode === 'case_pack';
+  const isTaxInclusiveValid = isTaxInclusiveLineMathValid({
+    quantity: qty,
+    unitPrice,
+    totalAmount: lineTotal,
+    gctAmount: item?.gctAmount,
+  }).valid;
   const mathMismatch =
     !isPromoOrCasePack &&
+    !isTaxInclusiveValid &&
     qty > 0 &&
     unitPrice > 0 &&
     lineTotal > 0 &&
@@ -1312,6 +1320,12 @@ export function evaluatePreSavePriceChecks({
       );
     }
 
+    const isTaxInclusiveValid = isTaxInclusiveLineMathValid({
+      quantity: qty,
+      unitPrice,
+      totalAmount: lineTotal,
+      gctAmount: it?.gctAmount,
+    }).valid;
     const lineMathTolerance = Math.max(
       0.20,
       Number((qty * 0.006).toFixed(2)),
@@ -1320,6 +1334,7 @@ export function evaluatePreSavePriceChecks({
       !it?.mathResolved &&
       !isPromoLine &&
       !isCasePackValid &&
+      !isTaxInclusiveValid &&
       qty > 0 &&
       unitPrice > 0 &&
       lineTotal > 0 &&
