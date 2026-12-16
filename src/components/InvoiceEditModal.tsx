@@ -292,11 +292,13 @@ export function InvoiceEditModal({
       (sum, it) => sum + (Number(it.totalPrice) || 0),
       0,
     );
-    const isTaxInclusiveInvoice =
+    const hasInclusiveLines = nextItems.some((it) => it.taxMode === 'tax_inclusive');
+    const hasExclusiveLines = nextItems.some((it) => it.taxMode === 'tax_exclusive');
+    const isTaxAlreadyEmbedded =
       invoice?.invoiceTaxMode === 'tax_inclusive' ||
-      (nextItems.length > 0 &&
-        nextItems.every((it) => it.taxMode === 'tax_inclusive'));
-    const parsedTax = isTaxInclusiveInvoice ? 0 : Number(nextTaxStr) || 0;
+      invoice?.invoiceTaxMode === 'mixed' ||
+      (hasInclusiveLines && !hasExclusiveLines);
+    const parsedTax = isTaxAlreadyEmbedded ? 0 : Number(nextTaxStr) || 0;
     setTotal((itemsSubtotal + parsedTax).toFixed(2));
   };
 

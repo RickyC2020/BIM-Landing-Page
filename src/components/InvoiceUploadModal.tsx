@@ -606,7 +606,13 @@ export function InvoiceUploadModal({
       (sum, it) => sum + (Number(it.totalPrice) || 0),
       0,
     );
-    const parsedTax = Number(nextTaxStr) || 0;
+    const hasInclusiveLines = nextItems.some((it) => it.taxMode === 'tax_inclusive');
+    const hasExclusiveLines = nextItems.some((it) => it.taxMode === 'tax_exclusive');
+    const isTaxAlreadyEmbedded =
+      invoiceTaxModeRef.current === 'tax_inclusive' ||
+      invoiceTaxModeRef.current === 'mixed' ||
+      (hasInclusiveLines && !hasExclusiveLines);
+    const parsedTax = isTaxAlreadyEmbedded ? 0 : Number(nextTaxStr) || 0;
     const cleanReturns = Math.abs(Number(returnsTotal) || 0);
     const nextGross = Math.max(
       0,

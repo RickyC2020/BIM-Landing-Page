@@ -789,7 +789,13 @@ export function BatchUploadModal({
         (sum, li) => sum + (Number(li.totalPrice) || 0),
         0,
       );
-      const parsedTax = Number(item.taxAmount) || 0;
+      const hasInclusiveLines = nextItems.some((li) => li.taxMode === 'tax_inclusive');
+      const hasExclusiveLines = nextItems.some((li) => li.taxMode === 'tax_exclusive');
+      const isTaxAlreadyEmbedded =
+        item.invoiceTaxMode === 'tax_inclusive' ||
+        item.invoiceTaxMode === 'mixed' ||
+        (hasInclusiveLines && !hasExclusiveLines);
+      const parsedTax = isTaxAlreadyEmbedded ? 0 : Number(item.taxAmount) || 0;
       const cleanReturns = Math.abs(Number(item.returnsTotal) || 0);
       const nextGross = Math.max(
         0,

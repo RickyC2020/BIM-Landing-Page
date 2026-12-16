@@ -3304,7 +3304,42 @@ export function processDocumentAiInvoice(
   let inferredTotalUsed = false;
   const reviewFlags: string[] = [];
   if (invoiceTotal <= 0 && normalizedItems.length > 0 && lineItemsSum > 0) {
-    invoiceTotal = round2(Math.max(0, lineItemsSum - returnsTotal) + (totalGct || 0));
+    const hasInclusiveLines = normalizedItems.some(
+      (it) =>
+        !it.isPromotional &&
+        !it.isSample &&
+        !it.isReturn &&
+        it.taxMode === 'tax_inclusive',
+    );
+    const hasExclusiveLines = normalizedItems.some(
+      (it) =>
+        !it.isPromotional &&
+        !it.isSample &&
+        !it.isReturn &&
+        it.taxMode === 'tax_exclusive',
+    );
+    const inclusiveGctSum = round2(
+      normalizedItems.reduce(
+        (acc, it) =>
+          !it.isPromotional &&
+          !it.isSample &&
+          !it.isReturn &&
+          it.taxMode === 'tax_inclusive' &&
+          typeof it.gctAmount === 'number' &&
+          it.gctAmount > 0
+            ? acc + it.gctAmount
+            : acc,
+        0,
+      ),
+    );
+    const allTaxAlreadyInInclusiveLines =
+      hasInclusiveLines &&
+      (!hasExclusiveLines ||
+        (totalGct > 0 && inclusiveGctSum >= totalGct - 0.05));
+    const inferredTaxToAdd = allTaxAlreadyInInclusiveLines ? 0 : totalGct || 0;
+    invoiceTotal = round2(
+      Math.max(0, lineItemsSum - returnsTotal) + inferredTaxToAdd,
+    );
     inferredTotalUsed = true;
     reviewFlags.push('inferred_total');
   }
@@ -4268,15 +4303,55 @@ export function normalizeExtractedInvoicePayload(
     ? src.reviewFlags.map((f) => String(f))
     : [];
 
+  const explicitTaxMode = normalizeInvoiceTaxMode(src.invoiceTaxMode);
+  const hasInclusiveLines = items.some(
+    (it) =>
+      !it.isPromotional &&
+      !it.isSample &&
+      !it.isReturn &&
+      it.taxMode === 'tax_inclusive',
+  );
+  const hasExclusiveLines = items.some(
+    (it) =>
+      !it.isPromotional &&
+      !it.isSample &&
+      !it.isReturn &&
+      it.taxMode === 'tax_exclusive',
+  );
+  const inclusiveGctSum = round2(
+    items.reduce(
+      (acc, it) =>
+        !it.isPromotional &&
+        !it.isSample &&
+        !it.isReturn &&
+        it.taxMode === 'tax_inclusive' &&
+        typeof it.gctAmount === 'number' &&
+        it.gctAmount > 0
+          ? acc + it.gctAmount
+          : acc,
+      0,
+    ),
+  );
+  const linesAlreadyIncludeTax =
+    explicitTaxMode === 'tax_inclusive' ||
+    explicitTaxMode === 'mixed' ||
+    (hasInclusiveLines &&
+      (!hasExclusiveLines ||
+        (taxAmount > 0 && inclusiveGctSum >= taxAmount - 0.05)));
+
   const effectiveNetBase =
     rawSubtotal > 0 ? rawSubtotal : Math.max(0, round2(itemsSum - returnsTotal));
   if (total <= 0 && items.length > 0 && itemsSum > 0) {
-    total = round2(Math.max(0, itemsSum - returnsTotal) + taxAmount);
+    total = linesAlreadyIncludeTax
+      ? round2(Math.max(0, itemsSum - returnsTotal))
+      : round2(Math.max(0, itemsSum - returnsTotal) + taxAmount);
     needsTotalReview = true;
     if (!reviewFlags.includes('inferred_total')) {
       reviewFlags.push('inferred_total');
     }
   } else if (
+    !linesAlreadyIncludeTax &&
+    !hasInclusiveLines &&
     taxAmount > 0 &&
     effectiveNetBase > 0 &&
     Math.abs(total - effectiveNetBase) <= 0.02
