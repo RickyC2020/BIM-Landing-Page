@@ -319,11 +319,25 @@ export function InvoiceEditModal({
       const safeNum = Number.isFinite(num) ? num : 0;
       if (field === 'quantity') {
         const totalPrice = +(safeNum * (Number(it.unitPrice) || 0)).toFixed(2);
-        return { ...it, quantity: safeNum, totalPrice, _casePackConverted: true };
+        return {
+          ...it,
+          quantity: safeNum,
+          totalPrice,
+          isCasePackPricing: false,
+          casePackMultiplier: null,
+          _casePackConverted: true,
+        };
       }
       if (field === 'unitPrice') {
         const totalPrice = +((Number(it.quantity) || 0) * safeNum).toFixed(2);
-        return { ...it, unitPrice: safeNum, totalPrice, _casePackConverted: true };
+        return {
+          ...it,
+          unitPrice: safeNum,
+          totalPrice,
+          isCasePackPricing: false,
+          casePackMultiplier: null,
+          _casePackConverted: true,
+        };
       }
       return { ...it, totalPrice: safeNum };
     });
@@ -344,6 +358,7 @@ export function InvoiceEditModal({
             unitPrice: sync.unitPrice,
             totalPrice: sync.totalPrice,
             isCasePackPricing: false,
+            casePackMultiplier: null,
             _casePackConverted: true,
           }
         : it,
