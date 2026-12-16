@@ -56,6 +56,7 @@ interface InvoiceEditModalProps {
   onClose: () => void;
   onSaved: (updated: InvoiceRecord) => void;
   onCreated?: (created: InvoiceRecord) => void;
+  onViewExistingInvoice?: (invoice: InvoiceRecord) => void;
 }
 
 export function InvoiceEditModal({
@@ -68,6 +69,7 @@ export function InvoiceEditModal({
   onClose,
   onSaved,
   onCreated,
+  onViewExistingInvoice,
 }: InvoiceEditModalProps) {
   const [supplier, setSupplier] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
@@ -1515,7 +1517,7 @@ export function InvoiceEditModal({
               </div>
             )}
 
-            <div className="mt-5 flex items-center justify-end gap-2.5">
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
                 disabled={saving}
@@ -1524,6 +1526,21 @@ export function InvoiceEditModal({
               >
                 {lang === 'zh' ? '取消' : 'Cancel'}
               </button>
+              {onViewExistingInvoice && duplicateMatch.id && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    const matched = duplicateMatch;
+                    setDuplicateMatch(null);
+                    onClose();
+                    onViewExistingInvoice(matched);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100 cursor-pointer disabled:opacity-50"
+                >
+                  <span>{lang === 'zh' ? '查看原记录' : 'View Existing'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={saving}

@@ -72,6 +72,7 @@ interface InvoiceUploadModalProps {
   lang: Language;
   onClose: () => void;
   onScanConsumed?: () => void;
+  onViewExistingInvoice?: (invoice: InvoiceRecord) => void;
   onSaved: (
     created: InvoiceRecord,
     createdSupplier?: SupplierProfileRecord,
@@ -170,6 +171,7 @@ export function InvoiceUploadModal({
   lang,
   onClose,
   onScanConsumed,
+  onViewExistingInvoice,
   onSaved,
 }: InvoiceUploadModalProps) {
   const [activeFile, setActiveFile] = useState<File | null>(file);
@@ -1841,7 +1843,7 @@ export function InvoiceUploadModal({
                 ? `来自 ${duplicateMatch.supplier} 的发票 #${duplicateMatch.invoiceNumber}（${formatDisplayDate(duplicateMatch.date)}）已记录在账本中。`
                 : `Invoice #${duplicateMatch.invoiceNumber} from ${duplicateMatch.supplier} (${formatDisplayDate(duplicateMatch.date)}) has already been logged.`}
             </p>
-            <div className="mt-5 flex items-center justify-end gap-2.5">
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
                 disabled={saving}
@@ -1850,6 +1852,21 @@ export function InvoiceUploadModal({
               >
                 {lang === 'zh' ? '取消' : 'Cancel'}
               </button>
+              {onViewExistingInvoice && duplicateMatch.id && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    const matched = duplicateMatch;
+                    setDuplicateMatch(null);
+                    onClose();
+                    onViewExistingInvoice(matched);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100 cursor-pointer disabled:opacity-50"
+                >
+                  <span>{lang === 'zh' ? '查看原记录' : 'View Existing'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={saving}

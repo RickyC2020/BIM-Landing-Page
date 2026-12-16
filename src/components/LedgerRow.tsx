@@ -16,6 +16,7 @@ export interface LedgerRowProps {
   isExpanded: boolean;
   isToggling: boolean;
   isDuplicate: boolean;
+  isHighlighted?: boolean;
   isRemovingDup: boolean;
   rowAlerts?: InvoicePriceAlertSummary;
   displayCurrency: string;
@@ -48,6 +49,7 @@ export const LedgerRow = memo(function LedgerRow({
   isExpanded,
   isToggling,
   isDuplicate,
+  isHighlighted = false,
   isRemovingDup,
   rowAlerts,
   displayCurrency,
@@ -77,11 +79,14 @@ export const LedgerRow = memo(function LedgerRow({
   return (
     <Fragment>
       <tr
+        data-ledger-row-id={inv.id}
         onClick={() => onOpenDetail(inv)}
-        className={`cursor-pointer transition-colors ${
-          isDuplicate
-            ? 'bg-amber-50/60 hover:bg-amber-50'
-            : 'hover:bg-[#F8FAFC]'
+        className={`cursor-pointer transition-colors duration-300 ${
+          isHighlighted
+            ? 'bg-amber-100/90 ring-2 ring-inset ring-amber-500'
+            : isDuplicate
+              ? 'bg-amber-50/60 hover:bg-amber-50'
+              : 'hover:bg-[#F8FAFC]'
         }`}
       >
         <td className="py-2.5 pl-2 pr-1.5 xl:pl-3 xl:pr-2 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">

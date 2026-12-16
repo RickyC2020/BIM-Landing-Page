@@ -419,6 +419,17 @@ export function AdminDashboard({
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'overdue' | 'due' | 'paid' | 'priceHike' | 'priceCheck'
   >('all');
+  const [highlightedInvoiceId, setHighlightedInvoiceId] = useState<string | null>(null);
+  const [pendingHighlight, setPendingHighlight] = useState<{
+    id: string;
+    nonce: number;
+  } | null>(null);
+  const highlightResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightScrollRafRef = useRef<number | null>(null);
+  const highlightLoadMoreRef = useRef<{ nonce: number; attempts: number }>({
+    nonce: 0,
+    attempts: 0,
+  });
   const [removingDuplicateIds, setRemovingDuplicateIds] = useState<Record<string, boolean>>({});
   const [sortField, setSortField] = useState<'date' | 'dateAdded' | 'supplier'>('date');
   const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc');
@@ -2098,6 +2109,105 @@ export function AdminDashboard({
     filteredInvoices.length > visibleCount ||
     (hasMoreOlderInvoices && allAlertInvoices.length === 0);
 
+  useEffect(() => {
+    return () => {
+      if (highlightResetTimerRef.current) {
+        clearTimeout(highlightResetTimerRef.current);
+        highlightResetTimerRef.current = null;
+      }
+      if (highlightScrollRafRef.current !== null) {
+        cancelAnimationFrame(highlightScrollRafRef.current);
+        highlightScrollRafRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleViewExistingInvoice = useCallback((existingInv: InvoiceRecord) => {
+    const cleanId = String(existingInv?.id || '').trim();
+    if (!cleanId) return;
+    setUploadFile(null);
+    setEditingInvoice(null);
+    setInvoiceModalMode('edit');
+    setSelectedInvoice(null);
+    setSearchQuery('');
+    setDebouncedSearchQuery('');
+    setStatusFilter('all');
+    setPendingHighlight({ id: cleanId, nonce: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    if (!pendingHighlight) return;
+    if (statusFilter !== 'all' || debouncedSearchQuery.trim() !== '') {
+      return;
+    }
+    const targetIdx = filteredInvoices.findIndex(
+      (inv) => inv.id === pendingHighlight.id,
+    );
+    if (targetIdx < 0) {
+      if (hasMoreOlderInvoices && !loadingOlderInvoices) {
+        if (highlightLoadMoreRef.current.nonce !== pendingHighlight.nonce) {
+          highlightLoadMoreRef.current = {
+            nonce: pendingHighlight.nonce,
+            attempts: 0,
+          };
+        }
+        if (highlightLoadMoreRef.current.attempts < 10) {
+          highlightLoadMoreRef.current.attempts += 1;
+          void handleLoadOlderInvoices();
+        } else {
+          setPendingHighlight(null);
+        }
+      } else if (!loadingOlderInvoices) {
+        setPendingHighlight(null);
+      }
+      return;
+    }
+
+    if (targetIdx >= visibleCount) {
+      setVisibleCount((prev) => Math.max(prev, targetIdx + 10));
+      return;
+    }
+
+    const targetId = pendingHighlight.id;
+    setPendingHighlight(null);
+
+    if (highlightResetTimerRef.current) {
+      clearTimeout(highlightResetTimerRef.current);
+      highlightResetTimerRef.current = null;
+    }
+    if (highlightScrollRafRef.current !== null) {
+      cancelAnimationFrame(highlightScrollRafRef.current);
+      highlightScrollRafRef.current = null;
+    }
+
+    setHighlightedInvoiceId(targetId);
+    highlightScrollRafRef.current = requestAnimationFrame(() => {
+      highlightScrollRafRef.current = null;
+      const rows = document.querySelectorAll<HTMLTableRowElement>(
+        'tr[data-ledger-row-id]',
+      );
+      for (const row of rows) {
+        if (row.dataset.ledgerRowId === targetId) {
+          row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          break;
+        }
+      }
+    });
+
+    highlightResetTimerRef.current = setTimeout(() => {
+      highlightResetTimerRef.current = null;
+      setHighlightedInvoiceId((prev) => (prev === targetId ? null : prev));
+    }, 3000);
+  }, [
+    pendingHighlight,
+    statusFilter,
+    debouncedSearchQuery,
+    filteredInvoices,
+    visibleCount,
+    hasMoreOlderInvoices,
+    loadingOlderInvoices,
+  ]);
+
   const handleDismissInvoiceAlert = useCallback(
     async (inv: InvoiceRecord, alertType: 'priceHike' | 'priceCheck') => {
       const patch =
@@ -3375,6 +3485,7 @@ export function AdminDashboard({
                             isExpanded={Boolean(expandedInvoiceIds[inv.id])}
                             isToggling={Boolean(togglingPaidIds[inv.id])}
                             isDuplicate={duplicateInvoiceIds.has(inv.id)}
+                            isHighlighted={highlightedInvoiceId === inv.id}
                             isRemovingDup={Boolean(removingDuplicateIds[inv.id])}
                             rowAlerts={priceAlertsByInvoiceId.get(inv.id)}
                             displayCurrency={settingsForm.currency}
@@ -4603,6 +4714,7 @@ export function AdminDashboard({
           }}
           onSaved={handleInvoiceSaved}
           onCreated={handleInvoiceCreated}
+          onViewExistingInvoice={handleViewExistingInvoice}
         />
 
         <PriceTiersModal
@@ -4622,6 +4734,7 @@ export function AdminDashboard({
           allInvoices={resolvedInvoices}
           lang={lang}
           onClose={() => setUploadFile(null)}
+          onViewExistingInvoice={handleViewExistingInvoice}
           onScanConsumed={() => {
             setData((prev) =>
               prev ? { ...prev, scanCount: prev.scanCount + 1 } : prev,
