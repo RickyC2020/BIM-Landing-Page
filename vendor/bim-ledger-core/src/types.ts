@@ -56,6 +56,10 @@ export interface LedgerInvoiceRecord {
   taxLabel?: string | null;
   taxRate?: number | null;
   invoiceTaxMode?: InvoiceTaxMode;
+  saleTotal?: number | null;
+  returnsTotal?: number | null;
+  returnsSubTotal?: number | null;
+  returnsTax?: number | null;
   items?: LedgerLineItem[];
   isDuplicate?: boolean;
   duplicateDismissed?: boolean;

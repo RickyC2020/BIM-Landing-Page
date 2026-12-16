@@ -225,7 +225,10 @@ export interface DocumentAiValidationDiagnostics {
   inferredTotalUsed: boolean;
   lineItemsSum: number;
   salesTotal?: number;
+  saleTotal?: number;
   returnsTotal?: number;
+  returnsSubTotal?: number;
+  returnsTax?: number;
   subtotal: number;
   totalGct: number;
   invoiceTotal: number;
@@ -247,7 +250,10 @@ export interface NormalizedExtractedInvoice {
   currency: string;
   subtotal?: number;
   salesTotal?: number;
+  saleTotal?: number;
   returnsTotal?: number;
+  returnsSubTotal?: number;
+  returnsTax?: number;
   total: number;
   taxAmount: number;
   taxLabel: string;
@@ -304,25 +310,39 @@ const FREE_GOODS_DESC_RE =
   /\b(no\s*charge|free|bonus|foc|samples?|bogo|promo(?:tion(?:al)?)?|100%\s*discount)\b/i;
 const RETURNS_HEADER_LINE_RE =
   /^\s*[-=*]*\s*R\s*E\s*T\s*U\s*R\s*N\s*S(?:\s*[:\-–—]\s*.*)?\s*[-=*]*\s*$/i;
+const SALES_HEADER_LINE_RE =
+  /^\s*[-=*]*\s*S\s*A\s*L\s*E\s*S(?:\s*[:\-–—]\s*.*)?\s*[-=*]*\s*$/i;
 const RETURNS_ALT_HEADER_RE =
   /^\s*(?:CREDIT\s*\/\s*RETURNS\b.*|RETURNED\s+(?:GOODS|ITEMS|PRODUCTS)\b.*)$/i;
 const RETURNS_HEADER_LOOSE_RE = /\bR\s*E\s*T\s*U\s*R\s*N\s*S\b/i;
 const TOTAL_RETURNS_RE = /\bT\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S\b/i;
+const RETURNS_SUMMARY_LABEL_RE =
+  /\b(?:T\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S|R\s*E\s*T\s*U\s*R\s*N\s*S?\s+(?:S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|T\s*A\s*X|G\s*C\s*T|T\s*O\s*T\s*A\s*L))\b/i;
 const AMOUNT_FIRST_SUMMARY_RE =
-  /^\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}[TEZ]?\)?\s+(?:Sales|Returns|Sub[\-\s]?Total|GCT|Taxes|Tax|Grand\s*Total|Net\s*Total|Total)\b/i;
+  /^\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}-?[TEZ]?\)?\s+(?:Sales|Returns|Sub[\-\s]?Total|GCT|Taxes|Tax|Grand\s*Total|Net\s*Total|Total)\b/i;
 const LABEL_FIRST_RETURNS_AMOUNT_RE =
-  /^\s*(?:T\s*O\s*T\s*A\s*L\s+)?R\s*E\s*T\s*U\s*R\s*N\s*S\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}[TEZ]?\)?\s*$/i;
+  /^\s*(?:T\s*O\s*T\s*A\s*L\s+)?R\s*E\s*T\s*U\s*R\s*N\s*S(?:\s+(?:S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|T\s*A\s*X|G\s*C\s*T|T\s*O\s*T\s*A\s*L))?\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}-?[TEZ]?\)?\s*$/i;
 const LABEL_FIRST_SUMMARY_RE =
-  /^\s*(?:(?:T\s*O\s*T\s*A\s*L\s+)?(?:S\s*A\s*L\s*E\s*S|R\s*E\s*T\s*U\s*R\s*N\s*S)|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|GCT(?:\s*\d+%?)?|TAX(?:ES)?)\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}[TEZ]?\)?\s*$/i;
-const TOTAL_SALES_LINE_RE = /\bT\s*O\s*T\s*A\s*L\s+S\s*A\s*L\s*E\s*S\b/im;
+  /^\s*(?:(?:T\s*O\s*T\s*A\s*L\s+)?(?:S\s*A\s*L\s*E\s*S?|R\s*E\s*T\s*U\s*R\s*N\s*S?)(?:\s+(?:S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|T\s*A\s*X|G\s*C\s*T|T\s*O\s*T\s*A\s*L))?|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|GCT(?:\s*\d+%?)?|TAX(?:ES)?)\s*[:\-–—]?\s*\(?-?\s*(?:JMD|USD|J?\$)?\s*[\d,]+\.\d{2}-?[TEZ]?\)?\s*$/i;
+const TOTAL_SALES_LINE_RE =
+  /\b(?:T\s*O\s*T\s*A\s*L\s+S\s*A\s*L\s*E\s*S?|S\s*A\s*L\s*E\s*S?\s+T\s*O\s*T\s*A\s*L)\b/im;
 const RETURNS_STOP_LINE_RE =
-  /\b(?:T\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|I\s*N\s*V\s*O\s*I\s*C\s*E\s+T\s*O\s*T\s*A\s*L|T\s*O\s*T\s*A\s*L\s+(?:D\s*U\s*E|G\s*C\s*T)|A\s*M\s*O\s*U\s*N\s*T\s+D\s*U\s*E)\b/im;
+  /\b(?:T\s*O\s*T\s*A\s*L\s+R\s*E\s*T\s*U\s*R\s*N\s*S|R\s*E\s*T\s*U\s*R\s*N\s*S?\s+(?:S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|T\s*A\s*X|G\s*C\s*T|T\s*O\s*T\s*A\s*L)|S\s*A\s*L\s*E\s*S?\s+T\s*O\s*T\s*A\s*L|S\s*U\s*B[\-\s]?T\s*O\s*T\s*A\s*L|G\s*R\s*A\s*N\s*D\s+T\s*O\s*T\s*A\s*L|N\s*E\s*T\s+T\s*O\s*T\s*A\s*L|I\s*N\s*V\s*O\s*I\s*C\s*E\s+T\s*O\s*T\s*A\s*L|T\s*O\s*T\s*A\s*L\s+(?:D\s*U\s*E|G\s*C\s*T)|A\s*M\s*O\s*U\s*N\s*T\s+D\s*U\s*E)\b/im;
 const RETURN_PREFIX_DESC_RE = /^\s*(?:return\s*:|\(\s*return\s*\))/i;
+
+function isSalesSectionHeaderText(lineText: string): boolean {
+  const clean = String(lineText || '').trim();
+  if (!clean) return false;
+  if (TOTAL_SALES_LINE_RE.test(clean)) return false;
+  if (/[\d,]+\.\d{2}/.test(clean)) return false;
+  return SALES_HEADER_LINE_RE.test(clean);
+}
 
 function isReturnsSectionHeaderText(lineText: string): boolean {
   const clean = String(lineText || '').trim();
   if (!clean) return false;
   if (TOTAL_RETURNS_RE.test(clean)) return false;
+  if (RETURNS_SUMMARY_LABEL_RE.test(clean)) return false;
   if (AMOUNT_FIRST_SUMMARY_RE.test(clean)) return false;
   if (LABEL_FIRST_RETURNS_AMOUNT_RE.test(clean)) return false;
   if (RETURNS_HEADER_LINE_RE.test(clean)) return true;
@@ -342,6 +362,7 @@ function isReturnsStopLineText(lineText: string): boolean {
   const clean = String(lineText || '').trim();
   if (!clean) return false;
   return (
+    isSalesSectionHeaderText(clean) ||
     RETURNS_STOP_LINE_RE.test(clean) ||
     AMOUNT_FIRST_SUMMARY_RE.test(clean) ||
     LABEL_FIRST_SUMMARY_RE.test(clean)
@@ -688,10 +709,19 @@ export function parseFuzzyNumber(raw: unknown): number | null {
     negative = !negative;
     cleaned = cleaned.slice(1);
   }
+  // Support trailing minus signs (e.g. "2,064.00-", "100.00-") while ignoring currency "/-"
+  if (cleaned.endsWith('-') && !cleaned.endsWith('/-')) {
+    negative = !negative;
+    cleaned = cleaned.slice(0, -1);
+  }
 
   // Strip a single trailing tax-code suffix ('T' = taxable, 'E' = exempt, 'Z' = zero-rated)
   // immediately following a valid numeric/decimal value (e.g. "4675.20T", "30052.80E").
-  cleaned = cleaned.replace(/^(\d+(?:\.\d+)?)[TEZ]$/i, '$1');
+  cleaned = cleaned.replace(/^(\d+(?:\.\d+)?-?)[TEZ]$/i, '$1');
+  if (cleaned.endsWith('-') && !cleaned.endsWith('/-')) {
+    negative = !negative;
+    cleaned = cleaned.slice(0, -1);
+  }
 
   if (!/^\d+(?:\.\d+)?$/.test(cleaned)) {
     // Attempt extracting a single clean number token if surrounded by punctuation (e.g. "$ 20400/-")
@@ -2176,10 +2206,12 @@ function isLineItemInReturnsSection(
   rawTotalVal: number | null,
   description: string,
   bounds: ReturnsSectionBounds,
+  rawUnitVal: number | null = null,
 ): boolean {
   if (
     (rawQtyVal !== null && rawQtyVal < 0) ||
     (rawTotalVal !== null && rawTotalVal < 0) ||
+    (rawUnitVal !== null && rawUnitVal < 0) ||
     RETURN_PREFIX_DESC_RE.test(description)
   ) {
     return true;
@@ -2198,6 +2230,7 @@ function isLineItemInReturnsSection(
     }
     if (
       bounds.totalSalesTextStart >= 0 &&
+      (bounds.textStart < 0 || bounds.textStart >= bounds.totalSalesTextStart) &&
       startIdx > bounds.totalSalesTextStart &&
       (bounds.textEnd < 0 || startIdx < bounds.textEnd)
     ) {
@@ -2213,7 +2246,9 @@ function isLineItemInReturnsSection(
       const belowReturns =
         pBounds.returnsMinY !== null && pagePos.y >= pBounds.returnsMinY;
       const belowTotalSales =
-        pBounds.totalSalesY !== null && pagePos.y > pBounds.totalSalesY;
+        pBounds.totalSalesY !== null &&
+        (pBounds.returnsMinY === null || pBounds.returnsMinY >= pBounds.totalSalesY) &&
+        pagePos.y > pBounds.totalSalesY;
       const aboveStop =
         pBounds.returnsMaxY === null || pagePos.y <= pBounds.returnsMaxY;
       if ((belowReturns || belowTotalSales) && aboveStop) {
@@ -2228,10 +2263,19 @@ function isLineItemInReturnsSection(
 function extractSalesAndReturnsTotalsFromText(
   fullText: string,
   headerEntities: DocumentAiEntity[],
-): { salesTotal: number; returnsTotal: number; subtotalFromText: number } {
+): {
+  salesTotal: number;
+  saleTotal: number;
+  returnsTotal: number;
+  returnsSubTotal: number;
+  returnsTax: number;
+  subtotalFromText: number;
+} {
   const salesEntity = pickBestEntity(headerEntities, [
     'totals/total_sales',
     'total_sales',
+    'totals/sale_total',
+    'sale_total',
   ]);
   const returnsEntity = pickBestEntity(headerEntities, [
     'totals/total_returns',
@@ -2241,7 +2285,10 @@ function extractSalesAndReturnsTotalsFromText(
   ]);
 
   let salesTotal = 0;
+  let saleTotal = 0;
   let returnsTotal = 0;
+  let returnsSubTotal = 0;
+  let returnsTax = 0;
   let subtotalFromText = 0;
 
   const salesEntVal = getEntityNumericValue(salesEntity, fullText);
@@ -2253,58 +2300,99 @@ function extractSalesAndReturnsTotalsFromText(
     returnsTotal = round2(Math.abs(returnsEntVal));
   }
 
-  if (salesTotal <= 0 && fullText) {
-    // 1a. Label-first: "TOTAL SALES: 138,531.84" or "Sales: $9,456.54T"
-    const labelSales =
-      /(?:^|\n)[ \t]*(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L[ \t]+)?S[ \t]*A[ \t]*L[ \t]*E[ \t]*S\b[^\d\-(\n]*([\(\-]?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}[TEZ]?\)?)/i.exec(
+  if (fullText) {
+    // 1a. Singular or plural "Sale Total: $19,856.07" / "Sales Total: $19,856.07"
+    const saleTotalMatch =
+      /(?:^|\n)[ \t]*S[ \t]*A[ \t]*L[ \t]*E[ \t]*S?[ \t]+T[ \t]*O[ \t]*T[ \t]*A[ \t]*L\b[^\d\-(\n]*([\(\-]?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}-?[TEZ]?\)?)/i.exec(
         fullText,
       );
-    if (labelSales) {
-      const parsed = parseFuzzyNumber(labelSales[1]);
-      if (parsed !== null && parsed > 0) salesTotal = round2(parsed);
+    if (saleTotalMatch) {
+      const parsed = parseFuzzyNumber(saleTotalMatch[1]);
+      if (parsed !== null && parsed > 0) {
+        saleTotal = round2(parsed);
+        if (salesTotal <= 0) salesTotal = saleTotal;
+      }
     }
-    // 1b. Amount-first (Kiss Baking style): "9,456.54 Sales" or "9,456.54T Sales" (same line only)
+
     if (salesTotal <= 0) {
-      const amtFirstSales =
-        /(?:^|\n|[ \t])(?:JMD|USD|J?\$)?[ \t]*([\d,]+\.\d{2}[TEZ]?)[ \t]+Sales\b(?![ \t]*:)/i.exec(
+      // 1b. Label-first: "TOTAL SALES: 138,531.84" or "Sales: $9,456.54T"
+      const labelSales =
+        /(?:^|\n)[ \t]*(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L[ \t]+)?S[ \t]*A[ \t]*L[ \t]*E[ \t]*S\b[^\d\-(\n]*([\(\-]?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}-?[TEZ]?\)?)/i.exec(
           fullText,
         );
-      if (amtFirstSales) {
-        const parsed = parseFuzzyNumber(amtFirstSales[1]);
+      if (labelSales) {
+        const parsed = parseFuzzyNumber(labelSales[1]);
         if (parsed !== null && parsed > 0) salesTotal = round2(parsed);
       }
-    }
-  }
-
-  if (returnsTotal <= 0 && fullText) {
-    // 2a. Label-first: "TOTAL RETURNS: -568.40", "LESS RETURNS: 1,415.71T", "RETURNS TOTAL -568.40",
-    // including single-newline label/amount splits
-    const labelReturns =
-      /(?:^|\n)[ \t]*(?:(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L|L[ \t]*E[ \t]*S[ \t]*S|C[ \t]*R[ \t]*E[ \t]*D[ \t]*I[ \t]*T)[ \t]+)?R[ \t]*E[ \t]*T[ \t]*U[ \t]*R[ \t]*N[ \t]*S(?:[ \t]+T[ \t]*O[ \t]*T[ \t]*A[ \t]*L)?[ \t]*:?[ \t]*(?:\n[ \t]*)?(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}[TEZ]?\)?)/i.exec(
-        fullText,
-      );
-    if (labelReturns) {
-      const parsed = parseFuzzyNumber(labelReturns[1]);
-      if (parsed !== null && parsed !== 0) {
-        returnsTotal = round2(Math.abs(parsed));
+      // 1c. Amount-first (Kiss Baking style): "9,456.54 Sales" or "9,456.54T Sales" (same line only)
+      if (salesTotal <= 0) {
+        const amtFirstSales =
+          /(?:^|\n|[ \t])(?:JMD|USD|J?\$)?[ \t]*([\d,]+\.\d{2}[TEZ]?)[ \t]+Sales\b(?![ \t]*:)/i.exec(
+            fullText,
+          );
+        if (amtFirstSales) {
+          const parsed = parseFuzzyNumber(amtFirstSales[1]);
+          if (parsed !== null && parsed > 0) salesTotal = round2(parsed);
+        }
       }
     }
-    // 2b. Amount-first (Kiss Baking style): "1,415.71 Returns" or "1,415.71T Returns" (same line only)
+
+    // 2a. Footer "Returns Sub Total: -$2,064.00" / "Returns Subtotal: 2,064.00-"
+    const retSubMatch =
+      /(?:^|\n)[ \t]*R[ \t]*E[ \t]*T[ \t]*U[ \t]*R[ \t]*N[ \t]*S?[ \t]+S[ \t]*U[ \t]*B[\-\s]?T[ \t]*O[ \t]*T[ \t]*A[ \t]*L[ \t]*:?[ \t]*(?:\n[ \t]*)?(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}-?[TEZ]?\)?)/i.exec(
+        fullText,
+      );
+    if (retSubMatch) {
+      const parsed = parseFuzzyNumber(retSubMatch[1]);
+      if (parsed !== null && parsed !== 0) {
+        returnsSubTotal = round2(Math.abs(parsed));
+      }
+    }
+
+    // 2b. Footer "Returns Tax: -$216.00" / "Returns GCT: -$216.00"
+    const retTaxMatch =
+      /(?:^|\n)[ \t]*R[ \t]*E[ \t]*T[ \t]*U[ \t]*R[ \t]*N[ \t]*S?[ \t]+(?:T[ \t]*A[ \t]*X|G[ \t]*C[ \t]*T)[ \t]*:?[ \t]*(?:\n[ \t]*)?(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}-?[TEZ]?\)?)/i.exec(
+        fullText,
+      );
+    if (retTaxMatch) {
+      const parsed = parseFuzzyNumber(retTaxMatch[1]);
+      if (parsed !== null && parsed !== 0) {
+        returnsTax = round2(Math.abs(parsed));
+      }
+    }
+
     if (returnsTotal <= 0) {
-      const amtFirstReturns =
-        /(?:^|\n|[ \t])(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}[TEZ]?\)?)[ \t]+Returns\b(?![ \t]*:)/i.exec(
+      // 2c. Label-first: "TOTAL RETURNS: -568.40", "LESS RETURNS: 1,415.71T", "RETURNS TOTAL -568.40"
+      const labelReturns =
+        /(?:^|\n)[ \t]*(?:(?:T[ \t]*O[ \t]*T[ \t]*A[ \t]*L|L[ \t]*E[ \t]*S[ \t]*S|C[ \t]*R[ \t]*E[ \t]*D[ \t]*I[ \t]*T)[ \t]+)?R[ \t]*E[ \t]*T[ \t]*U[ \t]*R[ \t]*N[ \t]*S(?:[ \t]+T[ \t]*O[ \t]*T[ \t]*A[ \t]*L)?[ \t]*:?[ \t]*(?:\n[ \t]*)?(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}-?[TEZ]?\)?)/i.exec(
           fullText,
         );
-      if (amtFirstReturns) {
-        const parsed = parseFuzzyNumber(amtFirstReturns[1]);
+      if (labelReturns) {
+        const parsed = parseFuzzyNumber(labelReturns[1]);
         if (parsed !== null && parsed !== 0) {
           returnsTotal = round2(Math.abs(parsed));
         }
       }
+      // 2d. Amount-first (Kiss Baking style): "1,415.71 Returns" or "1,415.71T Returns" (same line only)
+      if (returnsTotal <= 0) {
+        const amtFirstReturns =
+          /(?:^|\n|[ \t])(\(?-?[ \t]*(?:JMD|USD|J?\$)?[ \t]*[\d,]+\.\d{2}-?[TEZ]?\)?)[ \t]+Returns\b(?![ \t]*:)/i.exec(
+            fullText,
+          );
+        if (amtFirstReturns) {
+          const parsed = parseFuzzyNumber(amtFirstReturns[1]);
+          if (parsed !== null && parsed !== 0) {
+            returnsTotal = round2(Math.abs(parsed));
+          }
+        }
+      }
     }
-  }
 
-  if (fullText) {
+    // Combine Returns Sub Total + Returns Tax when explicit total_returns was absent
+    if (returnsTotal <= 0 && (returnsSubTotal > 0 || returnsTax > 0)) {
+      returnsTotal = round2(returnsSubTotal + returnsTax);
+    }
+
     const amtFirstSub =
       /(?:^|\n|[ \t])(?:JMD|USD|J?\$)?[ \t]*([\d,]+\.\d{2}[TEZ]?)[ \t]+Sub[\- ]?Total\b/i.exec(
         fullText,
@@ -2315,7 +2403,14 @@ function extractSalesAndReturnsTotalsFromText(
     }
   }
 
-  return { salesTotal, returnsTotal, subtotalFromText };
+  return {
+    salesTotal,
+    saleTotal,
+    returnsTotal,
+    returnsSubTotal,
+    returnsTax,
+    subtotalFromText,
+  };
 }
 
 function getEntityRawText(entity: DocumentAiEntity, fullText: string): string {
@@ -2347,32 +2442,40 @@ function getEntityNumericValue(
   const rawText = getEntityRawText(entity, fullText);
   if (isPromotionalText(rawText)) return null;
 
+  const rawParsed = rawText ? parseFuzzyNumber(rawText) : null;
+  const rawIsNegative = rawParsed !== null && rawParsed < 0;
+
   const mv = entity.normalizedValue?.moneyValue;
   if (mv && (mv.units !== undefined || mv.nanos !== undefined)) {
     const units = Number(mv.units || 0);
     const nanos = Number(mv.nanos || 0) / 1e9;
     const combined = units + nanos;
     if (Number.isFinite(combined)) {
-      return round2(combined);
+      const signed = combined > 0 && rawIsNegative ? -combined : combined;
+      return round2(signed);
     }
   }
   if (
     typeof entity.normalizedValue?.floatValue === 'number' &&
     Number.isFinite(entity.normalizedValue.floatValue)
   ) {
-    return entity.normalizedValue.floatValue;
+    const fv = entity.normalizedValue.floatValue;
+    return fv > 0 && rawIsNegative ? -fv : fv;
   }
   if (
     typeof entity.normalizedValue?.integerValue === 'number' &&
     Number.isFinite(entity.normalizedValue.integerValue)
   ) {
-    return entity.normalizedValue.integerValue;
+    const iv = entity.normalizedValue.integerValue;
+    return iv > 0 && rawIsNegative ? -iv : iv;
   }
   if (entity.normalizedValue?.text) {
     const fromNorm = parseFuzzyNumber(entity.normalizedValue.text);
-    if (fromNorm !== null) return fromNorm;
+    if (fromNorm !== null) {
+      return fromNorm > 0 && rawIsNegative ? -fromNorm : fromNorm;
+    }
   }
-  return parseFuzzyNumber(rawText);
+  return rawParsed;
 }
 
 function resolveEntityDateInfo(
@@ -2557,7 +2660,10 @@ export function processDocumentAiInvoice(
   const returnsBounds = detectReturnsSectionBounds(document);
   const {
     salesTotal: parsedSalesTotal,
+    saleTotal: parsedSaleTotal,
     returnsTotal: parsedReturnsTotal,
+    returnsSubTotal: parsedReturnsSubTotal,
+    returnsTax: parsedReturnsTax,
     subtotalFromText,
   } = extractSalesAndReturnsTotalsFromText(fullText, allHeaderEntities);
   if (subtotal <= 0 && subtotalFromText > 0) {
@@ -2621,6 +2727,7 @@ export function processDocumentAiInvoice(
       ? getEntityRawText(descEnt, fullText)
       : getEntityRawText(lineEntity, fullText);
     const rawQtyVal = getEntityNumericValue(qtyEnt, fullText);
+    const rawUnitVal = getEntityNumericValue(unitPriceEnt, fullText);
     const rawTotalVal = getEntityNumericValue(totalEnt, fullText);
     const isReturn = isLineItemInReturnsSection(
       lineEntity,
@@ -2628,6 +2735,7 @@ export function processDocumentAiInvoice(
       rawTotalVal,
       description,
       returnsBounds,
+      rawUnitVal,
     );
 
     const lineFieldConfs: ExtractedLineItemFieldConfidences = {};
@@ -2650,7 +2758,6 @@ export function processDocumentAiInvoice(
     const qtyText = qtyEnt ? getEntityRawText(qtyEnt, fullText) : '';
     const unitText = unitPriceEnt ? getEntityRawText(unitPriceEnt, fullText) : '';
     const totalText = totalEnt ? getEntityRawText(totalEnt, fullText) : '';
-    const rawUnitVal = getEntityNumericValue(unitPriceEnt, fullText);
     const rawGctVal = getEntityNumericValue(gctEnt, fullText);
 
     recordLineConf('code', codeEnt, Boolean(codeText));
@@ -2822,9 +2929,18 @@ export function processDocumentAiInvoice(
   const returnedItemsSum = round2(
     returnedItems.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0),
   );
+  const returnsSubTotal = parsedReturnsSubTotal;
+  const returnsTax = parsedReturnsTax;
+  const combinedParsedReturns =
+    parsedReturnsTotal > 0
+      ? parsedReturnsTotal
+      : returnsSubTotal > 0 || returnsTax > 0
+        ? round2(returnsSubTotal + returnsTax)
+        : 0;
   const returnsTotal =
-    parsedReturnsTotal > 0 ? parsedReturnsTotal : returnedItemsSum;
+    combinedParsedReturns > 0 ? combinedParsedReturns : returnedItemsSum;
   const salesTotal = parsedSalesTotal;
+  const saleTotal = parsedSaleTotal;
 
   // Rule 1: Per-Line GCT Noise Filter
   // Discard line_item/gct_amount with confidence < 0.95 UNLESS totals/total_gct is missing
@@ -3111,6 +3227,11 @@ export function processDocumentAiInvoice(
   // Document-level arithmetic validation (±0.05 tolerance), including SALES/RETURNS reconciliation
   const tol = BIM_V1_THRESHOLDS.MATH_TOLERANCE;
   const netSalesSum = round2(Math.max(0, lineItemsSum - returnsTotal));
+  const preTaxReturnsDeduction =
+    returnsSubTotal > 0 ? returnsSubTotal : returnsTotal;
+  const netPreTaxSalesSum = round2(
+    Math.max(0, lineItemsSum - preTaxReturnsDeduction),
+  );
   let documentMathValid = false;
   if (normalizedItems.length > 0 && invoiceTotal > 0) {
     if (inferredTotalUsed) {
@@ -3120,13 +3241,21 @@ export function processDocumentAiInvoice(
         salesTotal > 0 && Math.abs(lineItemsSum - salesTotal) <= tol;
       const linesMatchSubtotalPlusReturns =
         subtotal > 0 &&
-        Math.abs(lineItemsSum - (subtotal + returnsTotal)) <= tol;
+        (Math.abs(lineItemsSum - (subtotal + returnsTotal)) <= tol ||
+          (returnsSubTotal > 0 &&
+            Math.abs(lineItemsSum - (subtotal + returnsSubTotal)) <= tol));
       const netMatchesSubtotal =
-        subtotal > 0 && Math.abs(netSalesSum - subtotal) <= tol;
+        subtotal > 0 &&
+        (Math.abs(netSalesSum - subtotal) <= tol ||
+          (returnsSubTotal > 0 &&
+            Math.abs(netPreTaxSalesSum - subtotal) <= tol));
       const subtotalPlusGctMatchesTotal =
         subtotal > 0 && Math.abs(subtotal + totalGct - invoiceTotal) <= tol;
       const netPlusGctMatchesTotal =
-        Math.abs(netSalesSum + totalGct - invoiceTotal) <= tol;
+        Math.abs(netSalesSum + totalGct - invoiceTotal) <= tol ||
+        Math.abs(netSalesSum - invoiceTotal) <= tol ||
+        (returnsSubTotal > 0 &&
+          Math.abs(netPreTaxSalesSum + totalGct - invoiceTotal) <= tol);
       const linesMatchTotalDirect =
         Math.abs(lineItemsSum - invoiceTotal) <= tol;
 
@@ -3240,7 +3369,10 @@ export function processDocumentAiInvoice(
     inferredTotalUsed,
     lineItemsSum,
     ...(salesTotal > 0 ? { salesTotal } : {}),
+    ...(saleTotal > 0 ? { saleTotal } : {}),
     ...(returnsTotal > 0 ? { returnsTotal } : {}),
+    ...(returnsSubTotal > 0 ? { returnsSubTotal } : {}),
+    ...(returnsTax > 0 ? { returnsTax } : {}),
     subtotal,
     totalGct,
     invoiceTotal,
@@ -3341,7 +3473,10 @@ export function processDocumentAiInvoice(
     currency,
     ...(subtotal > 0 ? { subtotal } : {}),
     ...(salesTotal > 0 ? { salesTotal } : {}),
+    ...(saleTotal > 0 ? { saleTotal } : {}),
     ...(returnsTotal > 0 ? { returnsTotal } : {}),
+    ...(returnsSubTotal > 0 ? { returnsSubTotal } : {}),
+    ...(returnsTax > 0 ? { returnsTax } : {}),
     total: invoiceTotal,
     taxAmount: totalGct,
     taxLabel,
@@ -3544,6 +3679,12 @@ export function validateInvoiceExtraction(
   const explicitReturnsTotal = round2(
     Math.abs(parseSafeNumber(src.returnsTotal, 0)),
   );
+  const explicitReturnsSubTotal = round2(
+    Math.abs(parseSafeNumber(src.returnsSubTotal, 0)),
+  );
+  const explicitReturnsTax = round2(
+    Math.abs(parseSafeNumber(src.returnsTax, 0)),
+  );
   const returnedItemsArr = Array.isArray(src.returnedItems)
     ? (src.returnedItems as Record<string, unknown>[])
     : [];
@@ -3554,8 +3695,16 @@ export function validateInvoiceExtraction(
       return sum + (val > 0 ? val : 0);
     }, 0),
   );
+  const combinedFooterReturns =
+    explicitReturnsSubTotal > 0 || explicitReturnsTax > 0
+      ? round2(explicitReturnsSubTotal + explicitReturnsTax)
+      : 0;
   const returnsTotal =
-    explicitReturnsTotal > 0 ? explicitReturnsTotal : returnedItemsSum;
+    explicitReturnsTotal > 0
+      ? explicitReturnsTotal
+      : combinedFooterReturns > 0
+        ? combinedFooterReturns
+        : returnedItemsSum;
   const discountAmount = round2(
     Math.abs(parseSafeNumber(src.discountAmount ?? src.discount, 0)),
   );
@@ -3826,10 +3975,12 @@ export function normalizeExtractedInvoicePayload(
     const uom = String(it.uom ?? it.unit ?? '').trim();
 
     const signedQty = parseFuzzyNumber(it.quantity ?? it.qty);
+    const signedUnit = parseFuzzyNumber(it.unitPrice);
     const signedTotal = parseFuzzyNumber(it.totalPrice ?? it.price);
     const isReturnRow =
       Boolean(it.isReturn) ||
       (signedQty !== null && signedQty < 0) ||
+      (signedUnit !== null && signedUnit < 0) ||
       (signedTotal !== null && signedTotal < 0) ||
       RETURN_PREFIX_DESC_RE.test(nameEn);
 
@@ -4003,12 +4154,23 @@ export function normalizeExtractedInvoicePayload(
     items.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0),
   );
   const rawSalesTotal = parseSafeNumber(src.salesTotal, 0);
+  const rawSaleTotal = parseSafeNumber(src.saleTotal, 0);
+  const rawReturnsSubTotal = Math.abs(parseSafeNumber(src.returnsSubTotal, 0));
+  const rawReturnsTax = Math.abs(parseSafeNumber(src.returnsTax, 0));
   const rawReturnsTotal = Math.abs(parseSafeNumber(src.returnsTotal, 0));
   const computedReturnsSum = round2(
     returnedItems.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0),
   );
+  const combinedFooterReturns =
+    rawReturnsSubTotal > 0 || rawReturnsTax > 0
+      ? round2(rawReturnsSubTotal + rawReturnsTax)
+      : 0;
   const returnsTotal =
-    rawReturnsTotal > 0 ? round2(rawReturnsTotal) : computedReturnsSum;
+    rawReturnsTotal > 0
+      ? round2(rawReturnsTotal)
+      : combinedFooterReturns > 0
+        ? combinedFooterReturns
+        : computedReturnsSum;
   const rawSubtotal = parseSafeNumber(src.subtotal, 0);
   const taxAmount = Math.max(
     0,
@@ -4074,7 +4236,10 @@ export function normalizeExtractedInvoicePayload(
     currency,
     ...(rawSubtotal > 0 ? { subtotal: round2(rawSubtotal) } : {}),
     ...(rawSalesTotal > 0 ? { salesTotal: round2(rawSalesTotal) } : {}),
+    ...(rawSaleTotal > 0 ? { saleTotal: round2(rawSaleTotal) } : {}),
     ...(returnsTotal > 0 ? { returnsTotal } : {}),
+    ...(rawReturnsSubTotal > 0 ? { returnsSubTotal: round2(rawReturnsSubTotal) } : {}),
+    ...(rawReturnsTax > 0 ? { returnsTax: round2(rawReturnsTax) } : {}),
     total,
     taxAmount,
     taxLabel: String(src.taxLabel ?? '').trim(),
