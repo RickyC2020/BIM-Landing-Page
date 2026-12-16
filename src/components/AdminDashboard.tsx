@@ -1651,6 +1651,12 @@ export function AdminDashboard({
     );
     setSelectedInvoice((prev) => (prev?.id === targetId ? null : prev));
     setEditingInvoice((prev) => (prev?.id === targetId ? null : prev));
+    setExpandedInvoiceIds((prev) => {
+      if (!prev[targetId]) return prev;
+      const next = { ...prev };
+      delete next[targetId];
+      return next;
+    });
     try {
       await deleteInvoiceRecord(targetId, user.uid, targetDocPaths);
       void recalculateStoreStats(user.uid)
@@ -1754,26 +1760,43 @@ export function AdminDashboard({
 
   const handleRemoveDuplicate = useCallback(
     async (inv: InvoiceRecord) => {
+      const targetId = inv.id;
       setLedgerError(null);
       setRemovingDuplicateIds((prev) => {
-        if (prev[inv.id]) return prev;
-        return { ...prev, [inv.id]: true };
+        if (prev[targetId]) return prev;
+        return { ...prev, [targetId]: true };
+      });
+      if (liveInvoicesRef.current) {
+        liveInvoicesRef.current = liveInvoicesRef.current.filter(
+          (item) => item.id !== targetId,
+        );
+      }
+      if (olderInvoicesRef.current.length > 0) {
+        olderInvoicesRef.current = olderInvoicesRef.current.filter(
+          (item) => item.id !== targetId,
+        );
+      }
+      setOlderInvoices((prev) => prev.filter((item) => item.id !== targetId));
+      setAllAlertInvoices((prev) => prev.filter((item) => item.id !== targetId));
+      setOpenUnpaidInvoices((prev) => prev.filter((item) => item.id !== targetId));
+      setData((prev) =>
+        prev
+          ? {
+            ...prev,
+            invoices: prev.invoices.filter((item) => item.id !== targetId),
+          }
+          : prev,
+      );
+      setSelectedInvoice((prev) => (prev?.id === targetId ? null : prev));
+      setEditingInvoice((prev) => (prev?.id === targetId ? null : prev));
+      setExpandedInvoiceIds((prev) => {
+        if (!prev[targetId]) return prev;
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
       });
       try {
-        await deleteInvoiceRecord(inv.id, user.uid, inv._docPaths);
-        setOlderInvoices((prev) => prev.filter((item) => item.id !== inv.id));
-        setAllAlertInvoices((prev) => prev.filter((item) => item.id !== inv.id));
-        setOpenUnpaidInvoices((prev) => prev.filter((item) => item.id !== inv.id));
-        setData((prev) =>
-          prev
-            ? {
-              ...prev,
-              invoices: prev.invoices.filter((item) => item.id !== inv.id),
-            }
-            : prev,
-        );
-        setSelectedInvoice((prev) => (prev?.id === inv.id ? null : prev));
-        setEditingInvoice((prev) => (prev?.id === inv.id ? null : prev));
+        await deleteInvoiceRecord(targetId, user.uid, inv._docPaths);
         void recalculateStoreStats(user.uid)
           .then((updated) => {
             if (!isPortalSigningOut()) setStoreStats(updated);
@@ -1784,7 +1807,7 @@ export function AdminDashboard({
       } finally {
         setRemovingDuplicateIds((prev) => {
           const next = { ...prev };
-          delete next[inv.id];
+          delete next[targetId];
           return next;
         });
       }
