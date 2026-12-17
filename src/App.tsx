@@ -128,7 +128,7 @@ export function App() {
     const scanTitle = searchParams.get('title') || '';
     const scanLang: Language =
       searchParams.get('lang') === 'zh' ? 'zh' : 'en';
-  return (
+    return (
       <Suspense fallback={null}>
         <StandaloneImageViewer
           src={scanSrc}
@@ -254,6 +254,7 @@ export function App() {
   const [checkoutLoadingTier, setCheckoutLoadingTier] = useState<PlanTier | null>(null);
   const [portalLoading, setPortalLoading] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
+  const heroTrackRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const handleOnline = () => setBillingError(null);
@@ -367,7 +368,7 @@ export function App() {
         setShowDashboard(false);
       }
     });
-  return () => {
+    return () => {
       active = false;
       unsub();
     };
@@ -389,7 +390,7 @@ export function App() {
         setModalOpen(true);
       },
     );
-  return () => unsub();
+    return () => unsub();
   }, [staffSession]);
 
   const handleOpenEarlyAccess = (
@@ -481,7 +482,7 @@ export function App() {
         const count = snap.exists() ? Number(snap.data()?.scanCount || 0) : 0;
         setMonthlyScansUsed(Number.isFinite(count) ? Math.max(0, count) : 0);
       },
-      () => {},
+      () => { },
     );
     return () => {
       unsubBilling();
@@ -497,7 +498,7 @@ export function App() {
       else if (supportModalOpen) setSupportModalOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
-  return () => window.removeEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [supportModalOpen, legalModalType]);
 
   useEffect(() => {
@@ -555,6 +556,58 @@ export function App() {
       return null;
     }
   });
+
+  useEffect(() => {
+    const el = heroTrackRef.current;
+    if (!el) return;
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      el.style.setProperty('--hero-p', '1');
+      return;
+    }
+
+    let rafId = 0;
+
+    const updateHeroProgress = () => {
+      rafId = 0;
+      const node = heroTrackRef.current;
+      if (!node) return;
+      if (window.innerWidth < 1024) {
+        node.style.setProperty('--hero-p', '0');
+        return;
+      }
+      const rect = node.getBoundingClientRect();
+      const scrollable = rect.height - window.innerHeight;
+      if (scrollable <= 0) {
+        node.style.setProperty('--hero-p', '0');
+        return;
+      }
+      const raw = -rect.top / scrollable;
+      const clamped = Math.max(0, Math.min(1, raw));
+      node.style.setProperty('--hero-p', clamped.toFixed(4));
+    };
+
+    const scheduleHeroUpdate = () => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(updateHeroProgress);
+    };
+
+    updateHeroProgress();
+    window.addEventListener('scroll', scheduleHeroUpdate, { passive: true });
+    window.addEventListener('resize', scheduleHeroUpdate, { passive: true });
+
+    return () => {
+      window.removeEventListener('scroll', scheduleHeroUpdate);
+      window.removeEventListener('resize', scheduleHeroUpdate);
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [showDashboard, activeLegalRoute]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -740,18 +793,16 @@ export function App() {
               >
                 <span
                   aria-hidden="true"
-                  className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
-                    lang === 'zh' ? 'translate-x-full' : 'translate-x-0'
-                  }`}
+                  className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${lang === 'zh' ? 'translate-x-full' : 'translate-x-0'
+                    }`}
                 />
                 <button
                   type="button"
                   onClick={() => handleToggleLang('en')}
-                  className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${
-                    lang === 'en'
-                      ? 'font-semibold text-slate-900'
-                      : 'font-medium text-slate-500 hover:text-slate-700'
-                  }`}
+                  className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${lang === 'en'
+                    ? 'font-semibold text-slate-900'
+                    : 'font-medium text-slate-500 hover:text-slate-700'
+                    }`}
                   aria-pressed={lang === 'en'}
                 >
                   EN
@@ -759,11 +810,10 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => handleToggleLang('zh')}
-                  className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${
-                    lang === 'zh'
-                      ? 'font-semibold text-slate-900'
-                      : 'font-medium text-slate-500 hover:text-slate-700'
-                  }`}
+                  className={`relative z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-center text-xs transition-colors duration-200 cursor-pointer ${lang === 'zh'
+                    ? 'font-semibold text-slate-900'
+                    : 'font-medium text-slate-500 hover:text-slate-700'
+                    }`}
                   aria-pressed={lang === 'zh'}
                 >
                   中文
@@ -773,9 +823,8 @@ export function App() {
           </header>
 
           <main
-            className={`overflow-x-clip transition-opacity duration-150 motion-reduce:transition-none ${
-              isLangFading ? 'opacity-40' : 'opacity-100'
-            }`}
+            className={`overflow-x-clip transition-opacity duration-150 motion-reduce:transition-none ${isLangFading ? 'opacity-40' : 'opacity-100'
+              }`}
           >
             <Suspense fallback={null}>
               {activeLegalRoute === 'refund-policy' ? (
@@ -833,11 +882,10 @@ export function App() {
       >
         {checkoutBanner && (
           <div
-            className={`mx-auto mt-3 flex max-w-4xl items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-semibold sm:mx-auto ${
-              checkoutBanner === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-amber-200 bg-amber-50 text-amber-800'
-            }`}
+            className={`mx-auto mt-3 flex max-w-4xl items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-semibold sm:mx-auto ${checkoutBanner === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-amber-200 bg-amber-50 text-amber-800'
+              }`}
           >
             <span>
               {checkoutBanner === 'success'
@@ -957,18 +1005,23 @@ export function App() {
           </Suspense>
         ) : (
           <>
-            {/* Hero Section */}
-            <section className="relative overflow-x-clip bg-white bg-grid-slate pb-20 pt-14 sm:pb-28 sm:pt-20">
-              {/* Subtle steel-blue ambient glow */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 top-0 -z-10 h-[480px] w-[860px] -translate-x-1/2 rounded-full bg-[#3B6E9C]/6 blur-3xl"
-              />
+            {/* Hero Section (Scroll-Linked 3-Device Showcase Stage on lg+) */}
+            <section
+              ref={heroTrackRef}
+              style={{ ['--hero-p' as string]: '0' }}
+              className="relative overflow-x-clip bg-white bg-grid-slate lg:min-h-[195vh]"
+            >
+              <div className="pb-20 pt-14 sm:pb-28 sm:pt-20 lg:sticky lg:top-16 lg:flex lg:min-h-[calc(100vh-4rem)] lg:items-center lg:py-10">
+                {/* Subtle steel-blue ambient glow */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-0 -z-10 h-[480px] w-[860px] -translate-x-1/2 rounded-full bg-[#3B6E9C]/6 blur-3xl"
+                />
 
-              <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-                <div className="grid items-start gap-12 lg:grid-cols-12 lg:gap-8">
-                  {/* Left Copy */}
-                  <div className="lg:col-span-5">
+                <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+                  <div className="grid items-start gap-12 lg:grid-cols-12 lg:gap-8">
+                    {/* Left Copy */}
+                    <div className="hero-copy-scrub lg:col-span-5">
                     <h1 className="mt-2 text-4xl font-extrabold leading-[1.12] tracking-tight text-[#1E293B] sm:text-5xl lg:text-[54px]">
                       <span className="block animate-hero-line-1">
                         {lang === 'zh'
@@ -1019,11 +1072,10 @@ export function App() {
                                         ? { animationDelay: `${inDelayMs}ms` }
                                         : undefined
                                     }
-                                    className={`relative col-start-1 row-start-1 sm:whitespace-nowrap ${activePhrase.colorClass} ${
-                                      isTransitioning
-                                        ? 'animate-phrase-flip-in'
-                                        : ''
-                                    }`}
+                                    className={`relative col-start-1 row-start-1 sm:whitespace-nowrap ${activePhrase.colorClass} ${isTransitioning
+                                      ? 'animate-phrase-flip-in'
+                                      : ''
+                                      }`}
                                   >
                                     {activePhrase.lines[lineIdx]}
                                   </span>
@@ -1097,11 +1149,12 @@ export function App() {
                     </div>
                   </div>
 
-                  {/* Right Interactive iPad + iPhone Duo Walkthrough */}
+                  {/* Right Interactive iPad + iPhone + MacBook Choreography */}
                   <div className="lg:col-span-7">
                     <HeroPreviewCard lang={lang} onToggleLang={handleToggleLang} />
                   </div>
                 </div>
+              </div>
               </div>
             </section>
 

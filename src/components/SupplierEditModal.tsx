@@ -55,7 +55,9 @@ export function SupplierEditModal({
     setCategory(supplier.category || '');
     setPhone(supplier.phone || '');
     setWhatsapp(supplier.whatsapp || '');
-    setAccountCode(supplier.accountCode || '');
+    setAccountCode(
+      String(supplier.accountNumber || supplier.accountCode || '').trim(),
+    );
     const rawTerms = String(supplier.creditTerms || '').trim();
     if (!rawTerms) {
       setCreditTerms('');
@@ -87,6 +89,7 @@ export function SupplierEditModal({
         category === (supplier.category || '') &&
         phone === (supplier.phone || '') &&
         whatsapp === (supplier.whatsapp || '') &&
+        accountCode === String(supplier.accountNumber || supplier.accountCode || '').trim() &&
         notes === (supplier.notes || '');
       if (isClean) {
         onClose();
@@ -107,10 +110,7 @@ export function SupplierEditModal({
     setUploadingLogo(true);
     setError(null);
     try {
-      const targetId =
-        supplier.id && !String(supplier.id).startsWith('sup-auto-')
-          ? supplier.id
-          : `sup-${Date.now()}`;
+      const targetId = supplier.id ? String(supplier.id) : `sup-${Date.now()}`;
       const resizedBlob = await resizeSupplierLogoFile(file, 256);
       const uploadedUrl = await uploadSupplierLogo(uid, targetId, resizedBlob);
       setLogoUrl(uploadedUrl);
@@ -127,10 +127,7 @@ export function SupplierEditModal({
     setSaving(true);
     setError(null);
     try {
-      const targetId =
-        supplier.id && !String(supplier.id).startsWith('sup-auto-')
-          ? supplier.id
-          : `sup-${Date.now()}`;
+      const targetId = supplier.id ? String(supplier.id) : `sup-${Date.now()}`;
       const previousLogoUrl = String(supplier.logoUrl || '').trim();
       const cleanTerms = creditTerms.trim();
       let normalizedCreditTerms = '';

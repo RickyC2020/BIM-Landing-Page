@@ -485,241 +485,293 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
 
   const visibleIpadCards = c.ledger.cards;
 
+  const renderSplitViewLedgerScreen = (platform: 'ipad' | 'macbook') => (
+    <div
+      className={`flex flex-col overflow-hidden bg-[#F8FAFC] text-[#0F172A] ${
+        platform === 'macbook'
+          ? 'h-[315px] rounded-[12px]'
+          : 'h-[340px] rounded-[20px] sm:h-[365px]'
+      }`}
+    >
+      {platform === 'macbook' ? (
+        /* macOS Browser Chrome Bar */
+        <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F1F5F9] px-3.5 py-1.5 text-[10px] font-semibold text-[#0F172A]">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1" aria-hidden="true">
+              <span className="h-2 w-2 rounded-full bg-[#FF5F57]" />
+              <span className="h-2 w-2 rounded-full bg-[#FEBC2E]" />
+              <span className="h-2 w-2 rounded-full bg-[#28C840]" />
+            </div>
+            <span className="ml-1.5 rounded bg-white/90 px-2 py-0.5 font-mono text-[9px] text-[#64748B] ring-1 ring-slate-200/80">
+              biminvoice.com/portal
+            </span>
+          </div>
+          <span
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-700 transition-shadow duration-300 ${
+              isCloudGlowActive ? 'animate-cloud-glow' : ''
+            }`}
+          >
+            <Cloud className="h-2.5 w-2.5 shrink-0" />
+            {c.ipad.syncedCloud}
+          </span>
+        </div>
+      ) : (
+        /* iPadOS Status Bar */
+        <div className="flex items-center justify-between bg-[#F8FAFC] px-4 py-1.5 text-[10px] font-semibold text-[#0F172A]">
+          <div className="flex items-center gap-2">
+            <span>9:41</span>
+            <span className="hidden text-[#64748B] sm:inline">· {c.ipad.deviceBadge}</span>
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-700 transition-shadow duration-300 ${
+                isCloudGlowActive ? 'animate-cloud-glow' : ''
+              }`}
+            >
+              <Cloud className="h-2.5 w-2.5 shrink-0" />
+              {c.ipad.syncedCloud}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Wifi className="h-3 w-3" />
+            <div className="h-2 w-4 rounded-[2px] border border-[#0F172A]/80 p-[1px]">
+              <div className="h-full w-full rounded-[1px] bg-[#0F172A]" />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BIM Header */}
+      <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-white px-4 py-2">
+        <div className="flex items-center gap-2.5">
+          <img src="/bim-ledger-logo.jpg" alt="BIM" className="h-5 w-auto object-contain" />
+          <span className="rounded-md bg-[#F0F9FF] px-1.5 py-0.5 text-[9px] font-bold text-[#1C608C]">
+            {platform === 'macbook' ? 'Web Portal' : 'iPadOS'}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 rounded-[10px] border border-[#BAE6FD] bg-[#F0F9FF] px-2 py-0.5 text-[10px] font-bold text-[#1C608C]">
+            <Download className="h-2.5 w-2.5" />
+            {c.ledger.exportPdfBtn}
+          </span>
+          <LanguagePill compact />
+        </div>
+      </div>
+
+      {/* Split-Pane Content (2-Column Ledger + Receipt Inspector) */}
+      <div className="grid flex-1 grid-cols-12 gap-2.5 overflow-hidden p-3">
+        {/* Left Pane: Ledger Summary + Invoice Cards */}
+        <div className="col-span-7 flex flex-col gap-2 overflow-hidden">
+          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 shadow-2xs">
+            <div>
+              <p className="text-[8.5px] font-bold tracking-wider text-[#64748B]">
+                {c.ipad.totalSaved}
+              </p>
+              <p className="text-[11px] font-bold tabular-nums text-[#0F172A]">
+                {isTallyComplete ? c.ledger.receiptsCountFour : c.ledger.receiptsCount}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="text-[8.5px] font-bold tracking-wider text-[#64748B]">
+                {c.ipad.ledgerTotal}
+              </p>
+              <p className="font-mono text-xs font-extrabold tabular-nums text-[#0F172A]">
+                J${animatedLedgerTotal.toLocaleString('en-US')}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 overflow-y-auto pr-0.5">
+            {showIncomingCard && (
+              <div
+                key={`incoming-st-ann-${platform}`}
+                className="relative overflow-hidden rounded-xl border border-[#0F766E]/40 bg-[#F0FDFA]/90 p-2 shadow-xs animate-sync-slide-in"
+              >
+                {showScanShimmer && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 animate-teal-shimmer bg-gradient-to-r from-transparent via-[#10B981]/25 to-transparent"
+                  />
+                )}
+                <div className="relative flex items-start justify-between gap-1.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <p className="truncate text-[10.5px] font-bold text-[#0F172A]">
+                        {c.ledger.incomingCard.supplier}
+                      </p>
+                      <span className="shrink-0 rounded bg-[#0F766E]/10 px-1 py-0.2 text-[8px] font-bold text-[#0F766E]">
+                        {c.ledger.incomingCard.badge}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 font-mono text-[9px] text-[#64748B]">
+                      {c.ledger.incomingCard.invoiceNo}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-mono text-[10.5px] font-bold tabular-nums text-[#0F172A]">
+                      {c.ledger.incomingCard.amount}
+                    </p>
+                    <span className="mt-0.5 inline-block rounded-full border border-teal-200 bg-teal-50 px-1.5 py-0.2 text-[8.5px] font-bold text-[#0F766E]">
+                      {c.ipad.terms}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+            {visibleIpadCards.map((card, idx) => {
+              const isBlueMountain = idx === 0;
+              const showJustSynced = isBlueMountain && isCrossDeviceSyncing;
+              const effectiveStatus =
+                isBlueMountain && isBlueMountainPaid ? 'paid' : card.status;
+              const effectiveStatusText =
+                isBlueMountain && isBlueMountainPaid
+                  ? c.ledger.paidStatusText
+                  : card.statusText;
+              return (
+                <div
+                  key={`${platform}-${card.invoiceNo}`}
+                  className={`rounded-xl border p-2 transition-all duration-300 ${
+                    showJustSynced
+                      ? 'border-emerald-300 bg-emerald-50/50 shadow-xs'
+                      : 'border-[#E2E8F0] bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-1.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <p className="truncate text-[10.5px] font-bold text-[#0F172A]">
+                          {card.supplier}
+                        </p>
+                        {showJustSynced && (
+                          <span className="shrink-0 rounded bg-emerald-100 px-1 py-0.2 text-[8px] font-bold text-emerald-700">
+                            {c.ipad.justSynced}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 font-mono text-[9px] text-[#64748B]">
+                        {card.invoiceNo}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-mono text-[10.5px] font-bold text-[#0F172A]">
+                        {card.amount}
+                      </p>
+                      <span
+                        className={`mt-0.5 inline-block rounded-full border px-1.5 py-0.2 text-[8.5px] font-bold transition-colors duration-300 ${
+                          effectiveStatus === 'paid'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : effectiveStatus === 'due'
+                              ? 'border-amber-200 bg-amber-50 text-amber-700'
+                              : 'border-rose-200 bg-rose-50 text-rose-700'
+                        }`}
+                      >
+                        {effectiveStatusText}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right Pane: Receipt Inspector */}
+        <div className="col-span-5 flex min-w-0 flex-col justify-between rounded-xl border border-[#E2E8F0] bg-white p-2.5 pr-3 shadow-2xs">
+          <div>
+            <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-1.5">
+              <div className="min-w-0">
+                <p className="whitespace-nowrap text-[9.5px] font-bold text-[#0F172A]">
+                  {c.ipad.inspectorTitle}
+                </p>
+                <p className="whitespace-nowrap text-[8px] text-[#64748B]">{c.ipad.inspectorSub}</p>
+              </div>
+            </div>
+
+            <div className="mt-2 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="truncate text-[10px] font-bold text-[#1C608C]">
+                  {c.scan.supplierValue}
+                </span>
+              </div>
+              <p className="font-mono text-[9px] text-[#64748B]">
+                {c.scan.invoiceNoValue} · {c.ipad.terms}
+              </p>
+
+              <div className="space-y-1 border-t border-[#F1F5F9] pt-1.5">
+                {c.scan.items.map((item, i) => (
+                  <div key={`${platform}-${item.name}`} className="text-[9px]">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate font-medium text-[#0F172A]">
+                        {item.name}
+                      </span>
+                      <span className="shrink-0 font-mono font-semibold text-[#0F172A]">
+                        {item.total}
+                      </span>
+                    </div>
+                    {i === 0 && (
+                      <span
+                        className={`mt-0.5 inline-block rounded bg-[#FFF7ED] px-1 py-0.2 font-mono text-[8px] font-extrabold text-[#C2410C] ring-1 ring-[#FDBA74] ${
+                          isPriceHikePulsing ? 'animate-terracotta-ring' : ''
+                        }`}
+                      >
+                        ▲ +5.8%
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-2 space-y-0.5 border-t border-[#E2E8F0] pt-1.5 text-[9.5px]">
+            <div className="flex justify-between text-[#64748B]">
+              <span>{c.ipad.subtotal}</span>
+              <span className="font-mono">J$88,100.00</span>
+            </div>
+            <div className="flex justify-between text-[#64748B]">
+              <span>{c.ipad.gct}</span>
+              <span className="font-mono">J$13,215.00</span>
+            </div>
+            <div className="flex justify-between font-bold text-[#0F172A]">
+              <span>{c.ipad.total}</span>
+              <span className="font-mono text-[#1C608C]">J$101,315.00</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex flex-col items-center">
       {/* Multi-Device Layered Showcase Container */}
       <div className="relative flex w-full max-w-[660px] flex-col items-center gap-5 md:block md:h-[580px]">
-        {/* ==================== BACKGROUND: IPAD PRO (LANDSCAPE) ==================== */}
-        <div className="animate-hero-float-ipad w-full max-w-[495px] rounded-[28px] bg-[#1C1C1E] p-[10px] shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)] ring-1 ring-slate-700/80 md:absolute md:left-0 md:top-2 md:w-[490px]">
-          {/* iPad Camera dot on top bezel */}
-          <div
-            aria-hidden="true"
-            className="mx-auto mb-1 h-1.5 w-1.5 rounded-full bg-slate-700"
-          />
+        {/* ==================== CENTER: IPAD PRO (LANDSCAPE) ==================== */}
+        <div className="hero-device-ipad-scrub relative z-10 w-full max-w-[495px] md:absolute md:left-0 md:top-2 md:w-[490px]">
+          <div className="animate-hero-float-ipad w-full rounded-[28px] bg-[#1C1C1E] p-[10px] shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)] ring-1 ring-slate-700/80">
+            <div
+              aria-hidden="true"
+              className="mx-auto mb-1 h-1.5 w-1.5 rounded-full bg-slate-700"
+            />
+            {renderSplitViewLedgerScreen('ipad')}
+          </div>
+        </div>
 
-          {/* iPad Inner Screen (#F8FAFC matching ReceiptHistoryScreen isTablet) */}
-          <div className="flex h-[340px] flex-col overflow-hidden rounded-[20px] bg-[#F8FAFC] text-[#0F172A] sm:h-[365px]">
-            {/* iPadOS Status Bar */}
-            <div className="flex items-center justify-between bg-[#F8FAFC] px-4 py-1.5 text-[10px] font-semibold text-[#0F172A]">
-              <div className="flex items-center gap-2">
-                <span>9:41</span>
-                <span className="hidden text-[#64748B] sm:inline">· {c.ipad.deviceBadge}</span>
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-700 transition-shadow duration-300 ${
-                    isCloudGlowActive ? 'animate-cloud-glow' : ''
-                  }`}
-                >
-                  <Cloud className="h-2.5 w-2.5 shrink-0" />
-                  {c.ipad.syncedCloud}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Wifi className="h-3 w-3" />
-                <div className="h-2 w-4 rounded-[2px] border border-[#0F172A]/80 p-[1px]">
-                  <div className="h-full w-full rounded-[1px] bg-[#0F172A]" />
-                </div>
-              </div>
+        {/* ==================== RIGHT: MACBOOK PRO (SLIDES IN ON SCROLL) ==================== */}
+        <div className="hero-device-macbook-scrub hidden lg:block lg:absolute lg:left-[190px] lg:top-8 lg:z-0 lg:w-[520px]">
+          <div className="w-full">
+            {/* MacBook Display Lid */}
+            <div className="mx-auto w-[94%] rounded-t-[18px] border border-slate-700/90 bg-[#1C1C1E] p-[9px] pb-[11px] shadow-[0_26px_65px_-15px_rgba(15,23,42,0.34)]">
+              <div
+                aria-hidden="true"
+                className="mx-auto mb-1.5 h-1.5 w-1.5 rounded-full bg-slate-700"
+              />
+              {renderSplitViewLedgerScreen('macbook')}
             </div>
-
-            {/* iPad BIM Header */}
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-white px-4 py-2">
-              <div className="flex items-center gap-2.5">
-                <img src="/bim-ledger-logo.jpg" alt="BIM" className="h-5 w-auto object-contain" />
-                <span className="rounded-md bg-[#F0F9FF] px-1.5 py-0.5 text-[9px] font-bold text-[#1C608C]">
-                  iPadOS
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-[10px] border border-[#BAE6FD] bg-[#F0F9FF] px-2 py-0.5 text-[10px] font-bold text-[#1C608C]">
-                  <Download className="h-2.5 w-2.5" />
-                  {c.ledger.exportPdfBtn}
-                </span>
-                <LanguagePill compact />
-              </div>
-            </div>
-
-            {/* iPad Split-Pane Content (2-Column Tablet Ledger + Receipt Inspector) */}
-            <div className="grid flex-1 grid-cols-12 gap-2.5 overflow-hidden p-3">
-              {/* Left Pane: Ledger Summary + Invoice Cards */}
-              <div className="col-span-7 flex flex-col gap-2 overflow-hidden">
-                {/* Summary Banner */}
-                <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 shadow-2xs">
-                  <div>
-                    <p className="text-[8.5px] font-bold tracking-wider text-[#64748B]">
-                      {c.ipad.totalSaved}
-                    </p>
-                    <p className="text-[11px] font-bold tabular-nums text-[#0F172A]">
-                      {isTallyComplete ? c.ledger.receiptsCountFour : c.ledger.receiptsCount}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[8.5px] font-bold tracking-wider text-[#64748B]">
-                      {c.ipad.ledgerTotal}
-                    </p>
-                    <p className="font-mono text-xs font-extrabold tabular-nums text-[#0F172A]">
-                      J${animatedLedgerTotal.toLocaleString('en-US')}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Invoice Cards List */}
-                <div className="space-y-1.5 overflow-y-auto pr-0.5">
-                  {showIncomingCard && (
-                    <div
-                      key="incoming-st-ann"
-                      className="relative overflow-hidden rounded-xl border border-[#0F766E]/40 bg-[#F0FDFA]/90 p-2 shadow-xs animate-sync-slide-in"
-                    >
-                      {showScanShimmer && (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 animate-teal-shimmer bg-gradient-to-r from-transparent via-[#10B981]/25 to-transparent"
-                        />
-                      )}
-                      <div className="relative flex items-start justify-between gap-1.5">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1">
-                            <p className="truncate text-[10.5px] font-bold text-[#0F172A]">
-                              {c.ledger.incomingCard.supplier}
-                            </p>
-                            <span className="shrink-0 rounded bg-[#0F766E]/10 px-1 py-0.2 text-[8px] font-bold text-[#0F766E]">
-                              {c.ledger.incomingCard.badge}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 font-mono text-[9px] text-[#64748B]">
-                            {c.ledger.incomingCard.invoiceNo}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="font-mono text-[10.5px] font-bold tabular-nums text-[#0F172A]">
-                            {c.ledger.incomingCard.amount}
-                          </p>
-                          <span className="mt-0.5 inline-block rounded-full border border-teal-200 bg-teal-50 px-1.5 py-0.2 text-[8.5px] font-bold text-[#0F766E]">
-                            {c.ipad.terms}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                  {visibleIpadCards.map((card, idx) => {
-                    const isBlueMountain = idx === 0;
-                    const showJustSynced = isBlueMountain && isCrossDeviceSyncing;
-                    const effectiveStatus =
-                      isBlueMountain && isBlueMountainPaid ? 'paid' : card.status;
-                    const effectiveStatusText =
-                      isBlueMountain && isBlueMountainPaid
-                        ? c.ledger.paidStatusText
-                        : card.statusText;
-                    return (
-                      <div
-                        key={card.invoiceNo}
-                        className={`rounded-xl border p-2 transition-all duration-300 ${
-                          showJustSynced
-                            ? 'border-emerald-300 bg-emerald-50/50 shadow-xs'
-                            : 'border-[#E2E8F0] bg-white'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-1.5">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1">
-                              <p className="truncate text-[10.5px] font-bold text-[#0F172A]">
-                                {card.supplier}
-                              </p>
-                              {showJustSynced && (
-                                <span className="shrink-0 rounded bg-emerald-100 px-1 py-0.2 text-[8px] font-bold text-emerald-700">
-                                  {c.ipad.justSynced}
-                                </span>
-                              )}
-                            </div>
-                            <p className="mt-0.5 font-mono text-[9px] text-[#64748B]">
-                              {card.invoiceNo}
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <p className="font-mono text-[10.5px] font-bold text-[#0F172A]">
-                              {card.amount}
-                            </p>
-                            <span
-                              className={`mt-0.5 inline-block rounded-full border px-1.5 py-0.2 text-[8.5px] font-bold transition-colors duration-300 ${
-                                effectiveStatus === 'paid'
-                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                  : effectiveStatus === 'due'
-                                    ? 'border-amber-200 bg-amber-50 text-amber-700'
-                                    : 'border-rose-200 bg-rose-50 text-rose-700'
-                              }`}
-                            >
-                              {effectiveStatusText}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Right Pane: Receipt Inspector */}
-              <div className="col-span-5 flex min-w-0 flex-col justify-between rounded-xl border border-[#E2E8F0] bg-white p-2.5 pr-3 shadow-2xs">
-                <div>
-                  <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-1.5">
-                    <div className="min-w-0">
-                      <p className="whitespace-nowrap text-[9.5px] font-bold text-[#0F172A]">
-                        {c.ipad.inspectorTitle}
-                      </p>
-                      <p className="whitespace-nowrap text-[8px] text-[#64748B]">{c.ipad.inspectorSub}</p>
-                    </div>
-                  </div>
-
-                  <div className="mt-2 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="truncate text-[10px] font-bold text-[#1C608C]">
-                        {c.scan.supplierValue}
-                      </span>
-                    </div>
-                    <p className="font-mono text-[9px] text-[#64748B]">
-                      {c.scan.invoiceNoValue} · {c.ipad.terms}
-                    </p>
-
-                    <div className="space-y-1 border-t border-[#F1F5F9] pt-1.5">
-                      {c.scan.items.map((item, i) => (
-                        <div key={item.name} className="text-[9px]">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="truncate font-medium text-[#0F172A]">
-                              {item.name}
-                            </span>
-                            <span className="shrink-0 font-mono font-semibold text-[#0F172A]">
-                              {item.total}
-                            </span>
-                          </div>
-                          {i === 0 && (
-                            <span
-                              className={`mt-0.5 inline-block rounded bg-[#FFF7ED] px-1 py-0.2 font-mono text-[8px] font-extrabold text-[#C2410C] ring-1 ring-[#FDBA74] ${
-                                isPriceHikePulsing ? 'animate-terracotta-ring' : ''
-                              }`}
-                            >
-                              ▲ +5.8%
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-2 space-y-0.5 border-t border-[#E2E8F0] pt-1.5 text-[9.5px]">
-                  <div className="flex justify-between text-[#64748B]">
-                    <span>{c.ipad.subtotal}</span>
-                    <span className="font-mono">J$88,100.00</span>
-                  </div>
-                  <div className="flex justify-between text-[#64748B]">
-                    <span>{c.ipad.gct}</span>
-                    <span className="font-mono">J$13,215.00</span>
-                  </div>
-                  <div className="flex justify-between font-bold text-[#0F172A]">
-                    <span>{c.ipad.total}</span>
-                    <span className="font-mono text-[#1C608C]">J$101,315.00</span>
-                  </div>
-                </div>
-              </div>
+            {/* MacBook Silver Aluminum Chassis Base */}
+            <div
+              aria-hidden="true"
+              className="relative mx-auto h-[14px] w-full rounded-b-[12px] rounded-t-[2px] border border-slate-300/90 bg-gradient-to-b from-[#E2E8F0] via-[#CBD5E1] to-[#94A3B8] shadow-[0_12px_25px_-8px_rgba(15,23,42,0.3)]"
+            >
+              <div className="mx-auto h-[4px] w-16 rounded-b-md bg-slate-400/70" />
             </div>
           </div>
         </div>
@@ -758,7 +810,8 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
         )}
 
         {/* ==================== FOREGROUND: IPHONE 15 PRO ==================== */}
-        <div className="animate-hero-float-iphone relative z-10 w-[285px] rounded-[40px] bg-[#1C1C1E] p-[9px] shadow-[0_28px_70px_-12px_rgba(15,23,42,0.45)] ring-1 ring-slate-700/90 sm:w-[295px] md:absolute md:bottom-0 md:right-0">
+        <div className="hero-device-iphone-scrub relative z-20 w-[285px] sm:w-[295px] md:absolute md:bottom-0 md:right-0">
+          <div className="animate-hero-float-iphone relative w-full rounded-[40px] bg-[#1C1C1E] p-[9px] shadow-[0_28px_70px_-12px_rgba(15,23,42,0.45)] ring-1 ring-slate-700/90">
           {/* Side hardware buttons */}
           <div aria-hidden="true" className="absolute -left-[3px] top-20 h-6 w-[3px] rounded-l bg-slate-600" />
           <div aria-hidden="true" className="absolute -left-[3px] top-30 h-10 w-[3px] rounded-l bg-slate-600" />
@@ -1252,6 +1305,7 @@ export function HeroPreviewCard({ lang, onToggleLang }: HeroPreviewCardProps) {
                 <div className="h-1 w-24 rounded-full bg-[#0F172A]/80" />
               </div>
             </div>
+          </div>
           </div>
         </div>
         {/* Pause/Play Control in Open Pocket Beneath Tablet & Left of Phone */}

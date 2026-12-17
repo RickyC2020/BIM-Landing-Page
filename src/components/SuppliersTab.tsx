@@ -169,6 +169,7 @@ interface MergedSupplier {
   phone: string;
   whatsapp: string;
   accountCode: string;
+  accountNumber?: string;
   creditTerms: string;
   notes: string;
   logoUrl?: string;
@@ -375,7 +376,10 @@ export function SuppliersTab({
         category: sup.category,
         phone: sup.phone,
         whatsapp: sup.whatsapp,
-        accountCode: sup.accountCode,
+        accountCode: sup.accountNumber || sup.accountCode || '',
+        ...(sup.accountNumber || sup.accountCode
+          ? { accountNumber: sup.accountNumber || sup.accountCode }
+          : {}),
         creditTerms: sup.creditTerms,
         notes: sup.notes,
         logoUrl: sup.logoUrl || '',
@@ -1407,7 +1411,10 @@ export function SuppliersTab({
         category: sup.category,
         phone: sup.phone,
         whatsapp: sup.whatsapp,
-        accountCode: sup.accountCode,
+        accountCode: sup.accountNumber || sup.accountCode || '',
+        ...(sup.accountNumber || sup.accountCode
+          ? { accountNumber: sup.accountNumber || sup.accountCode }
+          : {}),
         creditTerms: sup.creditTerms,
         notes: sup.notes,
         logoUrl: uploadedUrl,
@@ -1437,7 +1444,10 @@ export function SuppliersTab({
         category: sup.category,
         phone: sup.phone,
         whatsapp: sup.whatsapp,
-        accountCode: sup.accountCode,
+        accountCode: sup.accountNumber || sup.accountCode || '',
+        ...(sup.accountNumber || sup.accountCode
+          ? { accountNumber: sup.accountNumber || sup.accountCode }
+          : {}),
         creditTerms: sup.creditTerms,
         notes: sup.notes,
         logoUrl: '',

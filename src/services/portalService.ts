@@ -185,6 +185,7 @@ export interface SupplierProfileRecord {
   phone: string;
   whatsapp: string;
   accountCode: string;
+  accountNumber?: string;
   creditTerms: string;
   notes: string;
   logoUrl?: string;
@@ -1583,7 +1584,7 @@ export async function recalculateStoreStats(
         category: String(sd.category || ''),
         phone: String(sd.phone || ''),
         whatsapp: String(sd.whatsapp || ''),
-        accountCode: String(sd.accountCode || ''),
+        accountCode: String(sd.accountNumber || sd.accountCode || ''),
         creditTerms: String(sd.creditTerms || ''),
         notes: String(sd.notes || ''),
       });
@@ -3152,13 +3153,30 @@ export async function fetchStoreDashboardData(
     }
     const name = String(data.name || '').trim();
     if (!name) return;
+    const rawAcctNum = String(data.accountNumber || '').trim();
+    const rawAcctCode = String(data.accountCode || data.code || '').trim();
+    const resolvedAcct =
+      rawAcctNum ||
+      (rawAcctCode && rawAcctCode.toUpperCase() !== 'AUTO' ? rawAcctCode : '');
+    const rawUpdated = data.updatedAt as
+      | { toMillis?: () => number; seconds?: number }
+      | number
+      | string
+      | undefined;
+    const updatedMs =
+      rawUpdated && typeof (rawUpdated as { toMillis?: () => number }).toMillis === 'function'
+        ? (rawUpdated as { toMillis: () => number }).toMillis()
+        : rawUpdated && typeof (rawUpdated as { seconds?: number }).seconds === 'number'
+          ? (rawUpdated as { seconds: number }).seconds * 1000
+          : Number(new Date((rawUpdated as string | number) || 0).getTime()) || 0;
     suppliers.push({
       id: d.id,
       name,
       category: String(data.category || ''),
       phone: String(data.phone || ''),
       whatsapp: String(data.whatsapp || ''),
-      accountCode: String(data.accountCode || data.accountNumber || data.code || ''),
+      accountCode: resolvedAcct,
+      ...(resolvedAcct ? { accountNumber: resolvedAcct } : {}),
       creditTerms: String(data.creditTerms || ''),
       notes: String(data.notes || ''),
       logoUrl: String(data.logoUrl || data.avatarUrl || ''),
@@ -3176,7 +3194,8 @@ export async function fetchStoreDashboardData(
         data.skuAliases && typeof data.skuAliases === 'object'
           ? (data.skuAliases as Record<string, string>)
           : {},
-    });
+      _updatedMs: updatedMs,
+    } as SupplierProfileRecord & { _updatedMs: number });
   });
 
   invoicesWithOrder.sort((a, b) => b.sortMs - a.sortMs);
@@ -3206,32 +3225,50 @@ export async function fetchStoreDashboardData(
     totalAfterFilter: invoices.length,
   });
 
-  const filteredSuppliersMap = new Map<string, SupplierProfileRecord>();
-  for (const sup of suppliers) {
+  const filteredSuppliersMap = new Map<
+    string,
+    SupplierProfileRecord & { _updatedMs?: number }
+  >();
+  for (const rawSup of suppliers) {
+    const sup = rawSup as SupplierProfileRecord & { _updatedMs?: number };
     const key = normalizeSupplierLookupKey(sup.name);
     if (!key || deletedSuppliersSet.has(key)) continue;
     const existing = filteredSuppliersMap.get(key);
     if (!existing) {
       filteredSuppliersMap.set(key, sup);
     } else {
+      const preferNew =
+        (sup._updatedMs || 0) > (existing._updatedMs || 0) ||
+        (existing.id.startsWith('sup-auto-') && !sup.id.startsWith('sup-auto-'));
+      const primary = preferNew ? sup : existing;
+      const secondary = preferNew ? existing : sup;
+      const resolvedAccount =
+        primary.accountNumber ||
+        primary.accountCode ||
+        secondary.accountNumber ||
+        secondary.accountCode ||
+        '';
       filteredSuppliersMap.set(key, {
-        ...existing,
-        ...sup,
-        creditTerms: sup.creditTerms || existing.creditTerms || '',
-        phone: sup.phone || existing.phone || '',
-        whatsapp: sup.whatsapp || existing.whatsapp || '',
-        category: sup.category || existing.category || '',
-        accountCode: sup.accountCode || existing.accountCode || '',
-        notes: sup.notes || existing.notes || '',
-        logoUrl: sup.logoUrl || existing.logoUrl || '',
-        colorCode: sup.colorCode || existing.colorCode || '',
+        ...secondary,
+        ...primary,
+        creditTerms: primary.creditTerms || secondary.creditTerms || '',
+        phone: primary.phone || secondary.phone || '',
+        whatsapp: primary.whatsapp || secondary.whatsapp || '',
+        category: primary.category || secondary.category || '',
+        accountCode: resolvedAccount,
+        ...(resolvedAccount ? { accountNumber: resolvedAccount } : {}),
+        notes: primary.notes || secondary.notes || '',
+        logoUrl: primary.logoUrl || secondary.logoUrl || '',
+        colorCode: primary.colorCode || secondary.colorCode || '',
         aliases: Array.from(
-          new Set([...(existing.aliases || []), ...(sup.aliases || [])]),
+          new Set([...(secondary.aliases || []), ...(primary.aliases || [])]),
         ),
       });
     }
   }
-  const mergedSuppliers = Array.from(filteredSuppliersMap.values());
+  const mergedSuppliers = Array.from(filteredSuppliersMap.values()).map(
+    ({ _updatedMs: _ignored, ...rest }) => rest,
+  );
   const deletedSuppliers = Array.from(deletedSuppliersSet);
   try {
     localStorage.setItem(
@@ -3839,7 +3876,10 @@ export async function saveSupplierProfile(
     }
   }
 
-  return clean;
+  return {
+    ...clean,
+    ...(clean.accountCode ? { accountNumber: clean.accountCode } : {}),
+  };
 }
 
 const pendingDeletedSupplierKeys = new Set<string>();
@@ -6246,13 +6286,19 @@ export function subscribeToStoreSuppliers(
               ? (rawUpdated as { seconds: number }).seconds * 1000
               : Number(new Date((rawUpdated as string | number) || 0).getTime()) || 0;
 
+        const rawAcctNum = String(data.accountNumber || '').trim();
+        const rawAcctCode = String(data.accountCode || data.code || '').trim();
+        const resolvedAcct =
+          rawAcctNum ||
+          (rawAcctCode && rawAcctCode.toUpperCase() !== 'AUTO' ? rawAcctCode : '');
         const mapped: SupplierProfileRecord & { _updatedMs: number } = {
           id: d.id,
           name,
           category: String(data.category || ''),
           phone: String(data.phone || ''),
           whatsapp: String(data.whatsapp || ''),
-          accountCode: String(data.accountCode || data.accountNumber || data.code || ''),
+          accountCode: resolvedAcct,
+          ...(resolvedAcct ? { accountNumber: resolvedAcct } : {}),
           creditTerms: String(data.creditTerms || ''),
           notes: String(data.notes || ''),
           logoUrl: String(data.logoUrl || data.avatarUrl || ''),
