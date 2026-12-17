@@ -24,6 +24,7 @@ import {
   updateInvoiceRecord,
   type InvoiceLineItem,
   type InvoiceRecord,
+  type SupplierProfileRecord,
 } from '../services/portalService';
 import { ScannedInvoiceViewer } from './ScannedInvoiceViewer';
 import { SupplierCombobox } from './SupplierCombobox';
@@ -33,8 +34,10 @@ import {
   type PreSavePriceCheckResult,
 } from '../utils/priceCheck';
 import {
+  getSavedSupplierAccountNumber,
   isPackCaseUomTransition,
   isTaxInclusiveLineMathValid,
+  matchSupplierProfileByName,
   reconcileCasePackLineMath,
   resolveCasePackUnitSync,
   type CasePackUnitSyncResult,
@@ -52,6 +55,7 @@ function makeEditLineItemUid(suffix?: number): string {
 interface InvoiceEditModalProps {
   invoice: InvoiceRecord | null;
   allInvoices?: InvoiceRecord[];
+  existingSuppliers?: SupplierProfileRecord[];
   ownerUid?: string;
   mode?: 'edit' | 'duplicate';
   defaultMinMarkupPercent?: number;
@@ -65,6 +69,7 @@ interface InvoiceEditModalProps {
 export function InvoiceEditModal({
   invoice,
   allInvoices,
+  existingSuppliers = [],
   ownerUid,
   mode = 'edit',
   defaultMinMarkupPercent = DEFAULT_MIN_MARKUP_PCT,
@@ -75,6 +80,8 @@ export function InvoiceEditModal({
   onViewExistingInvoice,
 }: InvoiceEditModalProps) {
   const [supplier, setSupplier] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const accountNumberEditedRef = useRef(false);
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [date, setDate] = useState('');
   const [status, setStatus] = useState<'paid' | 'due' | 'overdue'>('due');
@@ -85,11 +92,15 @@ export function InvoiceEditModal({
   const [creditTerms, setCreditTerms] = useState('');
 
   const savedSupplierPool = useMemo(
-    () =>
-      (allInvoices || [])
+    () => [
+      ...(existingSuppliers || [])
+        .map((s) => String(s.name || '').trim())
+        .filter((n) => n && n !== 'Unknown Supplier'),
+      ...(allInvoices || [])
         .map((inv) => String(inv.supplier || '').trim())
         .filter((n) => n && n !== 'Unknown Supplier'),
-    [allInvoices],
+    ],
+    [existingSuppliers, allInvoices],
   );
   const [customCreditDays, setCustomCreditDays] = useState('');
   const [markupOverride, setMarkupOverride] = useState('');
@@ -165,7 +176,15 @@ export function InvoiceEditModal({
       return;
     }
     setDuplicateMatch(null);
-    setSupplier(invoice.supplier === 'Unknown Supplier' ? '' : invoice.supplier);
+    accountNumberEditedRef.current = false;
+    const initSupplier =
+      invoice.supplier === 'Unknown Supplier' ? '' : invoice.supplier;
+    setSupplier(initSupplier);
+    const existingAcct = String(invoice.accountNumber || '').trim();
+    const matchedSupAcct = getSavedSupplierAccountNumber(
+      matchSupplierProfileByName(initSupplier, existingSuppliers),
+    );
+    setAccountNumber(existingAcct || matchedSupAcct);
     const normInvNo = normalizeInvoiceNumberDisplay(invoice.invoiceNumber);
     setInvoiceNumber(normInvNo === '—' ? '' : normInvNo);
     setDate(invoice.date === '—' ? new Date().toISOString().slice(0, 10) : invoice.date);
@@ -615,6 +634,9 @@ export function InvoiceEditModal({
         }
         const created = await createInvoiceRecord(ownerUid, {
           supplier: cleanSupplier,
+          ...(accountNumber.trim()
+            ? { accountNumber: accountNumber.trim() }
+            : {}),
           invoiceNumber: cleanInvoiceNo,
           date: cleanDate,
           dueDate:
@@ -664,6 +686,7 @@ export function InvoiceEditModal({
 
       await updateInvoiceRecord(invoice.id, {
         supplier: cleanSupplier,
+        accountNumber: accountNumber.trim(),
         invoiceNumber: cleanInvoiceNo,
         date: cleanDate,
         status: effectiveStatus,
@@ -701,6 +724,7 @@ export function InvoiceEditModal({
       onSaved({
         ...invoice,
         supplier: cleanSupplier,
+        accountNumber: accountNumber.trim() || undefined,
         invoiceNumber: cleanInvoiceNo,
         date: cleanDate,
         status: effectiveStatus,
@@ -853,11 +877,43 @@ export function InvoiceEditModal({
                 </label>
                 <SupplierCombobox
                   value={supplier}
-                  onChange={(nextVal) => setSupplier(nextVal)}
+                  onChange={(nextVal) => {
+                    setSupplier(nextVal);
+                    if (!accountNumberEditedRef.current && !accountNumber.trim()) {
+                      const matchedAcct = getSavedSupplierAccountNumber(
+                        matchSupplierProfileByName(nextVal, existingSuppliers),
+                      );
+                      if (matchedAcct) setAccountNumber(matchedAcct);
+                    }
+                  }}
+                  onSelect={(selectedName) => {
+                    if (!accountNumberEditedRef.current && !accountNumber.trim()) {
+                      const matchedAcct = getSavedSupplierAccountNumber(
+                        matchSupplierProfileByName(selectedName, existingSuppliers),
+                      );
+                      if (matchedAcct) setAccountNumber(matchedAcct);
+                    }
+                  }}
                   suppliers={savedSupplierPool}
                   lang={lang}
                   required
                   ariaLabel={l.editSupplierLabel}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#475569]">
+                  {lang === 'zh' ? '账户号（可选）' : 'Account # (Optional)'}
+                </label>
+                <input
+                  type="text"
+                  value={accountNumber}
+                  onChange={(e) => {
+                    accountNumberEditedRef.current = true;
+                    setAccountNumber(e.target.value);
+                  }}
+                  placeholder={lang === 'zh' ? '可选，例如 1003516' : 'Optional, e.g. 1003516'}
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                 />
               </div>
 

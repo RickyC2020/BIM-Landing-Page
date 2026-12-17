@@ -13,5 +13,5 @@ export const LEDGER_RULES = {
   MIN_SEASONAL_SPAN_DAYS: 330,
   MIN_SEASONAL_MONTHS: 12,
   DUP_SUPPLIER_SUFFIX_RE:
-    /\b(limited|ltd|incorporated|inc|corporation|corp|company|co|llc|plc|group|jamaica|ja)\b/gi,
+    /\b(limited|ltd|incorporated|inc|corporation|corp|company|co|llc|plc|group|jamaica|ja|wholesale|wsale|distributors|distributor|distribution|dist|trading|enterprises|enterprise|industries|industry|manufacturing|mfg|holdings|holding|stores|store|supermarket|mart|marketing|mktg)\b/gi,
 } as const;

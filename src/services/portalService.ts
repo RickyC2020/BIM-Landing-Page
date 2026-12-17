@@ -15,15 +15,26 @@ import {
 } from 'firebase/auth';
 import {
   getDuplicateInvoiceIds as coreGetDuplicateInvoiceIds,
+  getSavedSupplierAccountNumber,
+  isImmediatePaymentTerms as coreIsImmediatePaymentTerms,
+  isSettledOrNonPayable,
+  matchSupplierProfileByName,
   normalizeInvoiceTaxMode,
   normalizeLedgerLineItem,
   normalizeLedgerReceipt,
   normalizeLineItemTaxMode,
+  normalizeReminderSettings,
+  resolveCreditDays as coreResolveCreditDays,
+  resolveEffectiveDueDateMs as coreResolveEffectiveDueDateMs,
+  resolveInvoicePaymentStatus,
   resolveInvoiceTaxMode,
   sanitizeExtractionValidation,
+  toLegacyInvoiceStatus,
   type ExtractionValidation,
   type InvoiceTaxMode,
   type LineItemTaxMode,
+  type PaymentStatusRecord,
+  type ReminderSettings,
 } from '@bim/ledger-core';
 import {
   extractPackSizeToken,
@@ -74,6 +85,32 @@ export interface StoreSettings {
   defaultTaxRate: string;
   defaultMinMarkupPercent: string;
   language: 'en' | 'zh';
+  reminderSettings?: ReminderSettings;
+}
+
+const REMINDER_SETTINGS_CACHE_PREFIX = 'bim_reminder_settings_v1_';
+
+function readCachedReminderSettings(uid: string): ReminderSettings | null {
+  try {
+    if (typeof window === 'undefined' || !uid) return null;
+    const raw = window.localStorage.getItem(`${REMINDER_SETTINGS_CACHE_PREFIX}${uid}`);
+    if (!raw) return null;
+    return normalizeReminderSettings(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedReminderSettings(uid: string, settings: ReminderSettings): void {
+  try {
+    if (typeof window === 'undefined' || !uid) return;
+    window.localStorage.setItem(
+      `${REMINDER_SETTINGS_CACHE_PREFIX}${uid}`,
+      JSON.stringify(settings),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 export interface StaffCodeRecord {
@@ -108,6 +145,7 @@ export interface InvoiceRecord {
   id: string;
   supplier: string;
   supplierId?: string | null;
+  accountNumber?: string;
   invoiceNumber: string;
   date: string;
   dueDate: string;
@@ -570,15 +608,12 @@ export function normalizeSupplierLookupKey(name: string): string {
 }
 
 export function resolveCreditDays(terms?: string): number | null {
-  const raw = String(terms || '').trim().toUpperCase();
-  if (!raw || isImmediatePaymentTerms(raw)) return null;
-  if (raw === 'DUE ON RECEIPT') return 0;
-  const match = raw.match(/(\d+)/);
-  if (match) {
-    const n = Number(match[1]);
-    return Number.isFinite(n) && n >= 0 ? n : null;
+  if (!terms) return null;
+  if (coreIsImmediatePaymentTerms(terms)) {
+    const raw = String(terms).trim().toUpperCase();
+    return raw === 'DUE ON RECEIPT' ? 0 : null;
   }
-  return null;
+  return coreResolveCreditDays(terms);
 }
 
 export function buildSupplierTermsMap(
@@ -595,14 +630,7 @@ export function buildSupplierTermsMap(
 }
 
 export function isImmediatePaymentTerms(terms?: string): boolean {
-  const raw = String(terms || '').trim().toUpperCase();
-  if (!raw) return false;
-  return (
-    raw === 'COD' ||
-    raw === 'CBD' ||
-    raw.includes('CASH ON DELIVERY') ||
-    raw.includes('CASH BEFORE DELIVERY')
-  );
+  return coreIsImmediatePaymentTerms(terms);
 }
 
 export function resolveEffectiveDueDateMs(
@@ -611,49 +639,23 @@ export function resolveEffectiveDueDateMs(
   },
   supplierTermsByKey?: Map<string, string>,
 ): number | null {
-  const explicitDueMs = parseLocalCalendarDateMs(inv.dueDate);
-  if (explicitDueMs !== null) return explicitDueMs;
-
-  const termsStr =
-    inv.creditTerms ||
-    (inv.supplierId ? supplierTermsByKey?.get(inv.supplierId) : undefined) ||
-    supplierTermsByKey?.get(normalizeSupplierLookupKey(inv.supplier || '')) ||
-    '';
-  if (isImmediatePaymentTerms(termsStr)) return null;
-
-  const invDateMs = parseLocalCalendarDateMs(inv.date);
-  if (invDateMs === null) return null;
-
-  const creditDays = resolveCreditDays(termsStr) ?? 0;
-  const d = new Date(invDateMs);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + creditDays).getTime();
+  return coreResolveEffectiveDueDateMs(inv, {
+    supplierTermsMap: supplierTermsByKey,
+  });
 }
 
 export function resolveEffectiveInvoiceStatus(
-  inv: Pick<InvoiceRecord, 'status' | 'date' | 'dueDate' | 'creditTerms' | 'supplier'> & {
-    supplierId?: string | null;
-  },
+  inv: Pick<InvoiceRecord, 'status' | 'date' | 'dueDate' | 'creditTerms' | 'supplier'> &
+    Partial<PaymentStatusRecord>,
   supplierTermsByKey?: Map<string, string>,
   todayStartMs?: number,
 ): 'paid' | 'due' | 'overdue' {
-  const statusLower = String(inv.status || '').trim().toLowerCase();
-  if (statusLower === 'paid') return 'paid';
-
-  const dueMs = resolveEffectiveDueDateMs(inv, supplierTermsByKey);
-  if (dueMs !== null) {
-    const todayMs =
-      todayStartMs ??
-      (() => {
-        const now = new Date();
-        return new Date(
-          now.getFullYear(),
-          now.getMonth(),
-          now.getDate(),
-        ).getTime();
-      })();
-    return dueMs < todayMs ? 'overdue' : 'due';
-  }
-  return 'due';
+  return toLegacyInvoiceStatus(
+    resolveInvoicePaymentStatus(inv, {
+      supplierTermsMap: supplierTermsByKey,
+      todayStartMs,
+    }),
+  );
 }
 
 function parseInvoiceStatus(data: Record<string, unknown>): 'paid' | 'due' | 'overdue' {
@@ -884,6 +886,9 @@ function hydrateSummaryReceiptRecord(
       id: core.id,
       supplier: core.supplier,
       supplierId: data.supplierId ? String(data.supplierId).trim() : null,
+      ...(data.accountNumber
+        ? { accountNumber: String(data.accountNumber).trim() }
+        : {}),
       invoiceNumber: normalizeInvoiceNumberDisplay(core.invoiceNumber),
       date: formatDocDate(data.invoiceDate || data.createdAt),
       dueDate: formatDocDate(data.dueDate),
@@ -1287,10 +1292,12 @@ function computeReceiptStatsContribution(
       raw.supplier ?? raw.supplierName ?? raw.companyName ?? 'Unknown Supplier',
     ).trim() || 'Unknown Supplier';
 
-  const effectiveStatus = isPaidFlag
+  const paymentStatus = isPaidFlag
     ? 'paid'
-    : resolveEffectiveInvoiceStatus(
+    : resolveInvoicePaymentStatus(
         {
+          ...(raw as Partial<PaymentStatusRecord>),
+          isPaid: isPaidFlag,
           status:
             String(raw.status ?? '').toLowerCase() === 'overdue'
               ? 'overdue'
@@ -1300,7 +1307,7 @@ function computeReceiptStatsContribution(
           creditTerms,
           supplier: supplierName,
         },
-        supplierTermsByKey,
+        { supplierTermsMap: supplierTermsByKey, dueSoonDays: 7 },
       );
 
   const totalNum = Math.max(
@@ -1318,32 +1325,15 @@ function computeReceiptStatsContribution(
     effectiveMarkup,
   );
 
-  const now = new Date();
-  const todayStartMs = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime();
-  const sevenDaysEndMs = todayStartMs + 7 * 86400000 + (86400000 - 1);
-
-  const isOverdue = effectiveStatus === 'overdue';
-  let isDueWithin7Days = false;
-  if (effectiveStatus !== 'paid' && !isOverdue) {
-    const dueMs = resolveEffectiveDueDateMs(
-      {
-        date: dateStr,
-        dueDate: dueDateStr,
-        creditTerms,
-        supplier: supplierName,
-      },
-      supplierTermsByKey,
-    );
-    if (dueMs !== null && dueMs >= todayStartMs && dueMs <= sevenDaysEndMs) {
-      isDueWithin7Days = true;
-    }
-  }
-
-  const isUnpaid = effectiveStatus !== 'paid';
+  const isSettled =
+    paymentStatus === 'paid' ||
+    paymentStatus === 'settled' ||
+    isSettledOrNonPayable(raw as Partial<PaymentStatusRecord>);
+  const isOverdue = !isSettled && paymentStatus === 'overdue';
+  const isDueWithin7Days =
+    !isSettled &&
+    (paymentStatus === 'due_today' || paymentStatus === 'due_soon');
+  const isUnpaid = !isSettled;
 
   return {
     totalCount: 1,
@@ -2588,6 +2578,10 @@ export async function fetchStoreDashboardData(
         DEFAULT_MIN_MARKUP_PCT,
     ),
     language: settingsData.language === 'zh' ? 'zh' : 'en',
+    reminderSettings:
+      settingsData.reminderSettings && typeof settingsData.reminderSettings === 'object'
+        ? normalizeReminderSettings(settingsData.reminderSettings)
+        : readCachedReminderSettings(uid) || normalizeReminderSettings(undefined),
   };
 
   const usageData = usageSnap?.exists() ? usageSnap.data() || {} : {};
@@ -2974,6 +2968,9 @@ export async function fetchStoreDashboardData(
         id: docId,
         supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
         supplierId: data.supplierId ? String(data.supplierId).trim() : null,
+        ...(data.accountNumber
+          ? { accountNumber: String(data.accountNumber).trim() }
+          : {}),
         invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
         date: formatDocDate(data.invoiceDate || data.createdAt),
         dueDate: formatDocDate(data.dueDate),
@@ -5237,6 +5234,7 @@ export async function resolveInvoiceImageUrl(
 
 export interface UpdateInvoicePayload {
   supplier: string;
+  accountNumber?: string;
   invoiceNumber: string;
   date: string;
   status: 'paid' | 'due' | 'overdue';
@@ -5304,6 +5302,7 @@ export async function createInvoiceRecord(
     ...(item.itemCode ? { itemCode: item.itemCode } : {}),
   }));
   const cleanSupplier = payload.supplier.trim() || 'Unknown Supplier';
+  const cleanAccountNumber = String(payload.accountNumber || '').trim();
   const cleanInvoiceNumber = payload.invoiceNumber.trim() || '—';
   const cleanDate = payload.date.trim() || new Date().toISOString().slice(0, 10);
   const cleanCurrency = String(payload.currency || 'JMD').trim() || 'JMD';
@@ -5361,6 +5360,7 @@ export async function createInvoiceRecord(
     adminUid: cleanUid,
     companyName: cleanSupplier,
     supplierName: cleanSupplier,
+    ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
     invoiceNumber: cleanInvoiceNumber,
     invoiceDate: cleanDate,
     dueDate: effectiveDueDate,
@@ -5453,6 +5453,7 @@ export async function createInvoiceRecord(
     ...(hasLocalPhoto ? { hasLocalPhoto: true } : {}),
     ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
     ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
+    ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
     creditTerms: payload.creditTerms,
     scannedByActor: payload.scannedByActor || 'Admin',
     scannedDate: cleanDate,
@@ -5582,6 +5583,7 @@ export async function saveScannedInvoiceWithImage(
   });
 
   const cleanSupplier = payload.supplier.trim() || 'Unknown Supplier';
+  const cleanAccountNumber = String(payload.accountNumber || '').trim();
   const cleanInvoiceNumber = payload.invoiceNumber.trim() || '—';
   const cleanDate = payload.date.trim() || new Date().toISOString().slice(0, 10);
   const cleanCurrency = String(payload.currency || 'JMD').trim().toUpperCase() || 'JMD';
@@ -5623,6 +5625,7 @@ export async function saveScannedInvoiceWithImage(
     companyName: cleanSupplier,
     supplier: cleanSupplier,
     supplierName: cleanSupplier,
+    ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
     invoiceNumber: cleanInvoiceNumber,
     invoiceDate: cleanDate,
     dueDate: effectiveDueDate,
@@ -5708,33 +5711,51 @@ export async function saveScannedInvoiceWithImage(
     merge: true,
   }).catch(() => { });
 
-  // Ensure supplier profile exists for new suppliers
+  // Ensure supplier profile exists for new suppliers, or safely backfill blank accountNumber on existing supplier
   let createdSupplier: SupplierProfileRecord | undefined;
   const supNorm = normalizeSupplierLookupKey(cleanSupplier);
-  if (
-    supNorm &&
-    cleanSupplier !== 'Unknown Supplier' &&
-    !existingSuppliers.some(
-      (s) => normalizeSupplierLookupKey(s.name) === supNorm,
-    )
-  ) {
+  const matchedExistingSupplier =
+    cleanSupplier !== 'Unknown Supplier'
+      ? matchSupplierProfileByName(cleanSupplier, existingSuppliers)
+      : null;
+  if (supNorm && cleanSupplier !== 'Unknown Supplier' && !matchedExistingSupplier) {
     createdSupplier = await saveSupplierProfile(cleanUid, {
       id: `sup-${Date.now()}`,
       name: cleanSupplier,
       category: '',
       phone: '',
       whatsapp: '',
-      accountCode: '',
+      accountCode: cleanAccountNumber,
       creditTerms: String(payload.creditTerms || '').trim(),
       notes: '',
       logoUrl: '',
       colorCode: '',
     }).catch(() => undefined);
+  } else if (
+    matchedExistingSupplier &&
+    cleanAccountNumber &&
+    !getSavedSupplierAccountNumber(matchedExistingSupplier)
+  ) {
+    await setDoc(
+      doc(db, 'users', cleanUid, 'suppliers', matchedExistingSupplier.id),
+      {
+        accountNumber: cleanAccountNumber,
+        accountCode: cleanAccountNumber,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ).catch(() => {});
+    createdSupplier = {
+      ...matchedExistingSupplier,
+      accountCode: cleanAccountNumber,
+      accountNumber: cleanAccountNumber,
+    };
   }
 
   const record: InvoiceRecord = {
     id: invoiceId,
     supplier: cleanSupplier,
+    ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
     invoiceNumber: cleanInvoiceNumber,
     date: cleanDate,
     dueDate: effectiveDueDate || '—',
@@ -6731,11 +6752,19 @@ export async function updateInvoiceRecord(
     ? (existingSnap.data() as Record<string, unknown>)
     : null;
 
+  const cleanAccountNumber =
+    payload.accountNumber !== undefined
+      ? String(payload.accountNumber || '').trim()
+      : undefined;
+
   const updatePatch = {
     isDuplicate: false,
     companyName: payload.supplier.trim(),
     supplier: payload.supplier.trim(),
     supplierName: payload.supplier.trim(),
+    ...(cleanAccountNumber !== undefined
+      ? { accountNumber: cleanAccountNumber }
+      : {}),
     invoiceNumber: payload.invoiceNumber.trim(),
     invoiceDate: payload.date.trim(),
     ...(payload.creditTerms !== undefined
@@ -6827,6 +6856,53 @@ export async function updateInvoiceRecord(
       payload.defaultMinMarkupPercent,
     ).catch(() => {});
   }
+  if (resolvedUid && cleanAccountNumber && payload.supplier.trim()) {
+    void (async () => {
+      try {
+        const snap = await getDocs(collection(db, 'users', resolvedUid, 'suppliers'));
+        const candidates: Array<{
+          id: string;
+          name: string;
+          aliases: string[];
+          accountNumber: string;
+          accountCode: string;
+        }> = [];
+        snap.forEach((d) => {
+          if (
+            d.id === 'paused_restock' ||
+            d.id === '__dismissed_price_hikes__' ||
+            d.id === '__deleted_suppliers__'
+          ) {
+            return;
+          }
+          const raw = d.data() || {};
+          const supName = String(raw.name || '').trim();
+          if (!supName) return;
+          candidates.push({
+            id: d.id,
+            name: supName,
+            aliases: Array.isArray(raw.aliases) ? raw.aliases.map(String) : [],
+            accountNumber: String(raw.accountNumber || '').trim(),
+            accountCode: String(raw.accountCode || '').trim(),
+          });
+        });
+        const matched = matchSupplierProfileByName(payload.supplier.trim(), candidates);
+        if (matched && !getSavedSupplierAccountNumber(matched)) {
+          await setDoc(
+            doc(db, 'users', resolvedUid, 'suppliers', matched.id),
+            {
+              accountNumber: cleanAccountNumber,
+              accountCode: cleanAccountNumber,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+        }
+      } catch {
+        // non-blocking supplier accountNumber backfill
+      }
+    })();
+  }
 }
 
 export function resolveStoreNameFromProfile(
@@ -6869,30 +6945,52 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
     Number.isFinite(parsedTaxRate) && parsedTaxRate >= 0 && parsedTaxRate <= 100
       ? parsedTaxRate
       : 15;
+  const normalizedReminders = normalizeReminderSettings(
+    settings.reminderSettings !== undefined
+      ? settings.reminderSettings
+      : readCachedReminderSettings(targetUid) ?? undefined,
+  );
+  writeCachedReminderSettings(targetUid, normalizedReminders);
+
   const payload: Record<string, unknown> = {
     ...(cleanBusinessName ? { businessName: cleanBusinessName } : {}),
     businessEmail: String(settings.businessEmail || '').trim(),
     currency: String(settings.currency || 'JMD').trim(),
     defaultTaxRate: numericTaxRate,
     language: String(settings.language || 'en').trim(),
+    reminderSettings: normalizedReminders,
     updatedAt: serverTimestamp(),
   };
 
   const settingsPath = `userSettings/${targetUid}`;
   const settingsRef = doc(db, 'userSettings', targetUid);
-  try {
+  const writeSettingsPayload = async (docPayload: Record<string, unknown>) => {
     const existingSettingsSnap = await getDoc(settingsRef);
     if (existingSettingsSnap.exists()) {
-      await updateDoc(settingsRef, payload);
+      await updateDoc(settingsRef, docPayload);
     } else {
       await setDoc(
         settingsRef,
         {
-          ...payload,
+          ...docPayload,
           createdAt: serverTimestamp(),
         },
         { merge: true },
       );
+    }
+  };
+  try {
+    try {
+      await writeSettingsPayload(payload);
+    } catch (innerErr) {
+      const code = String((innerErr as { code?: string })?.code || '');
+      if (code.includes('permission-denied')) {
+        const { reminderSettings: _omit, ...fallbackPayload } = payload;
+        void _omit;
+        await writeSettingsPayload(fallbackPayload);
+      } else {
+        throw innerErr;
+      }
     }
   } catch (err) {
     const e = err as { code?: string; message?: string };

@@ -9,6 +9,7 @@ import { auth } from '../firebase';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   AlertTriangle,
+  Bell,
   Check,
   ChevronDown,
   Download,
@@ -31,6 +32,13 @@ import {
 import { translations, type Language } from '../i18n/translations';
 import { formatFriendlyErrorMessage } from '../utils/friendlyErrors';
 import { LedgerRow } from './LedgerRow';
+import {
+  DEFAULT_REMINDER_SETTINGS,
+  isSettledOrNonPayable,
+  normalizeReminderSettings,
+  resolveInvoicePaymentStatus,
+  type ReminderSettings,
+} from '@bim/ledger-core';
 const PriceTiersModal = lazy(() =>
   import('./PriceTiersModal').then((m) => ({ default: m.PriceTiersModal })),
 );
@@ -70,7 +78,6 @@ import {
   normalizePlanTier,
   normalizeStaffCodesForTier,
   recalculateStoreStats,
-  resolveEffectiveDueDateMs,
   resolveEffectiveInvoiceStatus,
   resolveInvoiceScannedByDisplay,
   revokeStaffCode,
@@ -316,6 +323,7 @@ export function AdminDashboard({
     defaultTaxRate: '15',
     defaultMinMarkupPercent: '25',
     language: lang,
+    reminderSettings: { ...DEFAULT_REMINDER_SETTINGS },
   });
   const resolvedStoreNameRef = useRef<string>(user?.displayName?.trim() || '');
   const hasEditedStoreNameRef = useRef(false);
@@ -417,8 +425,11 @@ export function AdminDashboard({
   const [loadingOlderInvoices, setLoadingOlderInvoices] = useState(false);
   const lastVisibleDocRef = useRef<QueryDocumentSnapshot | null>(null);
   const [statusFilter, setStatusFilter] = useState<
-    'all' | 'overdue' | 'due' | 'paid' | 'priceHike' | 'priceCheck'
+    'all' | 'overdue' | 'due_soon' | 'due_today' | 'due' | 'paid' | 'priceHike' | 'priceCheck'
   >('all');
+  const [dismissedDueBannerDateKey, setDismissedDueBannerDateKey] = useState<string | null>(
+    null,
+  );
   const [highlightedInvoiceId, setHighlightedInvoiceId] = useState<string | null>(null);
   const [pendingHighlight, setPendingHighlight] = useState<{
     id: string;
@@ -813,6 +824,7 @@ export function AdminDashboard({
         businessName: hasEditedStoreNameRef.current
           ? prev.businessName
           : resolvedName || prev.businessName,
+        reminderSettings: normalizeReminderSettings(res.settings?.reminderSettings),
       }));
       if (resolvedName && onStoreNameLoaded) {
         onStoreNameLoaded(resolvedName);
@@ -1459,6 +1471,7 @@ export function AdminDashboard({
       const normalizedSettings: StoreSettings = {
         ...settingsForm,
         businessName: safeBusinessName,
+        reminderSettings: normalizeReminderSettings(settingsForm.reminderSettings),
       };
       if (safeBusinessName) {
         resolvedStoreNameRef.current = safeBusinessName;
@@ -2035,13 +2048,25 @@ export function AdminDashboard({
     const filtered = sourceList.filter((inv) => {
       const normalizedStatus = getNormalizedInvoiceStatus(inv);
       const alertSummary = priceAlertsByInvoiceId.get(inv.id);
+      const paymentStatus = isSettledOrNonPayable(inv)
+        ? 'paid'
+        : resolveInvoicePaymentStatus(inv, {
+            supplierTermsMap: supplierTermsByKey,
+            dueSoonDays: 7,
+          });
       const matchesStatus =
         statusFilter === 'all' ||
         (statusFilter === 'priceHike'
           ? (alertSummary?.priceHikeCount ?? 0) > 0
           : statusFilter === 'priceCheck'
             ? (alertSummary?.priceCheckCount ?? 0) > 0
-            : normalizedStatus === statusFilter);
+            : statusFilter === 'due_soon'
+              ? paymentStatus === 'due_today' || paymentStatus === 'due_soon'
+              : statusFilter === 'due_today'
+                ? paymentStatus === 'due_today'
+                : statusFilter === 'overdue'
+                  ? paymentStatus === 'overdue'
+                  : normalizedStatus === statusFilter);
       if (!matchesStatus) return false;
       if (!q) return true;
       if (
@@ -2099,7 +2124,7 @@ export function AdminDashboard({
     });
 
     return sorted;
-  }, [data?.invoices, resolvedInvoices, allInvoicesForAlerts, priceAlertsByInvoiceId, debouncedSearchQuery, statusFilter, sortField, sortDirection]);
+  }, [data?.invoices, resolvedInvoices, allInvoicesForAlerts, priceAlertsByInvoiceId, debouncedSearchQuery, statusFilter, sortField, sortDirection, supplierTermsByKey, todayKey]);
 
   const displayedInvoices = useMemo(
     () => filteredInvoices.slice(0, visibleCount),
@@ -2260,12 +2285,12 @@ export function AdminDashboard({
       now.getMonth(),
       now.getDate(),
     ).getTime();
-    const sevenDaysEndMs = todayStartMs + 7 * 86400000 + (86400000 - 1);
 
     let overdueAmount = 0;
     let overdueCount = 0;
     let dueSoonAmount = 0;
     let dueSoonCount = 0;
+    let dueTodayCount = 0;
     let unpaidCount = 0;
 
     const parseNumericAmount = (raw: unknown): number => {
@@ -2297,26 +2322,30 @@ export function AdminDashboard({
     };
 
     for (const inv of allInvoices) {
-      const normalizedStatus = getNormalizedInvoiceStatus(inv);
+      if (isSettledOrNonPayable(inv)) continue;
+      const paymentStatus = resolveInvoicePaymentStatus(inv, {
+        supplierTermsMap: supplierTermsByKey,
+        todayStartMs,
+        dueSoonDays: 7,
+      });
+      if (paymentStatus === 'paid' || paymentStatus === 'settled') continue;
       const amt = convertCurrency(
         resolveInvoiceAmount(inv),
         inv.currency,
         settingsForm.currency,
         usdRates,
       );
-      if (normalizedStatus === 'overdue') {
+      if (paymentStatus === 'overdue') {
         overdueAmount += amt;
         overdueCount += 1;
-      } else if (normalizedStatus !== 'paid') {
-        const dueMs = resolveEffectiveDueDateMs(inv, supplierTermsByKey);
-        if (dueMs !== null && dueMs >= todayStartMs && dueMs <= sevenDaysEndMs) {
-          dueSoonAmount += amt;
-          dueSoonCount += 1;
+      } else if (paymentStatus === 'due_today' || paymentStatus === 'due_soon') {
+        dueSoonAmount += amt;
+        dueSoonCount += 1;
+        if (paymentStatus === 'due_today') {
+          dueTodayCount += 1;
         }
       }
-      if (normalizedStatus !== 'paid') {
-        unpaidCount += 1;
-      }
+      unpaidCount += 1;
     }
 
     const hasCompleteClientWindow =
@@ -2332,6 +2361,7 @@ export function AdminDashboard({
         overdueCount: storeStats.overdueCount,
         dueSoonAmount: storeStats.dueWithin7DaysTotal,
         dueSoonCount: storeStats.dueWithin7DaysCount,
+        dueTodayCount,
       };
     }
 
@@ -2347,6 +2377,7 @@ export function AdminDashboard({
       overdueCount,
       dueSoonAmount,
       dueSoonCount,
+      dueTodayCount,
     };
   }, [kpiInvoices, storeStats, fallbackSavedCount, supplierTermsByKey, settingsForm.currency, usdRates, data?.invoices, todayKey]);
 
@@ -3157,9 +3188,11 @@ export function AdminDashboard({
                     type="button"
                     onClick={() => {
                       setSearchQuery('');
-                      setStatusFilter((prev) => (prev === 'due' ? 'all' : 'due'));
+                      setStatusFilter((prev) =>
+                        prev === 'due_soon' ? 'all' : 'due_soon',
+                      );
                     }}
-                    className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${statusFilter === 'due'
+                    className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${statusFilter === 'due_soon'
                       ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-200'
                       : 'border-amber-200/80 bg-amber-50/50 hover:border-amber-300'
                       }`}
@@ -3191,6 +3224,104 @@ export function AdminDashboard({
                   </div>
                 )}
 
+                {/* Dismissible In-App Overdue / Due Today Action Banner */}
+                {(ledgerMetrics.overdueCount > 0 || ledgerMetrics.dueTodayCount > 0) &&
+                  dismissedDueBannerDateKey !== todayKey && (
+                    <div
+                      className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 ${
+                        ledgerMetrics.overdueCount > 0
+                          ? 'border-rose-200 bg-rose-50/90 text-rose-900'
+                          : 'border-amber-200 bg-amber-50/90 text-amber-950'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Bell
+                          className={`h-4 w-4 shrink-0 ${
+                            ledgerMetrics.overdueCount > 0
+                              ? 'text-rose-600'
+                              : 'text-amber-600'
+                          }`}
+                        />
+                        <span className="text-xs font-semibold">
+                          {lang === 'zh'
+                            ? '待处理付款提醒：'
+                            : 'Payment attention needed:'}
+                        </span>
+                        {ledgerMetrics.overdueCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearchQuery('');
+                              setStatusFilter((prev) =>
+                                prev === 'overdue' ? 'all' : 'overdue',
+                              );
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                              statusFilter === 'overdue'
+                                ? 'border-rose-600 bg-rose-600 text-white'
+                                : 'border-rose-300 bg-white text-rose-700 hover:bg-rose-100'
+                            }`}
+                          >
+                            <span>
+                              {lang === 'zh'
+                                ? `${ledgerMetrics.overdueCount} 笔已逾期`
+                                : `${ledgerMetrics.overdueCount} overdue`}
+                            </span>
+                            {statusFilter === 'overdue' && (
+                              <X className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
+                        {ledgerMetrics.dueTodayCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearchQuery('');
+                              setStatusFilter((prev) =>
+                                prev === 'due_today' ? 'all' : 'due_today',
+                              );
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                              statusFilter === 'due_today'
+                                ? 'border-orange-600 bg-orange-600 text-white'
+                                : 'border-amber-300 bg-white text-amber-800 hover:bg-amber-100'
+                            }`}
+                          >
+                            <span>
+                              {lang === 'zh'
+                                ? `${ledgerMetrics.dueTodayCount} 笔今日到期`
+                                : `${ledgerMetrics.dueTodayCount} due today`}
+                            </span>
+                            {statusFilter === 'due_today' && (
+                              <X className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
+                        {(statusFilter === 'overdue' ||
+                          statusFilter === 'due_today') && (
+                          <button
+                            type="button"
+                            onClick={() => setStatusFilter('all')}
+                            className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-[#475569] underline-offset-2 hover:underline cursor-pointer"
+                          >
+                            {lang === 'zh' ? '显示全部' : 'Show all'}
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDismissedDueBannerDateKey(todayKey)}
+                        aria-label={
+                          lang === 'zh' ? '关闭提醒横幅' : 'Dismiss reminder banner'
+                        }
+                        title={lang === 'zh' ? '今日不再提示' : 'Dismiss for today'}
+                        className="rounded-lg p-1 text-slate-500 transition hover:bg-white/70 hover:text-slate-800 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+
                 {/* Search & Filter Row */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="relative w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-[220px]">
@@ -3220,17 +3351,28 @@ export function AdminDashboard({
 
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {(['all', 'overdue', 'due', 'paid'] as const).map((status, idx) => (
+                      {(
+                        [
+                          { key: 'all', label: c.filters[0] },
+                          { key: 'overdue', label: c.filters[1] },
+                          {
+                            key: 'due_soon',
+                            label: lang === 'zh' ? '即将到期' : 'Due Soon',
+                          },
+                          { key: 'due', label: c.filters[2] },
+                          { key: 'paid', label: c.filters[3] },
+                        ] as const
+                      ).map((opt) => (
                         <button
-                          key={status}
+                          key={opt.key}
                           type="button"
-                          onClick={() => setStatusFilter(status)}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === status
+                          onClick={() => setStatusFilter(opt.key)}
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === opt.key
                             ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
                             : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A]'
                             }`}
                         >
-                          {c.filters[idx]}
+                          {opt.label}
                         </button>
                       ))}
                       <button
@@ -3310,11 +3452,19 @@ export function AdminDashboard({
                                   ? lang === 'zh'
                                     ? '核对单价'
                                     : 'Check Price Alerts'
-                                  : c.filters[
-                                  (['all', 'overdue', 'due', 'paid'] as const).indexOf(
-                                    statusFilter,
-                                  )
-                                  ];
+                                  : statusFilter === 'due_soon'
+                                    ? lang === 'zh'
+                                      ? '即将到期'
+                                      : 'Due Soon'
+                                    : statusFilter === 'due_today'
+                                      ? lang === 'zh'
+                                        ? '今日到期'
+                                        : 'Due Today'
+                                      : c.filters[
+                                          (['all', 'overdue', 'due', 'paid'] as const).indexOf(
+                                            statusFilter,
+                                          )
+                                        ];
                             return lang === 'zh'
                               ? `状态：${filterLabel}${searchQuery.trim() ? ` · 搜索：“${searchQuery.trim()}”` : ''}`
                               : `Filter: ${filterLabel}${searchQuery.trim() ? ` · Search: "${searchQuery.trim()}"` : ''}`;
@@ -3490,6 +3640,8 @@ export function AdminDashboard({
                             rowAlerts={priceAlertsByInvoiceId.get(inv.id)}
                             displayCurrency={settingsForm.currency}
                             usdRates={usdRates}
+                            supplierTermsMap={supplierTermsByKey}
+                            todayKey={todayKey}
                             lang={lang}
                             statusLabels={c.statusLabels}
                             markPaidBtnLabel={l.markPaidBtn}
@@ -3741,6 +3893,187 @@ export function AdminDashboard({
                           <option value="zh">简体中文</option>
                         </select>
                       </div>
+                    </div>
+                    <div className="sm:col-span-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                      {(() => {
+                        const activeReminders: ReminderSettings = normalizeReminderSettings(
+                          settingsForm.reminderSettings,
+                        );
+                        const patchReminders = (patch: Partial<ReminderSettings>) => {
+                          updateSettingsField(
+                            'reminderSettings',
+                            normalizeReminderSettings({ ...activeReminders, ...patch }),
+                          );
+                        };
+                        const toggleDay = (
+                          field: 'daysBeforeDue' | 'overdueFollowUpDays',
+                          day: number,
+                        ) => {
+                          const list = activeReminders[field];
+                          const next = list.includes(day)
+                            ? list.filter((d) => d !== day)
+                            : [...list, day];
+                          patchReminders({ [field]: next });
+                        };
+                        return (
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2">
+                                <Bell className="h-4 w-4 text-[#3B6E9C]" />
+                                <div>
+                                  <p className="text-xs font-bold text-[#0F172A]">
+                                    {lang === 'zh'
+                                      ? '到期与逾期提醒偏好'
+                                      : 'Due & Overdue Reminders'}
+                                  </p>
+                                  <p className="text-[11px] text-[#64748B]">
+                                    {lang === 'zh'
+                                      ? '同步至移动端通知计划，未付款到期/逾期发票将按以下偏好提醒'
+                                      : 'Synced to mobile notification schedules for unpaid invoices'}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={activeReminders.enabled}
+                                onClick={() =>
+                                  patchReminders({ enabled: !activeReminders.enabled })
+                                }
+                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                                  activeReminders.enabled ? 'bg-emerald-500' : 'bg-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                    activeReminders.enabled ? 'translate-x-6' : 'translate-x-1'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+
+                            {activeReminders.enabled && (
+                              <div className="space-y-3 border-t border-[#E2E8F0] pt-3">
+                                <div>
+                                  <p className="mb-1.5 text-[11px] font-semibold text-[#475569]">
+                                    {lang === 'zh' ? '提前提醒时间' : 'Advance Notice'}
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {[
+                                      { day: 0, en: 'Due today', zh: '到期当天' },
+                                      { day: 1, en: '1d before', zh: '提前1天' },
+                                      { day: 3, en: '3d before', zh: '提前3天' },
+                                      { day: 7, en: '7d before', zh: '提前7天' },
+                                    ].map((opt) => {
+                                      const selected = activeReminders.daysBeforeDue.includes(
+                                        opt.day,
+                                      );
+                                      return (
+                                        <button
+                                          key={`web-before-${opt.day}`}
+                                          type="button"
+                                          onClick={() => toggleDay('daysBeforeDue', opt.day)}
+                                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                                            selected
+                                              ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                                              : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-slate-100'
+                                          }`}
+                                        >
+                                          {lang === 'zh' ? opt.zh : opt.en}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div>
+                                  <p className="mb-1.5 text-[11px] font-semibold text-[#475569]">
+                                    {lang === 'zh' ? '逾期跟进提醒' : 'Overdue Follow-Up'}
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {[
+                                      { day: 1, en: '+1 day', zh: '逾期1天' },
+                                      { day: 3, en: '+3 days', zh: '逾期3天' },
+                                      { day: 7, en: '+7 days', zh: '逾期7天' },
+                                    ].map((opt) => {
+                                      const selected =
+                                        activeReminders.overdueFollowUpDays.includes(opt.day);
+                                      return (
+                                        <button
+                                          key={`web-after-${opt.day}`}
+                                          type="button"
+                                          onClick={() =>
+                                            toggleDay('overdueFollowUpDays', opt.day)
+                                          }
+                                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                                            selected
+                                              ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                                              : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-slate-100'
+                                          }`}
+                                        >
+                                          {lang === 'zh' ? opt.zh : opt.en}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-[#475569]">
+                                      {lang === 'zh'
+                                        ? '提醒时段（本地时间）'
+                                        : 'Reminder Time (Local)'}
+                                    </label>
+                                    <select
+                                      value={activeReminders.reminderHour}
+                                      onChange={(e) =>
+                                        patchReminders({
+                                          reminderHour: Number(e.target.value),
+                                        })
+                                      }
+                                      className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:outline-none"
+                                    >
+                                      {[7, 8, 9, 10, 11, 12, 14, 17, 18].map((hr) => {
+                                        const labelEn =
+                                          hr === 12
+                                            ? '12:00 PM'
+                                            : hr > 12
+                                              ? `${hr - 12}:00 PM`
+                                              : `${hr}:00 AM`;
+                                        const labelZh = `${String(hr).padStart(2, '0')}:00`;
+                                        return (
+                                          <option key={hr} value={hr}>
+                                            {lang === 'zh' ? labelZh : labelEn}
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                  </div>
+
+                                  <label className="flex items-center gap-2 self-end rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#334155] cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={activeReminders.emailDigestEnabled}
+                                      onChange={(e) =>
+                                        patchReminders({
+                                          emailDigestEnabled: e.target.checked,
+                                        })
+                                      }
+                                      className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#3B6E9C] focus:ring-[#3B6E9C]"
+                                    />
+                                    <span>
+                                      {lang === 'zh'
+                                        ? '启用每日邮件汇总偏好'
+                                        : 'Enable daily email digest preference'}
+                                    </span>
+                                  </label>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -4705,6 +5038,7 @@ export function AdminDashboard({
         <InvoiceEditModal
           invoice={editingInvoice}
           allInvoices={resolvedInvoices}
+          existingSuppliers={data?.suppliers ?? []}
           ownerUid={user.uid}
           mode={invoiceModalMode}
           lang={lang}
@@ -4748,7 +5082,11 @@ export function AdminDashboard({
                 ...prev.invoices.filter((it) => it.id !== created.id),
               ];
               const nextSuppliers = createdSupplier
-                ? [...prev.suppliers, createdSupplier]
+                ? prev.suppliers.some((s) => s.id === createdSupplier.id)
+                  ? prev.suppliers.map((s) =>
+                      s.id === createdSupplier.id ? createdSupplier : s,
+                    )
+                  : [...prev.suppliers, createdSupplier]
                 : prev.suppliers;
               return {
                 ...prev,
@@ -4793,7 +5131,11 @@ export function AdminDashboard({
                   ...prev.invoices.filter((it) => it.id !== created.id),
                 ];
                 const nextSuppliers = createdSupplier
-                  ? [...prev.suppliers, createdSupplier]
+                  ? prev.suppliers.some((s) => s.id === createdSupplier.id)
+                    ? prev.suppliers.map((s) =>
+                        s.id === createdSupplier.id ? createdSupplier : s,
+                      )
+                    : [...prev.suppliers, createdSupplier]
                   : prev.suppliers;
                 return {
                   ...prev,

@@ -56,15 +56,42 @@ export {
 } from './priceCheck';
 export {
   findMatchingSavedSupplier,
+  getSavedSupplierAccountNumber,
+  matchSupplierProfileByName,
   normalizeLedgerLineItem,
   normalizeLedgerReceipt,
+  toCanonicalSupplierKey,
 } from './normalization';
 export type {
   NormalizedLedgerLineItem,
   NormalizedLedgerReceipt,
+  SavedSupplierMatchKind,
   SavedSupplierMatchResult,
+  SupplierProfileMatchInput,
 } from './normalization';
 export { computeReorderForecast, toTimestamp } from './reorderForecast';
+export {
+  DEFAULT_REMINDER_SETTINGS,
+  getReminderSettingsSignature,
+  normalizeReminderSettings,
+} from './reminderSettings';
+export type { ReminderSettings } from './reminderSettings';
+export {
+  computeDueDateISO,
+  isImmediatePaymentTerms,
+  isSettledOrNonPayable,
+  parseLocalCalendarDateMs,
+  resolveCreditDays,
+  resolveEffectiveDueDateMs,
+  resolveInvoicePaymentStatus,
+  toLegacyInvoiceStatus,
+} from './paymentStatus';
+export type {
+  InvoicePaymentStatus,
+  LegacyInvoiceStatus,
+  PaymentStatusRecord,
+  ResolvePaymentStatusOptions,
+} from './paymentStatus';
 export {
   BIM_V1_THRESHOLDS,
   DOCUMENT_AI_DEFAULT_LOCATION,

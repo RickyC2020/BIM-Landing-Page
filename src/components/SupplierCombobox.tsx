@@ -42,6 +42,7 @@ export function SupplierCombobox({
   const [isFocused, setIsFocused] = useState(false);
   const [dropdownMode, setDropdownMode] = useState<'all' | 'filter'>('filter');
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
+  const [dismissedPromptFor, setDismissedPromptFor] = useState<string | null>(null);
 
   const sortedSuppliers = useMemo(() => {
     const seen = new Map<string, string>();
@@ -161,10 +162,18 @@ export function SupplierCombobox({
   }, [isOpen]);
 
   const handleSelectOption = (opt: DropdownOption) => {
+    setDismissedPromptFor(null);
     onChange(opt.label);
     onSelect?.(opt.label);
     setIsOpen(false);
   };
+
+  const showInlineNearMatch =
+    Boolean(trimmedValue) &&
+    !disabled &&
+    !matchInfo.exactMatch &&
+    Boolean(matchInfo.fuzzyMatch) &&
+    dismissedPromptFor !== normalizedValue;
 
   const handleToggleChevron = () => {
     if (disabled) return;
@@ -315,6 +324,37 @@ export function SupplierCombobox({
           />
         </button>
       </div>
+
+      {showInlineNearMatch && matchInfo.fuzzyMatch && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              const target = matchInfo.fuzzyMatch!;
+              setDismissedPromptFor(null);
+              onChange(target);
+              onSelect?.(target);
+              setIsOpen(false);
+            }}
+            className="inline-flex max-w-full items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 cursor-pointer"
+          >
+            <span className="truncate">
+              {lang === 'zh'
+                ? `使用已存供应商: ${matchInfo.fuzzyMatch}`
+                : `Use saved supplier: ${matchInfo.fuzzyMatch}`}
+            </span>
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setDismissedPromptFor(normalizedValue)}
+            className="rounded-full px-2 py-1 text-[11px] font-medium text-[#64748B] transition hover:bg-slate-100 hover:text-[#334155] cursor-pointer"
+          >
+            {lang === 'zh' ? '保留为新供应商' : 'Keep as new'}
+          </button>
+        </div>
+      )}
 
       {isOpen && !disabled && (
         <div

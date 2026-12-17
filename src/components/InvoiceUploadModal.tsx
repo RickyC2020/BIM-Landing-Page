@@ -46,6 +46,8 @@ import {
 import {
   formatExtractionValidationReasonMessage,
   formatTodayLocalISO,
+  getSavedSupplierAccountNumber,
+  matchSupplierProfileByName,
   parseInvoiceDateToISO,
   reconcileDualQuantityColumn,
   resolveCasePackUnitSync,
@@ -196,6 +198,8 @@ export function InvoiceUploadModal({
   } | null>(null);
 
   const [supplier, setSupplier] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const accountNumberEditedRef = useRef(false);
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [creditTerms, setCreditTerms] = useState('COD');
@@ -329,6 +333,8 @@ export function InvoiceUploadModal({
   const resetFormDefaults = () => {
     const todayStr = new Date().toISOString().slice(0, 10);
     setSupplier('');
+    setAccountNumber('');
+    accountNumberEditedRef.current = false;
     setInvoiceNumber('');
     setDate(todayStr);
     setCreditTerms('COD');
@@ -433,7 +439,14 @@ export function InvoiceUploadModal({
       );
       if (controller.signal.aborted) return;
       const extracted = applyExtractionMemory(rawExtracted, rules);
-      setSupplier(extracted.companyName || '');
+      const nextSupplier = extracted.companyName || '';
+      setSupplier(nextSupplier);
+      accountNumberEditedRef.current = false;
+      const extractedAcct = String(extracted.accountNumber || '').trim();
+      const matchedSupAcct = getSavedSupplierAccountNumber(
+        matchSupplierProfileByName(nextSupplier, existingSuppliers),
+      );
+      setAccountNumber(extractedAcct || matchedSupAcct);
       setInvoiceNumber(extracted.invoiceNumber || '');
       const nextDate =
         parseInvoiceDateToISO(extracted.invoiceDate) || formatTodayLocalISO();
@@ -853,6 +866,9 @@ export function InvoiceUploadModal({
         ownerUid,
         {
           supplier: cleanSupplier,
+          ...(accountNumber.trim()
+            ? { accountNumber: accountNumber.trim() }
+            : {}),
           invoiceNumber: cleanInvoiceNo,
           date: cleanDate,
           dueDate: computedDueDate,
@@ -1316,6 +1332,20 @@ export function InvoiceUploadModal({
                       onChange={(nextVal) => {
                         setSupplier(nextVal);
                         clearValidationField('merchant_details/merchant_name');
+                        if (!accountNumberEditedRef.current && !accountNumber.trim()) {
+                          const matchedAcct = getSavedSupplierAccountNumber(
+                            matchSupplierProfileByName(nextVal, existingSuppliers),
+                          );
+                          if (matchedAcct) setAccountNumber(matchedAcct);
+                        }
+                      }}
+                      onSelect={(selectedName) => {
+                        if (!accountNumberEditedRef.current && !accountNumber.trim()) {
+                          const matchedAcct = getSavedSupplierAccountNumber(
+                            matchSupplierProfileByName(selectedName, existingSuppliers),
+                          );
+                          if (matchedAcct) setAccountNumber(matchedAcct);
+                        }
                       }}
                       suppliers={savedSupplierPool}
                       lang={lang}
@@ -1328,6 +1358,32 @@ export function InvoiceUploadModal({
                     {validationReasonByField.get('merchant_details/merchant_name') && (
                       <p className="mt-1 text-[11px] font-medium text-amber-800">
                         {validationReasonByField.get('merchant_details/merchant_name')}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {lang === 'zh' ? '账户号（可选）' : 'Account # (Optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={accountNumber}
+                      onChange={(e) => {
+                        accountNumberEditedRef.current = true;
+                        setAccountNumber(e.target.value);
+                        clearValidationField('customer_details/customer_number');
+                      }}
+                      placeholder={lang === 'zh' ? '可选，例如 1003516' : 'Optional, e.g. 1003516'}
+                      className={`mt-1.5 h-10 w-full rounded-xl border px-3.5 font-mono text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none ${
+                        validationReasonByField.has('customer_details/customer_number')
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                      }`}
+                    />
+                    {validationReasonByField.get('customer_details/customer_number') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {validationReasonByField.get('customer_details/customer_number')}
                       </p>
                     )}
                   </div>

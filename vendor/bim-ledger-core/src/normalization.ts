@@ -7,6 +7,7 @@ import {
   sanitizeExtractionValidation,
 } from './documentAiPipeline';
 import { LEDGER_RULES } from './rules';
+import { normalizeDuplicateSupplierKey } from './duplicates';
 import type {
   ExtractionValidation,
   InvoiceTaxMode,
@@ -428,25 +429,234 @@ export function normalizeLedgerReceipt(
   };
 }
 
+export type SavedSupplierMatchKind = 'exact' | 'canonical' | 'prefix' | 'similarity';
+
 export interface SavedSupplierMatchResult {
   exactMatch: string | null;
   fuzzyMatch: string | null;
   allSortedSuppliers: string[];
+  matchKind?: SavedSupplierMatchKind | null;
+  matchScore?: number;
 }
 
-function toCanonicalSupplierKey(raw: string): string {
-  const cleaned = String(raw || '')
+export interface SupplierProfileMatchInput {
+  name?: string | null;
+  aliases?: string[] | null;
+  accountNumber?: string | null;
+  accountCode?: string | null;
+}
+
+export function toCanonicalSupplierKey(raw: string | null | undefined): string {
+  return normalizeDuplicateSupplierKey(raw);
+}
+
+export function getSavedSupplierAccountNumber(
+  supplier: Pick<SupplierProfileMatchInput, 'accountNumber' | 'accountCode'> | null | undefined,
+): string {
+  if (!supplier || typeof supplier !== 'object') return '';
+  const rawAcctNum = String(supplier.accountNumber || '').trim();
+  if (rawAcctNum) return rawAcctNum;
+  const rawAcctCode = String(supplier.accountCode || '').trim();
+  if (rawAcctCode && rawAcctCode.toUpperCase() !== 'AUTO') {
+    return rawAcctCode;
+  }
+  return '';
+}
+
+export function matchSupplierProfileByName<T extends SupplierProfileMatchInput>(
+  supplierName: string | null | undefined,
+  suppliers: readonly T[] | null | undefined,
+): T | null {
+  const cleanQuery = String(supplierName || '').trim().replace(/\s+/g, ' ');
+  if (!cleanQuery || !Array.isArray(suppliers) || suppliers.length === 0) return null;
+
+  const lowerQuery = cleanQuery.toLowerCase();
+  for (const sup of suppliers) {
+    const cleanName = String(sup?.name || '').trim().replace(/\s+/g, ' ');
+    if (cleanName && cleanName.toLowerCase() === lowerQuery) {
+      return sup;
+    }
+  }
+
+  const queryCanonical = toCanonicalSupplierKey(cleanQuery);
+  if (!queryCanonical) return null;
+
+  for (const sup of suppliers) {
+    const cleanName = String(sup?.name || '').trim();
+    if (cleanName && toCanonicalSupplierKey(cleanName) === queryCanonical) {
+      return sup;
+    }
+  }
+
+  for (const sup of suppliers) {
+    if (!Array.isArray(sup?.aliases) || sup.aliases.length === 0) continue;
+    for (const alias of sup.aliases) {
+      const cleanAlias = String(alias || '').trim();
+      if (!cleanAlias) continue;
+      if (
+        cleanAlias.toLowerCase() === lowerQuery ||
+        toCanonicalSupplierKey(cleanAlias) === queryCanonical
+      ) {
+        return sup;
+      }
+    }
+  }
+
+  return null;
+}
+
+function tokenizeCanonicalSupplierWords(raw: string): string[] {
+  const normalized = String(raw || '')
     .trim()
+    .toLowerCase()
+    .replace(/['’]s\b/gi, 's')
+    .replace(/\bw\s*\/\s*sale\b/gi, ' wholesale ')
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9\u4e00-\u9fff\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return [];
+  const stripped = normalized
     .replace(LEDGER_RULES.DUP_SUPPLIER_SUFFIX_RE, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
-  if (cleaned) return cleaned;
-  return String(raw || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+    .trim();
+  const base = stripped || normalized;
+  return base
+    .split(' ')
+    .filter((w) => w.length > 1 && w !== 'and' && w !== 'the' && w !== 'of');
+}
+
+function computeSupplierLevenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = new Array<number>(n + 1);
+  let curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j += 1) prev[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    const chA = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j += 1) {
+      const cost = chA === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[n];
+}
+
+function computeSupplierBigramDice(a: string, b: string): number {
+  if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
+  const counts = new Map<string, number>();
+  for (let i = 0; i < a.length - 1; i += 1) {
+    const bg = a.slice(i, i + 2);
+    counts.set(bg, (counts.get(bg) || 0) + 1);
+  }
+  let matches = 0;
+  for (let i = 0; i < b.length - 1; i += 1) {
+    const bg = b.slice(i, i + 2);
+    const c = counts.get(bg) || 0;
+    if (c > 0) {
+      counts.set(bg, c - 1);
+      matches += 1;
+    }
+  }
+  return (2 * matches) / (a.length - 1 + (b.length - 1));
+}
+
+function scoreNearSupplierCandidate(
+  queryRaw: string,
+  queryCanonical: string,
+  queryTokens: string[],
+  candidateRaw: string,
+): { kind: 'prefix' | 'similarity'; score: number } | null {
+  const candCanonical = toCanonicalSupplierKey(candidateRaw);
+  if (!candCanonical || !queryCanonical) return null;
+
+  const candTokens = tokenizeCanonicalSupplierWords(candidateRaw);
+  const shorterCanon =
+    queryCanonical.length <= candCanonical.length ? queryCanonical : candCanonical;
+  const longerCanon =
+    queryCanonical.length <= candCanonical.length ? candCanonical : queryCanonical;
+
+  // 1. Safe word-boundary / canonical prefix match (e.g. "Grace Kennedy" vs "GraceKennedy Foods")
+  // Require meaningful length (>= 5 chars or >= 2 tokens) and ratio >= 0.55 to avoid short-word false merges like "Bob's" -> "Bob's Bakery".
+  if (
+    shorterCanon.length >= 5 &&
+    longerCanon.startsWith(shorterCanon) &&
+    shorterCanon.length / longerCanon.length >= 0.55
+  ) {
+    const shorterTokens =
+      queryCanonical.length <= candCanonical.length ? queryTokens : candTokens;
+    const longerTokens =
+      queryCanonical.length <= candCanonical.length ? candTokens : queryTokens;
+    const nextCharIdx = shorterCanon.length;
+    const isWordBoundaryPrefix =
+      (shorterTokens.length > 0 &&
+        longerTokens.length > shorterTokens.length &&
+        shorterTokens.every((tok, idx) => longerTokens[idx] === tok)) ||
+      (shorterCanon.length >= 6 && nextCharIdx >= 6);
+    if (isWordBoundaryPrefix) {
+      return {
+        kind: 'prefix',
+        score: Number((0.84 + 0.1 * (shorterCanon.length / longerCanon.length)).toFixed(3)),
+      };
+    }
+  }
+
+  // 2. High token-overlap match (all tokens of one contained in the other with strong coverage)
+  if (queryTokens.length >= 2 && candTokens.length >= 2) {
+    const setA = new Set(queryTokens);
+    const setB = new Set(candTokens);
+    let shared = 0;
+    for (const tok of setA) {
+      if (setB.has(tok)) shared += 1;
+    }
+    const tokenDice = (2 * shared) / (setA.size + setB.size);
+    if (tokenDice >= 0.78) {
+      return { kind: 'similarity', score: Number(tokenDice.toFixed(3)) };
+    }
+  }
+
+  // 3. Edit-distance / bigram similarity for minor typos (e.g. "Wysynco" vs "Wisynco")
+  const maxLen = Math.max(queryCanonical.length, candCanonical.length);
+  const minLen = Math.min(queryCanonical.length, candCanonical.length);
+  if (minLen >= 5 && minLen / maxLen >= 0.72) {
+    const editDist = computeSupplierLevenshtein(queryCanonical, candCanonical);
+    const editSim = 1 - editDist / maxLen;
+    const dice = computeSupplierBigramDice(queryCanonical, candCanonical);
+    const sharesFirstChar = queryCanonical[0] === candCanonical[0];
+    // Reject distinct multi-word businesses that only share the first word (e.g. "Caribbean Cement" vs "Caribbean Broilers")
+    if (
+      queryTokens.length >= 2 &&
+      candTokens.length >= 2 &&
+      queryTokens[0] === candTokens[0] &&
+      queryTokens[1] !== candTokens[1]
+    ) {
+      const secondMax = Math.max(queryTokens[1].length, candTokens[1].length);
+      const secondDist = computeSupplierLevenshtein(queryTokens[1], candTokens[1]);
+      const secondSim = secondMax > 0 ? 1 - secondDist / secondMax : 0;
+      if (secondSim < 0.75) {
+        return null;
+      }
+    }
+    if (
+      (editDist <= 2 && editSim >= 0.8 && (sharesFirstChar || dice >= 0.65)) ||
+      (editSim >= 0.84 && dice >= 0.78)
+    ) {
+      return {
+        kind: 'similarity',
+        score: Number(Math.max(editSim, dice).toFixed(3)),
+      };
+    }
+  }
+
+  // Suppress unused variable warning for queryRaw if future heuristics use it
+  void queryRaw;
+  return null;
 }
 
 export function findMatchingSavedSupplier(
@@ -469,21 +679,69 @@ export function findMatchingSavedSupplier(
   );
   const query = String(extractedName || '').trim().replace(/\s+/g, ' ');
   if (!query) {
-    return { exactMatch: null, fuzzyMatch: null, allSortedSuppliers };
+    return {
+      exactMatch: null,
+      fuzzyMatch: null,
+      matchKind: null,
+      matchScore: 0,
+      allSortedSuppliers,
+    };
   }
   const exactMatch = seen.get(query.toLowerCase()) ?? null;
   if (exactMatch) {
-    return { exactMatch, fuzzyMatch: null, allSortedSuppliers };
+    return {
+      exactMatch,
+      fuzzyMatch: null,
+      matchKind: 'exact',
+      matchScore: 1,
+      allSortedSuppliers,
+    };
   }
   const queryCanonical = toCanonicalSupplierKey(query);
-  let fuzzyMatch: string | null = null;
   if (queryCanonical) {
     for (const candidate of allSortedSuppliers) {
       if (toCanonicalSupplierKey(candidate) === queryCanonical) {
-        fuzzyMatch = candidate;
-        break;
+        return {
+          exactMatch: null,
+          fuzzyMatch: candidate,
+          matchKind: 'canonical',
+          matchScore: 0.98,
+          allSortedSuppliers,
+        };
       }
     }
+
+    const queryTokens = tokenizeCanonicalSupplierWords(query);
+    let best: { candidate: string; kind: 'prefix' | 'similarity'; score: number } | null = null;
+    let secondBestScore = 0;
+    for (const candidate of allSortedSuppliers) {
+      const scored = scoreNearSupplierCandidate(query, queryCanonical, queryTokens, candidate);
+      if (!scored) continue;
+      if (!best || scored.score > best.score) {
+        if (best) secondBestScore = Math.max(secondBestScore, best.score);
+        best = { candidate, kind: scored.kind, score: scored.score };
+      } else if (scored.score > secondBestScore) {
+        secondBestScore = scored.score;
+      }
+    }
+
+    // Only surface a near-match when it is unambiguous (not tied with another distinct supplier)
+    if (best && (secondBestScore === 0 || best.score - secondBestScore >= 0.04)) {
+      return {
+        exactMatch: null,
+        fuzzyMatch: best.candidate,
+        matchKind: best.kind,
+        matchScore: best.score,
+        allSortedSuppliers,
+      };
+    }
   }
-  return { exactMatch: null, fuzzyMatch, allSortedSuppliers };
+
+  return {
+    exactMatch: null,
+    fuzzyMatch: null,
+    matchKind: null,
+    matchScore: 0,
+    allSortedSuppliers,
+  };
 }

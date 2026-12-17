@@ -31,6 +31,7 @@ export interface ExtractedLineItem {
 
 export interface ExtractedInvoiceData {
   companyName: string;
+  accountNumber?: string;
   invoiceNumber: string;
   invoiceDate: string;
   creditTerms: string;
@@ -73,7 +74,8 @@ const OCR_LINE_ITEM_RULES =
 const RECEIPT_OCR_PROMPT =
   'Extract the following fields from this invoice or receipt image: ' +
   '1) companyName (company or vendor name), ' +
-  '2) invoiceNumber (invoice or receipt number; empty string if not shown), ' +
+  '2) accountNumber (customer/account number printed on the invoice if shown; empty string if not shown), ' +
+  '3) invoiceNumber (invoice or receipt number; empty string if not shown), ' +
   '3) invoiceDate (invoice or purchase date), ' +
   '4) creditTerms (credit or payment terms as a number of days, e.g. 30, or COD / CBD; empty string if not shown), ' +
   '5) dueDate (payment due date; empty string if not shown), ' +
@@ -89,6 +91,7 @@ const RECEIPT_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
     companyName: { type: 'STRING' },
+    accountNumber: { type: 'STRING' },
     invoiceNumber: { type: 'STRING' },
     invoiceDate: { type: 'STRING' },
     creditTerms: { type: 'STRING' },
@@ -583,6 +586,9 @@ export async function extractInvoiceFromImage(
 
   return {
     companyName: normalized.companyName,
+    ...(normalized.accountNumber
+      ? { accountNumber: normalized.accountNumber }
+      : {}),
     invoiceNumber: normalized.invoiceNumber,
     invoiceDate: resolvedDate.isoDate,
     creditTerms: normalized.creditTerms,

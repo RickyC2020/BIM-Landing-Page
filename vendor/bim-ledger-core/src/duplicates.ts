@@ -18,6 +18,7 @@ export function normalizeDuplicateSupplierKey(value: string | null | undefined):
   const raw = String(value || '')
     .trim()
     .toLowerCase()
+    .replace(/\bw\s*\/\s*sale\b/gi, ' wholesale ')
     .replace(/&/g, ' and ')
     .replace(/[^a-z0-9\u4e00-\u9fff\s]/g, ' ')
     .replace(/\s+/g, ' ')

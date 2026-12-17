@@ -9,7 +9,12 @@ import {
   type InvoiceRecord,
 } from '../services/portalService';
 import type { InvoicePriceAlertSummary } from '../utils/priceCheck';
-import { formatExtractionValidationReasonMessage } from '@bim/ledger-core';
+import {
+  isSettledOrNonPayable,
+  resolveEffectiveDueDateMs,
+  resolveInvoicePaymentStatus,
+  formatExtractionValidationReasonMessage,
+} from '@bim/ledger-core';
 import { CheckPriceBadge } from './CheckPriceBadge';
 
 export interface LedgerRowProps {
@@ -22,6 +27,8 @@ export interface LedgerRowProps {
   rowAlerts?: InvoicePriceAlertSummary;
   displayCurrency: string;
   usdRates: Record<string, number>;
+  supplierTermsMap?: Map<string, string>;
+  todayKey?: string;
   lang: Language;
   statusLabels: Record<'paid' | 'due' | 'overdue', string>;
   markPaidBtnLabel: string;
@@ -55,6 +62,8 @@ export const LedgerRow = memo(function LedgerRow({
   rowAlerts,
   displayCurrency,
   usdRates,
+  supplierTermsMap,
+  todayKey,
   lang,
   statusLabels,
   markPaidBtnLabel,
@@ -77,6 +86,65 @@ export const LedgerRow = memo(function LedgerRow({
   onDismissDuplicate,
   onRemoveDuplicate,
 }: LedgerRowProps) {
+  const isNonPayableOrPaid =
+    inv.status === 'paid' || isSettledOrNonPayable(inv);
+  const resolvedPaymentStatus = isNonPayableOrPaid
+    ? 'paid'
+    : resolveInvoicePaymentStatus(inv, {
+        supplierTermsMap,
+        dueSoonDays: 7,
+      });
+  const effectiveDueMs = !isNonPayableOrPaid
+    ? resolveEffectiveDueDateMs(inv, { supplierTermsMap })
+    : null;
+  const daysUntilDue = (() => {
+    if (effectiveDueMs === null) return null;
+    const now = new Date();
+    const todayStart = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+    ).getTime();
+    return Math.round((effectiveDueMs - todayStart) / 86_400_000);
+  })();
+  // Keep memo sensitive to midnight date rollovers via todayKey
+  void todayKey;
+
+  const unpaidBadge = (() => {
+    if (resolvedPaymentStatus === 'overdue') {
+      const overdueDays =
+        daysUntilDue !== null && daysUntilDue < 0 ? Math.abs(daysUntilDue) : null;
+      return {
+        label:
+          lang === 'zh'
+            ? overdueDays
+              ? `已逾期 ${overdueDays}天`
+              : statusLabels.overdue
+            : overdueDays
+              ? `Overdue ${overdueDays}d`
+              : statusLabels.overdue,
+        className: 'border-rose-200 bg-rose-50 text-rose-700',
+      };
+    }
+    if (resolvedPaymentStatus === 'due_today') {
+      return {
+        label: lang === 'zh' ? '今日到期' : 'Due Today',
+        className: 'border-orange-300 bg-orange-50 text-orange-800',
+      };
+    }
+    if (resolvedPaymentStatus === 'due_soon') {
+      const d = daysUntilDue !== null && daysUntilDue > 0 ? daysUntilDue : 1;
+      return {
+        label: lang === 'zh' ? `${d}天后到期` : `Due in ${d}d`,
+        className: 'border-amber-300 bg-amber-50 text-amber-800',
+      };
+    }
+    return {
+      label: statusLabels.due,
+      className: 'border-amber-200 bg-amber-50/70 text-amber-700',
+    };
+  })();
+
   return (
     <Fragment>
       <tr
@@ -238,7 +306,9 @@ export const LedgerRow = memo(function LedgerRow({
         </td>
         <td className="py-2.5 px-1.5 xl:px-2 text-left">
           <div className="flex items-center gap-1.5">
-            {inv.status === 'paid' ? (
+            {isNonPayableOrPaid ||
+            resolvedPaymentStatus === 'paid' ||
+            resolvedPaymentStatus === 'settled' ? (
               <button
                 type="button"
                 onClick={(e) => {
@@ -248,18 +318,14 @@ export const LedgerRow = memo(function LedgerRow({
                 title="Click to update payment status or Payment Ref#"
                 className="inline-flex min-w-[58px] items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-center text-[10px] font-bold text-emerald-700 transition-colors hover:border-emerald-300 hover:bg-emerald-100 cursor-pointer"
               >
-                {statusLabels[inv.status]}
+                {statusLabels.paid}
               </button>
             ) : (
               <>
                 <span
-                  className={`inline-flex min-w-[58px] items-center justify-center rounded-full border px-2 py-0.5 text-center text-[10px] font-bold ${
-                    inv.status === 'due'
-                      ? 'border-amber-200 bg-amber-50 text-amber-700'
-                      : 'border-rose-200 bg-rose-50 text-rose-700'
-                  }`}
+                  className={`inline-flex min-w-[66px] items-center justify-center whitespace-nowrap rounded-full border px-2 py-0.5 text-center text-[10px] font-bold ${unpaidBadge.className}`}
                 >
-                  {statusLabels[inv.status]}
+                  {unpaidBadge.label}
                 </span>
                 <button
                   type="button"

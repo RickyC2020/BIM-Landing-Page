@@ -42,6 +42,8 @@ import {
 } from '../services/portalService';
 import {
   formatTodayLocalISO,
+  getSavedSupplierAccountNumber,
+  matchSupplierProfileByName,
   parseInvoiceDateToISO,
   reconcileDualQuantityColumn,
   resolveCasePackUnitSync,
@@ -98,6 +100,8 @@ interface BatchQueueItem {
   errorMsg: string | null;
   scanConsumed: boolean;
   supplier: string;
+  accountNumber: string;
+  accountNumberEdited?: boolean;
   invoiceNumber: string;
   date: string;
   creditTerms: string;
@@ -205,6 +209,8 @@ function createEmptyQueueItem(file: File, defaultCurrency: string, idx: number):
     errorMsg: null,
     scanConsumed: false,
     supplier: '',
+    accountNumber: '',
+    accountNumberEdited: false,
     invoiceNumber: '',
     date: new Date().toISOString().slice(0, 10),
     creditTerms: 'COD',
@@ -533,6 +539,15 @@ export function BatchUploadModal({
                   scanConsumed: true,
                   errorMsg: null,
                   supplier: extracted.companyName || '',
+                  accountNumber:
+                    String(extracted.accountNumber || '').trim() ||
+                    getSavedSupplierAccountNumber(
+                      matchSupplierProfileByName(
+                        extracted.companyName || '',
+                        existingSuppliers,
+                      ),
+                    ),
+                  accountNumberEdited: false,
                   invoiceNumber: extracted.invoiceNumber || '',
                   date: nextDate,
                   creditTerms: parsedTerms.selectedTerm,
@@ -1069,6 +1084,9 @@ export function BatchUploadModal({
           ownerUid,
           {
             supplier: cleanSupplier,
+            ...(item.accountNumber.trim()
+              ? { accountNumber: item.accountNumber.trim() }
+              : {}),
             invoiceNumber: cleanInvoiceNo,
             date: cleanDate,
             dueDate: computedDueDate,
@@ -1834,14 +1852,33 @@ export function BatchUploadModal({
                       value={selectedItem.supplier}
                       disabled={selectedItem.status === 'saved'}
                       onChange={(nextVal) => {
-                        updateSelectedItem((it) => ({
-                          ...it,
-                          supplier: nextVal,
-                          clearedValidationFields: withCleared(
-                            it,
-                            'merchant_details/merchant_name',
-                          ),
-                        }));
+                        updateSelectedItem((it) => {
+                          const shouldAutoFillAcct =
+                            !it.accountNumberEdited && !it.accountNumber.trim();
+                          const matchedAcct = shouldAutoFillAcct
+                            ? getSavedSupplierAccountNumber(
+                                matchSupplierProfileByName(nextVal, existingSuppliers),
+                              )
+                            : '';
+                          return {
+                            ...it,
+                            supplier: nextVal,
+                            ...(matchedAcct ? { accountNumber: matchedAcct } : {}),
+                            clearedValidationFields: withCleared(
+                              it,
+                              'merchant_details/merchant_name',
+                            ),
+                          };
+                        });
+                      }}
+                      onSelect={(selectedName) => {
+                        updateSelectedItem((it) => {
+                          if (it.accountNumberEdited || it.accountNumber.trim()) return it;
+                          const matchedAcct = getSavedSupplierAccountNumber(
+                            matchSupplierProfileByName(selectedName, existingSuppliers),
+                          );
+                          return matchedAcct ? { ...it, accountNumber: matchedAcct } : it;
+                        });
                       }}
                       suppliers={savedSupplierPool}
                       lang={lang}
@@ -1858,6 +1895,38 @@ export function BatchUploadModal({
                     {batchReasonByField.get('merchant_details/merchant_name') && (
                       <p className="mt-1 text-[11px] font-medium text-amber-800">
                         {batchReasonByField.get('merchant_details/merchant_name')}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#475569]">
+                      {lang === 'zh' ? '账户号（可选）' : 'Account # (Optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      disabled={selectedItem.status === 'saved'}
+                      value={selectedItem.accountNumber}
+                      onChange={(e) =>
+                        updateSelectedItem((it) => ({
+                          ...it,
+                          accountNumber: e.target.value,
+                          accountNumberEdited: true,
+                          clearedValidationFields: withCleared(
+                            it,
+                            'customer_details/customer_number',
+                          ),
+                        }))
+                      }
+                      placeholder={lang === 'zh' ? '可选' : 'Optional'}
+                      className={`mt-1 w-full rounded-xl border px-3 py-2 font-mono text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:outline-none disabled:bg-slate-50 ${
+                        batchReasonByField.has('customer_details/customer_number')
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    {batchReasonByField.get('customer_details/customer_number') && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        {batchReasonByField.get('customer_details/customer_number')}
                       </p>
                     )}
                   </div>
