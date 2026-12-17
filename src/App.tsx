@@ -1169,6 +1169,7 @@ export function App() {
                       lang={lang}
                       activeStageIndex={heroSketchStage}
                       onSelectStage={setHeroSketchStage}
+                      scrollTrackRef={heroTrackRef}
                     />
                   </div>
                 </div>
