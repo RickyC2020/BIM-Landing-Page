@@ -4211,7 +4211,6 @@ export function AdminDashboard({
                             onOpenEdit={openInvoiceEditModal}
                             onOpenStatus={openStatusModal}
                             onOpenConfirmPaid={openConfirmPaidModal}
-                            onRequestDelete={setDeletingInvoice}
                             onToggleExpand={toggleExpandInvoice}
                             onDismissAlert={handleDismissInvoiceAlert}
                             onDismissDuplicate={handleDismissDuplicate}

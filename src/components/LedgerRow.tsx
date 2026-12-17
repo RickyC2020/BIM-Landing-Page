@@ -46,7 +46,6 @@ export interface LedgerRowProps {
   onOpenEdit: (inv: InvoiceRecord) => void;
   onOpenStatus: (inv: InvoiceRecord) => void;
   onOpenConfirmPaid: (inv: InvoiceRecord) => void;
-  onRequestDelete: (inv: InvoiceRecord) => void;
   onToggleExpand: (id: string) => void;
   onDismissAlert: (inv: InvoiceRecord, alertType: 'priceHike' | 'priceCheck') => void;
   onDismissDuplicate: (inv: InvoiceRecord) => void;
@@ -83,7 +82,6 @@ export const LedgerRow = memo(function LedgerRow({
   onOpenEdit,
   onOpenStatus,
   onOpenConfirmPaid,
-  onRequestDelete,
   onToggleExpand,
   onDismissAlert,
   onDismissDuplicate,
@@ -387,32 +385,18 @@ export const LedgerRow = memo(function LedgerRow({
           })}
         </td>
         <td className="py-2.5 px-1.5 text-left whitespace-nowrap">
-          <div className="inline-flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenEdit(inv);
-              }}
-              aria-label={editBtnLabel}
-              title={editBtnLabel}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] transition-colors hover:border-[#0F172A] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
-            >
-              <Pencil className="h-3.5 w-3.5 shrink-0" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onRequestDelete(inv);
-              }}
-              aria-label={lang === 'zh' ? '删除发票' : 'Delete invoice'}
-              title={lang === 'zh' ? '删除发票' : 'Delete invoice'}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#64748B] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5 shrink-0" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenEdit(inv);
+            }}
+            aria-label={editBtnLabel}
+            title={editBtnLabel}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] transition-colors hover:border-[#0F172A] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
+          >
+            <Pencil className="h-3.5 w-3.5 shrink-0" />
+          </button>
         </td>
         <td className="py-2.5 px-1.5 text-left whitespace-nowrap">
           <button
