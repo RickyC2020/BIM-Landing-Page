@@ -44,6 +44,7 @@ import {
   type SupplierProfileRecord,
 } from '../services/portalService';
 import {
+  formatExtractionValidationReasonMessage,
   formatTodayLocalISO,
   parseInvoiceDateToISO,
   reconcileDualQuantityColumn,
@@ -274,13 +275,14 @@ export function InvoiceUploadModal({
 
   const validationReasonByField = useMemo(() => {
     const map = new Map<string, string>();
+    const uiLang = lang === 'zh' ? 'zh' : 'en';
     for (const r of liveValidation.reasons) {
       if (r.field && !map.has(r.field)) {
-        map.set(r.field, r.message);
+        map.set(r.field, formatExtractionValidationReasonMessage(r, uiLang));
       }
     }
     return map;
-  }, [liveValidation]);
+  }, [liveValidation, lang]);
 
   const savedSupplierPool = useMemo(
     () => [
@@ -1664,7 +1666,14 @@ export function InvoiceUploadModal({
                           })()}
                           {lineFlagReasons.length > 0 && (
                             <p className="col-span-12 text-[11px] font-medium text-amber-800 sm:col-span-6">
-                              {lineFlagReasons.map((r) => r.message).join(' • ')}
+                              {lineFlagReasons
+                                .map((r) =>
+                                  formatExtractionValidationReasonMessage(
+                                    r,
+                                    lang === 'zh' ? 'zh' : 'en',
+                                  ),
+                                )
+                                .join(' • ')}
                             </p>
                           )}
                         </div>

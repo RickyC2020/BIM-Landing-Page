@@ -73,6 +73,7 @@ export {
   KNOWN_SUPPLIER_SIGNATURES,
   extractHeaderInvoiceDateFromText,
   extractPackMultipliersFromDescription,
+  formatExtractionValidationReasonMessage,
   formatTodayLocalISO,
   isPromotionalText,
   isTaxInclusiveLineMathValid,

@@ -9,6 +9,7 @@ import {
   type InvoiceRecord,
 } from '../services/portalService';
 import type { InvoicePriceAlertSummary } from '../utils/priceCheck';
+import { formatExtractionValidationReasonMessage } from '@bim/ledger-core';
 import { CheckPriceBadge } from './CheckPriceBadge';
 
 export interface LedgerRowProps {
@@ -104,7 +105,12 @@ export const LedgerRow = memo(function LedgerRow({
               <span
                 title={
                   inv.extractionValidation.reasons
-                    ?.map((r) => r.message)
+                    ?.map((r) =>
+                      formatExtractionValidationReasonMessage(
+                        r,
+                        lang === 'zh' ? 'zh' : 'en',
+                      ),
+                    )
                     .join(' • ') ||
                   (lang === 'zh' ? '需要核对提取数据' : 'Needs Review')
                 }

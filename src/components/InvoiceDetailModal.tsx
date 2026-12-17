@@ -28,6 +28,7 @@ import {
 } from '../utils/priceCheck';
 import { CheckPriceBadge } from './CheckPriceBadge';
 import { buildStandaloneScanViewerUrl } from './StandaloneImageViewer';
+import { formatExtractionValidationReasonMessage } from '@bim/ledger-core';
 
 interface InvoiceDetailModalProps {
   invoice: InvoiceRecord | null;
@@ -648,14 +649,17 @@ export function InvoiceDetailModal({
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-bold text-amber-900">
                         {lang === 'zh'
-                          ? '待核对 — 检测到以下 OCR 置信度或金额异常'
-                          : 'Needs Review — Verify flagged extraction fields'}
+                          ? '待核对 — 请核对以下标出的字段'
+                          : 'Needs Review — Verify flagged fields'}
                       </p>
                       {invoice.extractionValidation.reasons.length > 0 && (
                         <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11.5px] text-amber-900/90">
                           {invoice.extractionValidation.reasons.map((reason, rIdx) => (
                             <li key={`${reason.code}-${reason.field || rIdx}`}>
-                              {reason.message}
+                              {formatExtractionValidationReasonMessage(
+                                reason,
+                                lang === 'zh' ? 'zh' : 'en',
+                              )}
                             </li>
                           ))}
                         </ul>

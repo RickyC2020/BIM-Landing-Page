@@ -3750,6 +3750,79 @@ const CONFIDENCE_FIELD_LABELS: Readonly<Record<string, string>> = {
   'line_item/unit_price': 'Unit Price',
 };
 
+const CONFIDENCE_FIELD_LABELS_ZH: Readonly<Record<string, string>> = {
+  'delivery_details/payment_due_on': '到期日',
+  'totals/total_gct': '税额',
+  'invoice_details/invoice_number': '发票号',
+  'invoice_details/terms': '账期条件',
+  'customer_details/customer_number': '客户账号',
+  'invoice_details/invoice_date': '发票日期',
+  'merchant_details/merchant_name': '供应商名称',
+  'totals/invoice_total': '发票总额',
+  'totals/subtotal': '小计',
+  'line_item/uom': '单位',
+  'line_item/total_amount': '行小计',
+  'line_item/quantity': '数量',
+  'line_item/code': '商品编号',
+  'line_item/description': '商品名称',
+  'line_item/unit_price': '单价',
+};
+
+function buildUserFriendlyLowConfidenceMessage(
+  fieldKey: string,
+  lang: 'en' | 'zh' = 'en',
+  lineIndex?: number,
+): string {
+  const cleanField = String(fieldKey || '').trim();
+  const lineFieldMatch = /^line_item\[(\d+)\]\.(.+)$/.exec(cleanField);
+  const resolvedLineIdx =
+    typeof lineIndex === 'number' && Number.isInteger(lineIndex) && lineIndex >= 0
+      ? lineIndex
+      : lineFieldMatch
+        ? Number(lineFieldMatch[1])
+        : undefined;
+  const lookupKey = lineFieldMatch ? `line_item/${lineFieldMatch[2]}` : cleanField;
+
+  if (lang === 'zh') {
+    const labelZh =
+      CONFIDENCE_FIELD_LABELS_ZH[lookupKey] ||
+      CONFIDENCE_FIELD_LABELS[lookupKey] ||
+      (lineFieldMatch ? lineFieldMatch[2] : cleanField) ||
+      '该字段';
+    if (resolvedLineIdx !== undefined) {
+      return `第 ${resolvedLineIdx + 1} 行：请核对${labelZh} — 字迹可能较浅或不清`;
+    }
+    return `请核对${labelZh} — 字迹可能较浅或不清`;
+  }
+
+  const labelEn =
+    CONFIDENCE_FIELD_LABELS[lookupKey] ||
+    (lineFieldMatch ? lineFieldMatch[2] : cleanField) ||
+    'field';
+  if (resolvedLineIdx !== undefined) {
+    return `Line #${resolvedLineIdx + 1}: Check ${labelEn} — print may be faint or unclear`;
+  }
+  if (lookupKey === 'invoice_details/invoice_number') {
+    return 'Check Invoice # — digits may be faint or unclear';
+  }
+  return `Check ${labelEn} — print may be faint or unclear`;
+}
+
+export function formatExtractionValidationReasonMessage(
+  reason: Pick<ExtractionValidationReason, 'code' | 'field' | 'lineIndex' | 'message'> | null | undefined,
+  lang: 'en' | 'zh' = 'en',
+): string {
+  if (!reason) return '';
+  if (reason.code === 'LOW_CONFIDENCE' && reason.field) {
+    return buildUserFriendlyLowConfidenceMessage(
+      reason.field,
+      lang,
+      reason.lineIndex,
+    );
+  }
+  return String(reason.message || '');
+}
+
 function sanitizeValidationReason(
   raw: Partial<ExtractionValidationReason> | null | undefined,
 ): ExtractionValidationReason | null {
@@ -4044,14 +4117,12 @@ export function validateInvoiceExtraction(
       const threshold = thresholds[fieldKey];
       if (typeof threshold !== 'number' || threshold <= 0) continue;
       if (rawConf < threshold) {
-        const pct = Math.round(rawConf * 100);
-        const label = CONFIDENCE_FIELD_LABELS[fieldKey] || fieldKey;
         reasons.push({
           code: 'LOW_CONFIDENCE',
           field: fieldKey,
           confidence: Number(rawConf.toFixed(4)),
           threshold,
-          message: `Low OCR confidence (${pct}%) — verify ${label}`,
+          message: buildUserFriendlyLowConfidenceMessage(fieldKey, 'en'),
         });
         flaggedSet.add(fieldKey);
       }
@@ -4090,15 +4161,13 @@ export function validateInvoiceExtraction(
       const threshold = thresholds[thresholdKey];
       if (typeof threshold !== 'number' || threshold <= 0) continue;
       if (rawConf < threshold) {
-        const pct = Math.round(rawConf * 100);
-        const label = CONFIDENCE_FIELD_LABELS[thresholdKey] || cleanSub;
         reasons.push({
           code: 'LOW_CONFIDENCE',
           field: fieldId,
           lineIndex: idx,
           confidence: Number(rawConf.toFixed(4)),
           threshold,
-          message: `Line #${idx + 1} ${label}: Low OCR confidence (${pct}%)`,
+          message: buildUserFriendlyLowConfidenceMessage(fieldId, 'en', idx),
         });
         flaggedSet.add(fieldId);
       }
