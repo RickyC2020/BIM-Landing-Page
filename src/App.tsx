@@ -1092,7 +1092,7 @@ export function App() {
                     </div>
                   </div>
 
-                  {/* Right Frameless Hero Workflow Video */}
+                  {/* Right Frameless Looping Hero Workflow Video */}
                   <div className="lg:col-span-7">
                     <HeroSketchShowcase lang={lang} />
                   </div>

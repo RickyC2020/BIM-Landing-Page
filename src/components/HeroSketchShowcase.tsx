@@ -59,7 +59,7 @@ export function HeroSketchShowcase({ lang }: HeroSketchShowcaseProps) {
   return (
     <video
       ref={videoRef}
-      src="/videos/hero-workflow.mp4"
+      src="/videos/hero-workflow-2.mp4"
       poster="/videos/hero-poster.webp"
       muted
       playsInline
