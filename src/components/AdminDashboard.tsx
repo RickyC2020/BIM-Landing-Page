@@ -3249,13 +3249,108 @@ export function AdminDashboard({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const statusLabel =
+                          statusFilter === 'priceHike'
+                            ? lang === 'zh'
+                              ? '涨价提醒'
+                              : 'Price Hikes'
+                            : statusFilter === 'priceCheck'
+                              ? lang === 'zh'
+                                ? '核对单价'
+                                : 'Check Price'
+                              : statusFilter === 'due_soon'
+                                ? lang === 'zh'
+                                  ? '即将到期'
+                                  : 'Due Soon'
+                                : statusFilter === 'due_today'
+                                  ? lang === 'zh'
+                                    ? '今日到期'
+                                    : 'Due Today'
+                                  : statusFilter === 'overdue'
+                                    ? c.filters[1]
+                                    : statusFilter === 'due'
+                                      ? c.filters[2]
+                                      : statusFilter === 'paid'
+                                        ? c.filters[3]
+                                        : c.filters[0];
+                        const sortLabel =
+                          sortField === 'supplier'
+                            ? `${lang === 'zh' ? '供应商' : 'Supplier'} (${sortDirection === 'asc' ? 'A–Z' : 'Z–A'})`
+                            : sortField === 'dateAdded'
+                              ? `${c.colDateAdded} (${sortDirection === 'desc' ? (lang === 'zh' ? '最新' : 'Newest') : (lang === 'zh' ? '最早' : 'Oldest')})`
+                              : `${c.colDate} (${sortDirection === 'desc' ? (lang === 'zh' ? '最新' : 'Newest') : (lang === 'zh' ? '最早' : 'Oldest')})`;
+                        const filterSummaryParts: string[] = [];
+                        if (debouncedSearchQuery.trim()) {
+                          filterSummaryParts.push(
+                            `${lang === 'zh' ? '搜索' : 'Search'}: ${debouncedSearchQuery.trim()}`,
+                          );
+                        }
+                        if (advancedFilters.accountNumber.trim()) {
+                          filterSummaryParts.push(
+                            `${lang === 'zh' ? '账号' : 'Account #'}: ${advancedFilters.accountNumber.trim()}`,
+                          );
+                        }
+                        if (advancedFilters.itemKeyword.trim()) {
+                          filterSummaryParts.push(
+                            `${lang === 'zh' ? '商品/SKU' : 'Item/SKU'}: ${advancedFilters.itemKeyword.trim()}`,
+                          );
+                        }
+                        if (
+                          advancedFilters.minAmount.trim() ||
+                          advancedFilters.maxAmount.trim()
+                        ) {
+                          filterSummaryParts.push(
+                            `${lang === 'zh' ? '金额' : 'Total'}: ${advancedFilters.minAmount.trim() || '0'}–${advancedFilters.maxAmount.trim() || '∞'}`,
+                          );
+                        }
+                        if (
+                          advancedFilters.dateFrom.trim() ||
+                          advancedFilters.dateTo.trim()
+                        ) {
+                          filterSummaryParts.push(
+                            `${lang === 'zh' ? '日期' : 'Date'}: ${advancedFilters.dateFrom.trim() || '…'}–${advancedFilters.dateTo.trim() || '…'}`,
+                          );
+                        }
+                        if (advancedFilters.hasAlert) {
+                          filterSummaryParts.push(
+                            lang === 'zh' ? '提醒/待复核' : 'Alerts/Review',
+                          );
+                        }
                         downloadPdfStatement(
                           filteredInvoices,
                           settingsForm.businessName,
                           settingsForm.currency,
-                        )
-                      }
+                          {
+                            lang,
+                            statusFilterLabel: statusLabel,
+                            sortLabel,
+                            activeFiltersSummary: filterSummaryParts.join(' · '),
+                            supplierTermsMap: supplierTermsByKey,
+                            convertAmount: (amt, srcCurr) =>
+                              convertCurrency(
+                                amt,
+                                srcCurr || settingsForm.currency,
+                                settingsForm.currency,
+                                usdRates,
+                              ),
+                            formatAmount: (amt, srcCurr) => {
+                              const converted = convertCurrency(
+                                amt,
+                                srcCurr || settingsForm.currency,
+                                settingsForm.currency,
+                                usdRates,
+                              );
+                              return `${settingsForm.currency} ${converted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                            },
+                            resolveScannedBy: (inv) =>
+                              resolveInvoiceScannedByDisplay(
+                                inv,
+                                staffCodeLabels,
+                              ),
+                          },
+                        );
+                      }}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-2 text-xs font-bold text-[#3B6E9C] transition hover:bg-[#3B6E9C] hover:text-white cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />
