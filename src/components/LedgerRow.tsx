@@ -23,6 +23,7 @@ export interface LedgerRowProps {
   isToggling: boolean;
   isDuplicate: boolean;
   isHighlighted?: boolean;
+  isSelected?: boolean;
   isRemovingDup: boolean;
   rowAlerts?: InvoicePriceAlertSummary;
   displayCurrency: string;
@@ -50,6 +51,7 @@ export interface LedgerRowProps {
   onDismissAlert: (inv: InvoiceRecord, alertType: 'priceHike' | 'priceCheck') => void;
   onDismissDuplicate: (inv: InvoiceRecord) => void;
   onRemoveDuplicate: (inv: InvoiceRecord) => void;
+  onToggleSelect?: (id: string) => void;
 }
 
 export const LedgerRow = memo(function LedgerRow({
@@ -58,6 +60,7 @@ export const LedgerRow = memo(function LedgerRow({
   isToggling,
   isDuplicate,
   isHighlighted = false,
+  isSelected = false,
   isRemovingDup,
   rowAlerts,
   displayCurrency,
@@ -85,6 +88,7 @@ export const LedgerRow = memo(function LedgerRow({
   onDismissAlert,
   onDismissDuplicate,
   onRemoveDuplicate,
+  onToggleSelect,
 }: LedgerRowProps) {
   const isNonPayableOrPaid =
     inv.status === 'paid' || isSettledOrNonPayable(inv);
@@ -153,11 +157,29 @@ export const LedgerRow = memo(function LedgerRow({
         className={`cursor-pointer transition-colors duration-300 ${
           isHighlighted
             ? 'bg-amber-100/90 ring-2 ring-inset ring-amber-500'
-            : isDuplicate
-              ? 'bg-amber-50/60 hover:bg-amber-50'
-              : 'hover:bg-[#F8FAFC]'
+            : isSelected
+              ? 'bg-sky-50/90 hover:bg-sky-50'
+              : isDuplicate
+                ? 'bg-amber-50/60 hover:bg-amber-50'
+                : 'hover:bg-[#F8FAFC]'
         }`}
       >
+        <td
+          className="w-9 py-2.5 pl-3 pr-1 align-middle"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <input
+            type="checkbox"
+            checked={isSelected}
+            onChange={() => onToggleSelect?.(inv.id)}
+            aria-label={
+              lang === 'zh'
+                ? `${isSelected ? '取消选择' : '选择'} ${inv.supplier}`
+                : `${isSelected ? 'Deselect' : 'Select'} ${inv.supplier}`
+            }
+            className="h-3.5 w-3.5 rounded border-slate-300 text-[#3B6E9C] focus:ring-[#3B6E9C] cursor-pointer"
+          />
+        </td>
         <td className="py-2.5 pl-2 pr-1.5 xl:pl-3 xl:pr-2 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
           {formatDisplayDate(inv.date)}
         </td>
@@ -432,7 +454,7 @@ export const LedgerRow = memo(function LedgerRow({
 
       {isExpanded && (
         <tr className="bg-[#F8FAFC]/80">
-          <td colSpan={10} className="px-4 py-3">
+          <td colSpan={11} className="px-4 py-3">
             {inv.items.length === 0 ? (
               <p className="py-2 text-center text-xs text-[#64748B]">
                 {noLineItemsLabel}

@@ -2139,10 +2139,51 @@ export function BatchUploadModal({
                           <button
                             type="button"
                             onClick={() =>
-                              updateSelectedItem((it) => ({
-                                ...it,
-                                items: it.items.filter((_, i) => i !== lineIdx),
-                              }))
+                              updateSelectedItem((it) => {
+                                const nextItems = it.items.filter((_, i) => i !== lineIdx);
+                                if (nextItems.length === 0) {
+                                  return {
+                                    ...it,
+                                    items: nextItems,
+                                    grossTotal: 0,
+                                    total: '0.00',
+                                  };
+                                }
+                                const itemsSubtotal = nextItems.reduce(
+                                  (sum, li) => sum + (Number(li.totalPrice) || 0),
+                                  0,
+                                );
+                                const hasInclusiveLines = nextItems.some(
+                                  (li) => li.taxMode === 'tax_inclusive',
+                                );
+                                const hasExclusiveLines = nextItems.some(
+                                  (li) => li.taxMode === 'tax_exclusive',
+                                );
+                                const isTaxAlreadyEmbedded =
+                                  it.invoiceTaxMode === 'tax_inclusive' ||
+                                  it.invoiceTaxMode === 'mixed' ||
+                                  (hasInclusiveLines && !hasExclusiveLines);
+                                const parsedTax = isTaxAlreadyEmbedded
+                                  ? 0
+                                  : Number(it.taxAmount) || 0;
+                                const cleanReturns = Math.abs(Number(it.returnsTotal) || 0);
+                                const nextGross = Math.max(
+                                  0,
+                                  Number(
+                                    (itemsSubtotal - cleanReturns + parsedTax).toFixed(2),
+                                  ),
+                                );
+                                const parsedCredit = Math.max(
+                                  0,
+                                  Number(it.creditNoteAmount) || 0,
+                                );
+                                return {
+                                  ...it,
+                                  items: nextItems,
+                                  grossTotal: nextGross,
+                                  total: Math.max(0, nextGross - parsedCredit).toFixed(2),
+                                };
+                              })
                             }
                             className="col-span-1 flex justify-center text-[#94A3B8] hover:text-rose-600 cursor-pointer"
                           >

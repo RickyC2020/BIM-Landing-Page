@@ -535,6 +535,10 @@ export function AdminDashboard({
   const [savingStatusModal, setSavingStatusModal] = useState(false);
   const [deletingInvoice, setDeletingInvoice] = useState<InvoiceRecord | null>(null);
   const [deletingInvoiceSaving, setDeletingInvoiceSaving] = useState(false);
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadBatchFiles, setUploadBatchFiles] = useState<File[]>([]);
@@ -1738,6 +1742,12 @@ export function AdminDashboard({
       delete next[targetId];
       return next;
     });
+    setSelectedInvoiceIds((prev) => {
+      if (!prev.has(targetId)) return prev;
+      const next = new Set(prev);
+      next.delete(targetId);
+      return next;
+    });
     try {
       await deleteInvoiceRecord(targetId, user.uid, targetDocPaths);
       void recalculateStoreStats(user.uid)
@@ -1874,6 +1884,12 @@ export function AdminDashboard({
         if (!prev[targetId]) return prev;
         const next = { ...prev };
         delete next[targetId];
+        return next;
+      });
+      setSelectedInvoiceIds((prev) => {
+        if (!prev.has(targetId)) return prev;
+        const next = new Set(prev);
+        next.delete(targetId);
         return next;
       });
       try {
@@ -2220,12 +2236,181 @@ export function AdminDashboard({
     setInvoiceModalMode('edit');
     setSelectedInvoice(null);
     setShowAdvancedSearchPopover(false);
+    setBulkDeleteModalOpen(false);
+    setSelectedInvoiceIds(new Set());
     setSearchQuery('');
     setDebouncedSearchQuery('');
     clearAdvancedFilters();
     setStatusFilter('all');
     setPendingHighlight({ id: cleanId, nonce: Date.now() });
   }, [clearAdvancedFilters]);
+
+  const toggleSelectInvoice = useCallback((id: string) => {
+    if (deletingInProgressRef.current) return;
+    setSelectedInvoiceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearSelectedInvoices = useCallback(() => {
+    if (deletingInProgressRef.current) return;
+    setSelectedInvoiceIds(new Set());
+  }, []);
+
+  const displayedSelectedCount = useMemo(() => {
+    if (selectedInvoiceIds.size === 0 || displayedInvoices.length === 0) return 0;
+    let count = 0;
+    for (let i = 0; i < displayedInvoices.length; i += 1) {
+      if (selectedInvoiceIds.has(displayedInvoices[i].id)) count += 1;
+    }
+    return count;
+  }, [displayedInvoices, selectedInvoiceIds]);
+
+  const allDisplayedSelected =
+    displayedInvoices.length > 0 &&
+    displayedSelectedCount === displayedInvoices.length;
+  const someDisplayedSelected =
+    displayedSelectedCount > 0 && !allDisplayedSelected;
+
+  useEffect(() => {
+    if (selectAllCheckboxRef.current) {
+      selectAllCheckboxRef.current.indeterminate = someDisplayedSelected;
+    }
+  }, [someDisplayedSelected]);
+
+  const toggleSelectDisplayedInvoices = useCallback(() => {
+    if (deletingInProgressRef.current) return;
+    setSelectedInvoiceIds((prev) => {
+      const next = new Set(prev);
+      if (allDisplayedSelected) {
+        displayedInvoices.forEach((inv) => next.delete(inv.id));
+      } else {
+        displayedInvoices.forEach((inv) => next.add(inv.id));
+      }
+      return next;
+    });
+  }, [allDisplayedSelected, displayedInvoices]);
+
+  const selectAllFilteredInvoices = useCallback(() => {
+    if (deletingInProgressRef.current) return;
+    setSelectedInvoiceIds(new Set(filteredInvoices.map((inv) => inv.id)));
+  }, [filteredInvoices]);
+
+  const selectedInvoicesForBulkDelete = useMemo(() => {
+    if (selectedInvoiceIds.size === 0) return [];
+    const byId = new Map<string, InvoiceRecord>();
+    const pools = [allInvoicesForAlerts, resolvedInvoices, data?.invoices ?? []];
+    for (const pool of pools) {
+      for (const inv of pool) {
+        if (selectedInvoiceIds.has(inv.id) && !byId.has(inv.id)) {
+          byId.set(inv.id, inv);
+        }
+      }
+    }
+    return Array.from(byId.values());
+  }, [selectedInvoiceIds, allInvoicesForAlerts, resolvedInvoices, data?.invoices]);
+
+  const handleConfirmBulkDelete = useCallback(async () => {
+    if (
+      bulkDeleting ||
+      deletingInProgressRef.current ||
+      selectedInvoicesForBulkDelete.length === 0
+    ) {
+      return;
+    }
+    const targets = selectedInvoicesForBulkDelete;
+    deletingInProgressRef.current = true;
+    setBulkDeleting(true);
+    setLedgerError(null);
+
+    const succeededIds = new Set<string>();
+    const failedIds = new Set<string>();
+
+    try {
+      const CONCURRENCY = 3;
+      for (let i = 0; i < targets.length; i += CONCURRENCY) {
+        const chunk = targets.slice(i, i + CONCURRENCY);
+        const results = await Promise.allSettled(
+          chunk.map((inv) => deleteInvoiceRecord(inv.id, user.uid, inv._docPaths)),
+        );
+        results.forEach((res, idx) => {
+          const targetInv = chunk[idx];
+          if (res.status === 'fulfilled') {
+            succeededIds.add(targetInv.id);
+          } else {
+            failedIds.add(targetInv.id);
+          }
+        });
+      }
+
+      if (succeededIds.size > 0) {
+        if (liveInvoicesRef.current) {
+          liveInvoicesRef.current = liveInvoicesRef.current.filter(
+            (item) => !succeededIds.has(item.id),
+          );
+        }
+        if (olderInvoicesRef.current.length > 0) {
+          olderInvoicesRef.current = olderInvoicesRef.current.filter(
+            (item) => !succeededIds.has(item.id),
+          );
+        }
+        setOlderInvoices((prev) => prev.filter((item) => !succeededIds.has(item.id)));
+        setAllAlertInvoices((prev) => prev.filter((item) => !succeededIds.has(item.id)));
+        setOpenUnpaidInvoices((prev) => prev.filter((item) => !succeededIds.has(item.id)));
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                invoices: prev.invoices.filter((item) => !succeededIds.has(item.id)),
+              }
+            : prev,
+        );
+        setSelectedInvoice((prev) => (prev && succeededIds.has(prev.id) ? null : prev));
+        setEditingInvoice((prev) => (prev && succeededIds.has(prev.id) ? null : prev));
+        setExpandedInvoiceIds((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          succeededIds.forEach((id) => {
+            if (next[id]) {
+              delete next[id];
+              changed = true;
+            }
+          });
+          return changed ? next : prev;
+        });
+
+        void recalculateStoreStats(user.uid)
+          .then((updated) => {
+            if (!isPortalSigningOut()) setStoreStats(updated);
+          })
+          .catch(() => {});
+      }
+
+      if (failedIds.size > 0) {
+        setSelectedInvoiceIds(new Set(failedIds));
+        setLedgerError(
+          lang === 'zh'
+            ? `已删除 ${succeededIds.size}/${targets.length} 张发票，另有 ${failedIds.size} 张删除失败，请稍后重试。`
+            : `Deleted ${succeededIds.size} of ${targets.length} invoices; ${failedIds.size} failed. Please try again.`,
+        );
+      } else {
+        setSelectedInvoiceIds(new Set());
+      }
+      setBulkDeleteModalOpen(false);
+    } catch {
+      setLedgerError(l.statusUpdateError);
+      setBulkDeleteModalOpen(false);
+    } finally {
+      deletingInProgressRef.current = false;
+      setBulkDeleting(false);
+    }
+  }, [bulkDeleting, selectedInvoicesForBulkDelete, user.uid, lang, l.statusUpdateError]);
 
   useEffect(() => {
     if (!pendingHighlight) return;
@@ -3727,6 +3912,54 @@ export function AdminDashboard({
                   </div>
                 </div>
 
+                {/* Multi-Select Bulk Action Bar */}
+                {selectedInvoiceIds.size > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-xs font-extrabold text-[#0F172A] tabular-nums">
+                        {lang === 'zh'
+                          ? `已选择 ${selectedInvoiceIds.size} 条记录`
+                          : `${selectedInvoiceIds.size} selected`}
+                      </span>
+                      {filteredInvoices.length > selectedInvoiceIds.size && (
+                        <button
+                          type="button"
+                          onClick={selectAllFilteredInvoices}
+                          disabled={bulkDeleting}
+                          className="text-xs font-bold text-[#3B6E9C] underline-offset-2 hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {lang === 'zh'
+                            ? `全选当前筛选的全部 ${filteredInvoices.length} 条`
+                            : `Select all ${filteredInvoices.length} filtered`}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={clearSelectedInvoices}
+                        disabled={bulkDeleting}
+                        className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-bold text-[#475569] transition hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                      >
+                        {lang === 'zh' ? '取消选择' : 'Clear'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBulkDeleteModalOpen(true)}
+                        disabled={bulkDeleting}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>
+                          {lang === 'zh'
+                            ? `删除已选 (${selectedInvoiceIds.size})`
+                            : `Delete Selected (${selectedInvoiceIds.size})`}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Invoices Table */}
                 <div className="mt-4 w-full max-w-full overflow-x-auto max-xl:overflow-y-auto max-xl:max-h-[75dvh] xl:overflow-visible xl:max-h-none">
                   {filteredInvoices.length === 0 ? (
@@ -3787,6 +4020,24 @@ export function AdminDashboard({
                     <table className="w-full min-w-[1024px] table-auto text-left text-[11.5px]">
                       <thead>
                         <tr className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
+                          <th className="sticky top-0 xl:top-[68px] z-20 w-9 bg-slate-50 border-b border-slate-200 py-2.5 pl-3 pr-1 text-left">
+                            <input
+                              ref={selectAllCheckboxRef}
+                              type="checkbox"
+                              checked={allDisplayedSelected}
+                              onChange={toggleSelectDisplayedInvoices}
+                              aria-label={
+                                lang === 'zh'
+                                  ? allDisplayedSelected
+                                    ? '取消全选当前页发票'
+                                    : '全选当前页发票'
+                                  : allDisplayedSelected
+                                    ? 'Deselect all visible invoices'
+                                    : 'Select all visible invoices'
+                              }
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-[#3B6E9C] focus:ring-[#3B6E9C] cursor-pointer"
+                            />
+                          </th>
                           <th
                             aria-sort={
                               sortField === 'date' || sortField === 'dateAdded'
@@ -3937,6 +4188,7 @@ export function AdminDashboard({
                             isToggling={Boolean(togglingPaidIds[inv.id])}
                             isDuplicate={duplicateInvoiceIds.has(inv.id)}
                             isHighlighted={highlightedInvoiceId === inv.id}
+                            isSelected={selectedInvoiceIds.has(inv.id)}
                             isRemovingDup={Boolean(removingDuplicateIds[inv.id])}
                             rowAlerts={priceAlertsByInvoiceId.get(inv.id)}
                             displayCurrency={settingsForm.currency}
@@ -3964,6 +4216,7 @@ export function AdminDashboard({
                             onDismissAlert={handleDismissInvoiceAlert}
                             onDismissDuplicate={handleDismissDuplicate}
                             onRemoveDuplicate={handleRemoveDuplicate}
+                            onToggleSelect={toggleSelectInvoice}
                           />
                         ))}
                       </tbody>
@@ -5249,6 +5502,88 @@ export function AdminDashboard({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {bulkDeleteModalOpen && selectedInvoicesForBulkDelete.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#0F172A]">
+                  {lang === 'zh'
+                    ? `删除 ${selectedInvoicesForBulkDelete.length} 条发票记录`
+                    : `Delete ${selectedInvoicesForBulkDelete.length} Invoice${
+                        selectedInvoicesForBulkDelete.length === 1 ? '' : 's'
+                      }`}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
+                  {lang === 'zh'
+                    ? `确定要永久删除选中的 ${selectedInvoicesForBulkDelete.length} 张发票吗？此操作无法撤销。`
+                    : `Are you sure you want to permanently delete ${selectedInvoicesForBulkDelete.length} selected invoice${
+                        selectedInvoicesForBulkDelete.length === 1 ? '' : 's'
+                      }? This action cannot be undone.`}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={bulkDeleting}
+                onClick={() => setBulkDeleteModalOpen(false)}
+                aria-label={lang === 'zh' ? '关闭' : 'Close'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <ul className="mt-3 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-[#334155]">
+              {selectedInvoicesForBulkDelete.slice(0, 3).map((inv) => (
+                <li key={inv.id} className="flex items-center justify-between gap-2">
+                  <span className="truncate font-semibold">{inv.supplier}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-[#64748B]">
+                    #{inv.invoiceNumber || '—'}
+                  </span>
+                </li>
+              ))}
+              {selectedInvoicesForBulkDelete.length > 3 && (
+                <li className="pt-0.5 text-[11px] font-semibold text-[#64748B]">
+                  {lang === 'zh'
+                    ? `…及其他 ${selectedInvoicesForBulkDelete.length - 3} 条发票`
+                    : `…and ${selectedInvoicesForBulkDelete.length - 3} more`}
+                </li>
+              )}
+            </ul>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={bulkDeleting}
+                onClick={() => setBulkDeleteModalOpen(false)}
+                className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#475569] transition hover:bg-[#F8FAFC] cursor-pointer"
+              >
+                {lang === 'zh' ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={bulkDeleting}
+                onClick={() => void handleConfirmBulkDelete()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+              >
+                {bulkDeleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>
+                  {bulkDeleting
+                    ? lang === 'zh'
+                      ? '删除中…'
+                      : 'Deleting…'
+                    : lang === 'zh'
+                      ? `确认删除 (${selectedInvoicesForBulkDelete.length})`
+                      : `Delete (${selectedInvoicesForBulkDelete.length})`}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

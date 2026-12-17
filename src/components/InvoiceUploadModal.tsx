@@ -703,6 +703,11 @@ export function InvoiceUploadModal({
     originalItemsRef.current = originalItemsRef.current.filter((_, i) => i !== idx);
     const next = items.filter((_, i) => i !== idx);
     setItems(next);
+    setActiveItemInputIdx((prev) => {
+      if (prev === null) return null;
+      if (prev === idx) return null;
+      return idx < prev ? prev - 1 : prev;
+    });
     recalculateTotals(next);
   };
 
