@@ -163,7 +163,7 @@ const bentoCopy = {
 } as const;
 
 export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
-  const { ref, isVisible } = useScrollReveal<HTMLDivElement>(0.15);
+  const { ref, isVisible } = useScrollReveal<HTMLDivElement>(0.08);
   const [showAnnualImpact, setShowAnnualImpact] = useState(true);
   const [showWhatsappBubble, setShowWhatsappBubble] = useState(true);
   const [billFilter, setBillFilter] = useState<BillFilter>('all');
@@ -174,13 +174,32 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
 
   const handleCardMouseMove = (e: MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty('--mouse-x', `${e.clientX - rect.left}px`);
-    e.currentTarget.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`);
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    e.currentTarget.style.setProperty('--mouse-x', `${x}px`);
+    e.currentTarget.style.setProperty('--mouse-y', `${y}px`);
     e.currentTarget.style.setProperty('--spotlight-opacity', '1');
+
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(hover: hover) and (pointer: fine)').matches &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      rect.width > 0 &&
+      rect.height > 0
+    ) {
+      const normX = x / rect.width - 0.5;
+      const normY = y / rect.height - 0.5;
+      const tiltX = Math.max(-2.5, Math.min(2.5, -normY * 5));
+      const tiltY = Math.max(-2.5, Math.min(2.5, normX * 5));
+      e.currentTarget.style.setProperty('--tilt-x', `${tiltX.toFixed(2)}deg`);
+      e.currentTarget.style.setProperty('--tilt-y', `${tiltY.toFixed(2)}deg`);
+    }
   };
 
   const handleCardMouseLeave = (e: MouseEvent<HTMLElement>) => {
     e.currentTarget.style.setProperty('--spotlight-opacity', '0');
+    e.currentTarget.style.setProperty('--tilt-x', '0deg');
+    e.currentTarget.style.setProperty('--tilt-y', '0deg');
   };
 
   const spotlightBorder = (
@@ -211,7 +230,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
           {scanItem && (
             <div
               style={{ transitionDelay: isVisible ? '0ms' : '0ms' }}
-              className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
+              className={`flex motion-safe:transition-all motion-safe:duration-[620ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-x-0 translate-y-0 scale-100 opacity-100' : '-translate-x-5 translate-y-6 scale-[0.985] opacity-0'
                 }`}
             >
               <article
@@ -267,7 +286,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
           {priceItem && (
             <div
               style={{ transitionDelay: isVisible ? '90ms' : '0ms' }}
-              className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
+              className={`flex motion-safe:transition-all motion-safe:duration-[620ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-x-0 translate-y-0 scale-100 opacity-100' : 'translate-x-5 translate-y-6 scale-[0.985] opacity-0'
                 }`}
             >
               <article
@@ -338,7 +357,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
           {billsItem && (
             <div
               style={{ transitionDelay: isVisible ? '180ms' : '0ms' }}
-              className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
+              className={`flex motion-safe:transition-all motion-safe:duration-[620ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-x-0 translate-y-0 scale-100 opacity-100' : '-translate-x-5 translate-y-6 scale-[0.985] opacity-0'
                 }`}
             >
               <article
@@ -425,7 +444,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
           {whatsappItem && (
             <div
               style={{ transitionDelay: isVisible ? '270ms' : '0ms' }}
-              className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
+              className={`flex motion-safe:transition-all motion-safe:duration-[620ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-x-0 translate-y-0 scale-100 opacity-100' : 'translate-x-5 translate-y-6 scale-[0.985] opacity-0'
                 }`}
             >
               <article
@@ -495,7 +514,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
           {syncItem && (
             <div
               style={{ transitionDelay: isVisible ? '360ms' : '0ms' }}
-              className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
+              className={`flex motion-safe:transition-all motion-safe:duration-[620ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-x-0 translate-y-0 scale-100 opacity-100' : '-translate-x-5 translate-y-6 scale-[0.985] opacity-0'
                 }`}
             >
               <article
@@ -562,7 +581,7 @@ export function FeaturesSection({ t, lang }: FeaturesSectionProps) {
           {bilingualItem && (
             <div
               style={{ transitionDelay: isVisible ? '450ms' : '0ms' }}
-              className={`flex motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.985] opacity-0'
+              className={`flex motion-safe:transition-all motion-safe:duration-[620ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none ${isVisible ? 'translate-x-0 translate-y-0 scale-100 opacity-100' : 'translate-x-5 translate-y-6 scale-[0.985] opacity-0'
                 }`}
             >
               <article

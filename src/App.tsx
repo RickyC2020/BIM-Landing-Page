@@ -24,7 +24,7 @@ import {
 import { translations, type Language } from './i18n/translations';
 import { formatFriendlyErrorMessage } from './utils/friendlyErrors';
 import { Navbar } from './components/Navbar';
-import { HeroPreviewCard } from './components/HeroPreviewCard';
+import { HeroSketchShowcase } from './components/HeroSketchShowcase';
 import type { BillingCycle } from './components/PricingSection';
 import type { AuthMode } from './components/EarlyAccessModal';
 const FeaturesSection = lazy(() =>
@@ -557,6 +557,17 @@ export function App() {
     }
   });
 
+  const [heroSketchStage, setHeroSketchStage] = useState<number>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return 4;
+    }
+    return 0;
+  });
+
   useEffect(() => {
     const el = heroTrackRef.current;
     if (!el) return;
@@ -567,6 +578,7 @@ export function App() {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reducedMotion) {
       el.style.setProperty('--hero-p', '1');
+      setHeroSketchStage(4);
       return;
     }
 
@@ -589,6 +601,8 @@ export function App() {
       const raw = -rect.top / scrollable;
       const clamped = Math.max(0, Math.min(1, raw));
       node.style.setProperty('--hero-p', clamped.toFixed(4));
+      const nextStage = Math.min(4, Math.floor(clamped * 4.999));
+      setHeroSketchStage((prev) => (prev === nextStage ? prev : nextStage));
     };
 
     const scheduleHeroUpdate = () => {
@@ -1021,7 +1035,7 @@ export function App() {
                 <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
                   <div className="grid items-start gap-12 lg:grid-cols-12 lg:gap-8">
                     {/* Left Copy */}
-                    <div className="hero-copy-scrub lg:col-span-5">
+                    <div className="lg:col-span-5">
                     <h1 className="mt-2 text-4xl font-extrabold leading-[1.12] tracking-tight text-[#1E293B] sm:text-5xl lg:text-[54px]">
                       <span className="block animate-hero-line-1">
                         {lang === 'zh'
@@ -1149,9 +1163,13 @@ export function App() {
                     </div>
                   </div>
 
-                  {/* Right Interactive iPad + iPhone + MacBook Choreography */}
+                  {/* Right Interactive Scroll-Driven Sketch Showcase */}
                   <div className="lg:col-span-7">
-                    <HeroPreviewCard lang={lang} onToggleLang={handleToggleLang} />
+                    <HeroSketchShowcase
+                      lang={lang}
+                      activeStageIndex={heroSketchStage}
+                      onSelectStage={setHeroSketchStage}
+                    />
                   </div>
                 </div>
               </div>

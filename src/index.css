@@ -338,12 +338,25 @@
   }
 }
 
-/* Cursor-tracking glowing border for Feature cards */
+/* Cursor-tracking glowing border & subtle 3D tilt for Feature cards */
 .feature-spotlight-card {
   --mouse-x: 50%;
   --mouse-y: 50%;
   --spotlight-opacity: 0;
   --spotlight-color: rgba(37, 99, 235, 0.75);
+  --tilt-x: 0deg;
+  --tilt-y: 0deg;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .feature-spotlight-card {
+    transform: perspective(1000px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+    will-change: transform;
+  }
+
+  .feature-spotlight-card:hover {
+    transform: perspective(1000px) translateY(-2px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  }
 }
 
 .feature-spotlight-border {
