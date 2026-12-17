@@ -3278,8 +3278,8 @@ export function AdminDashboard({
                           sortField === 'supplier'
                             ? `${lang === 'zh' ? '供应商' : 'Supplier'} (${sortDirection === 'asc' ? 'A–Z' : 'Z–A'})`
                             : sortField === 'dateAdded'
-                              ? `${c.colDateAdded} (${sortDirection === 'desc' ? (lang === 'zh' ? '最新' : 'Newest') : (lang === 'zh' ? '最早' : 'Oldest')})`
-                              : `${c.colDate} (${sortDirection === 'desc' ? (lang === 'zh' ? '最新' : 'Newest') : (lang === 'zh' ? '最早' : 'Oldest')})`;
+                              ? `${c.colDateAdded} (${sortDirection === 'desc' ? (lang === 'zh' ? '最新优先' : 'Newest First') : (lang === 'zh' ? '最早优先' : 'Oldest First')})`
+                              : `${c.colDate} (${sortDirection === 'desc' ? (lang === 'zh' ? '最新优先' : 'Newest First') : (lang === 'zh' ? '最早优先' : 'Oldest First')})`;
                         const filterSummaryParts: string[] = [];
                         if (debouncedSearchQuery.trim()) {
                           filterSummaryParts.push(
@@ -3341,7 +3341,7 @@ export function AdminDashboard({
                                 settingsForm.currency,
                                 usdRates,
                               );
-                              return `${settingsForm.currency} ${converted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                              return `${settingsForm.currency}\u00A0${converted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
                             },
                             resolveScannedBy: (inv) =>
                               resolveInvoiceScannedByDisplay(

@@ -7624,9 +7624,12 @@ export function downloadPdfStatement(
     return safe;
   };
 
+  const keepMoneyTogether = (formatted: string): string =>
+    String(formatted || '').replace(/^([A-Z$€£¥]{1,4})\s+/, '$1\u00A0');
+
   const fmtDisplayMoney = (amount: number): string => {
     const safe = Number.isFinite(amount) ? amount : 0;
-    return `${displayCurrency} ${safe.toLocaleString('en-US', {
+    return `${displayCurrency}\u00A0${safe.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     })}`;
@@ -7740,10 +7743,11 @@ export function downloadPdfStatement(
         : inv.createdAtMs && inv.createdAtMs > 0
           ? formatDisplayDate(new Date(inv.createdAtMs).toISOString().slice(0, 10))
           : '—';
-      const formattedAmount =
+      const formattedAmount = keepMoneyTogether(
         typeof options?.formatAmount === 'function'
           ? options.formatAmount(Number(inv.total) || 0, inv.currency)
-          : fmtDisplayMoney(amt);
+          : fmtDisplayMoney(amt),
+      );
 
       return `
       <tr>
@@ -7793,6 +7797,7 @@ export function downloadPdfStatement(
     <html>
       <head>
         <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>BIM Ledger Statement - ${escapePdfHtml(cleanStoreName)}</title>
         <style>
           @page {
@@ -7809,9 +7814,13 @@ export function downloadPdfStatement(
             }
           }
           * { box-sizing: border-box; }
+          html, body {
+            max-width: 100%;
+            overflow-x: hidden;
+          }
           body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
-            padding: 20px;
+            padding: 16px 20px;
             margin: 0;
             color: #0F172A;
             font-size: 11px;
@@ -7819,19 +7828,19 @@ export function downloadPdfStatement(
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
           }
-          @media print {
-            body { padding: 0; }
-          }
           .brand-bar {
             display: flex;
+            flex-wrap: wrap;
             justify-content: space-between;
             align-items: center;
+            gap: 6px 12px;
             background: #1C608C;
             color: #FFFFFF;
             padding: 10px 14px;
             border-radius: 8px;
             margin-bottom: 12px;
           }
+          .brand-bar > div { min-width: 0; flex: 1 1 200px; }
           .brand-app {
             font-size: 10px;
             font-weight: 700;
@@ -7840,20 +7849,22 @@ export function downloadPdfStatement(
             color: #BFDBFE;
             margin: 0 0 2px 0;
           }
-          .brand-store { font-size: 15px; font-weight: 800; margin: 0; }
-          .brand-trn { font-size: 11px; font-weight: 700; color: #E0F2FE; margin: 0; text-align: right; }
+          .brand-store { font-size: 15px; font-weight: 800; margin: 0; overflow-wrap: anywhere; }
+          .brand-trn { font-size: 11px; font-weight: 700; color: #E0F2FE; margin: 0; text-align: right; white-space: nowrap; }
           .header {
             display: flex;
+            flex-wrap: wrap;
             justify-content: space-between;
             align-items: flex-end;
-            gap: 12px;
+            gap: 8px 14px;
             border-bottom: 2px solid #1C608C;
             padding-bottom: 10px;
             margin-bottom: 14px;
           }
+          .header-main { min-width: 0; flex: 1 1 260px; }
           .title { font-size: 19px; font-weight: 800; margin: 0 0 4px 0; }
-          .meta { font-size: 10.5px; color: #475569; margin: 0; }
-          .meta-right { text-align: right; white-space: nowrap; }
+          .meta { font-size: 10.5px; color: #475569; margin: 0; overflow-wrap: break-word; line-height: 1.5; }
+          .meta-right { text-align: right; white-space: nowrap; flex-shrink: 0; }
           .unpaid-breakdown {
             display: flex;
             flex-wrap: wrap;
@@ -7868,12 +7879,19 @@ export function downloadPdfStatement(
             margin: 0 0 12px 0;
           }
           .unpaid-breakdown strong { color: #0F172A; }
-          .ub-overdue { color: #DC2626; font-weight: 700; }
-          .ub-soon { color: #B45309; font-weight: 700; }
-          .ub-not-due { color: #475569; font-weight: 600; }
-          .summary-grid { display: flex; gap: 10px; margin-bottom: 14px; }
+          .ub-overdue { color: #DC2626; font-weight: 700; white-space: nowrap; }
+          .ub-soon { color: #B45309; font-weight: 700; white-space: nowrap; }
+          .ub-not-due { color: #475569; font-weight: 600; white-space: nowrap; }
+          .money-nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+          .summary-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 14px;
+          }
           .summary-card {
-            flex: 1;
+            flex: 1 1 150px;
+            min-width: 0;
             background: #F8FAFC;
             border: 1px solid #E2E8F0;
             border-radius: 8px;
@@ -7887,14 +7905,28 @@ export function downloadPdfStatement(
             color: #64748B;
             margin-bottom: 3px;
           }
-          .summary-value { font-size: 14px; font-weight: 800; color: #0F172A; font-variant-numeric: tabular-nums; }
+          .summary-value {
+            font-size: clamp(12px, 1.8vw, 14px);
+            font-weight: 800;
+            color: #0F172A;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+          }
           .summary-value.paid { color: #059669; }
           .summary-value.unpaid { color: #D97706; }
           .summary-value.total { color: #1C608C; }
+          .table-wrap {
+            width: 100%;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            border: 1px solid #CBD5E1;
+            border-radius: 6px;
+          }
           table {
             width: 100%;
+            min-width: 720px;
             border-collapse: collapse;
-            border: 1px solid #CBD5E1;
+            border: none;
             page-break-inside: auto;
             break-inside: auto;
           }
@@ -7968,9 +8000,25 @@ export function downloadPdfStatement(
             padding-top: 8px;
             border-top: 1px solid #E2E8F0;
             display: flex;
+            flex-wrap: wrap;
             justify-content: space-between;
+            gap: 4px 12px;
             font-size: 9.5px;
             color: #64748B;
+          }
+          @media (max-width: 640px) {
+            body { padding: 12px; }
+            .meta-right { text-align: left; white-space: normal; }
+            .brand-trn { text-align: left; }
+          }
+          @media print {
+            html, body { overflow: visible; }
+            body { padding: 0; }
+            .summary-grid { flex-wrap: nowrap; }
+            .summary-card { flex: 1 1 0; }
+            .summary-value { font-size: 13.5px; }
+            .table-wrap { overflow: visible; border: none; border-radius: 0; }
+            table { min-width: 0; width: 100%; border: 1px solid #CBD5E1; }
           }
         </style>
       </head>
@@ -7983,7 +8031,7 @@ export function downloadPdfStatement(
           <p class="brand-trn">${cleanTrn ? `TRN: ${escapePdfHtml(cleanTrn)}` : ''}</p>
         </div>
         <div class="header">
-          <div>
+          <div class="header-main">
             <h1 class="title">${escapePdfHtml(isZh ? '发票账本对账单' : 'Invoice Ledger Statement')}</h1>
             <p class="meta">${scopeBits.join(' &nbsp;•&nbsp; ')}</p>
           </div>
@@ -7992,11 +8040,11 @@ export function downloadPdfStatement(
 
         <div class="unpaid-breakdown">
           <strong>${escapePdfHtml(isZh ? '未付明细' : 'Unpaid Breakdown')}:</strong>
-          <span class="ub-overdue">${escapePdfHtml(isZh ? '已逾期' : 'Overdue')}: ${overdueCount} (${escapePdfHtml(fmtDisplayMoney(overdueTotal))})</span>
+          <span class="ub-overdue">${escapePdfHtml(isZh ? '已逾期' : 'Overdue')}: ${overdueCount} (<span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(overdueTotal))}</span>)</span>
           <span>•</span>
-          <span class="ub-soon">${escapePdfHtml(isZh ? '7天内到期' : 'Due Soon')}: ${dueSoonCount} (${escapePdfHtml(fmtDisplayMoney(dueSoonTotal))})</span>
+          <span class="ub-soon">${escapePdfHtml(isZh ? '7天内到期' : 'Due Soon')}: ${dueSoonCount} (<span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(dueSoonTotal))}</span>)</span>
           <span>•</span>
-          <span class="ub-not-due">${escapePdfHtml(isZh ? '未到期' : 'Not Yet Due')}: ${notYetDueCount} (${escapePdfHtml(fmtDisplayMoney(notYetDueTotal))})</span>
+          <span class="ub-not-due">${escapePdfHtml(isZh ? '未到期' : 'Not Yet Due')}: ${notYetDueCount} (<span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(notYetDueTotal))}</span>)</span>
         </div>
 
         <div class="summary-grid">
@@ -8006,49 +8054,51 @@ export function downloadPdfStatement(
           </div>
           <div class="summary-card">
             <div class="summary-label">${escapePdfHtml(isZh ? '已付总额' : 'Paid Total')}</div>
-            <div class="summary-value paid">${escapePdfHtml(fmtDisplayMoney(paidTotal))}</div>
+            <div class="summary-value paid"><span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(paidTotal))}</span></div>
           </div>
           <div class="summary-card">
             <div class="summary-label">${escapePdfHtml(isZh ? '未付总额' : 'Unpaid Total')}</div>
-            <div class="summary-value unpaid">${escapePdfHtml(fmtDisplayMoney(unpaidTotal))}</div>
+            <div class="summary-value unpaid"><span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(unpaidTotal))}</span></div>
           </div>
           <div class="summary-card">
             <div class="summary-label">${escapePdfHtml(isZh ? '总计' : 'Grand Total')}</div>
-            <div class="summary-value total">${escapePdfHtml(fmtDisplayMoney(grandTotal))}</div>
+            <div class="summary-value total"><span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(grandTotal))}</span></div>
           </div>
         </div>
 
-        <table>
-          <thead>
-            <tr>
-              <th class="col-num">#</th>
-              <th>${escapePdfHtml(isZh ? '发票日期' : 'Invoice Date')}</th>
-              <th>${escapePdfHtml(isZh ? '添加日期' : 'Date Added')}</th>
-              <th>${escapePdfHtml(isZh ? '供应商' : 'Supplier')}</th>
-              <th>${escapePdfHtml(isZh ? '发票号' : 'Invoice #')}</th>
-              <th class="col-center">${escapePdfHtml(isZh ? '账期' : 'Terms')}</th>
-              <th>${escapePdfHtml(isZh ? '到期日' : 'Due Date')}</th>
-              <th>${escapePdfHtml(isZh ? '录入人' : 'Scanned By')}</th>
-              <th>${escapePdfHtml(isZh ? '状态' : 'Status')}</th>
-              <th class="col-amount">${escapePdfHtml(isZh ? '总计' : 'Total')}</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml || `<tr><td colspan="10" style="text-align:center;color:#64748B;padding:16px">${escapePdfHtml(isZh ? '暂无匹配的发票记录。' : 'No invoices found.')}</td></tr>`}</tbody>
-          <tfoot>
-            <tr class="subtotal-row">
-              <td colspan="9">${escapePdfHtml(isZh ? '小计（不含税）' : 'Subtotal (Excl. Tax)')}</td>
-              <td class="col-amount">${escapePdfHtml(fmtDisplayMoney(preTaxSubtotal))}</td>
-            </tr>
-            <tr class="subtotal-row">
-              <td colspan="9">${escapePdfHtml(isZh ? '税额 / GCT' : 'Tax / GCT')}</td>
-              <td class="col-amount">${escapePdfHtml(fmtDisplayMoney(totalTax))}</td>
-            </tr>
-            <tr>
-              <td colspan="9">${escapePdfHtml(isZh ? '总计' : 'Grand Total')} (${invoices.length})</td>
-              <td class="col-amount">${escapePdfHtml(fmtDisplayMoney(grandTotal))}</td>
-            </tr>
-          </tfoot>
-        </table>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="col-num">#</th>
+                <th>${escapePdfHtml(isZh ? '发票日期' : 'Invoice Date')}</th>
+                <th>${escapePdfHtml(isZh ? '添加日期' : 'Date Added')}</th>
+                <th>${escapePdfHtml(isZh ? '供应商' : 'Supplier')}</th>
+                <th>${escapePdfHtml(isZh ? '发票号' : 'Invoice #')}</th>
+                <th class="col-center">${escapePdfHtml(isZh ? '账期' : 'Terms')}</th>
+                <th>${escapePdfHtml(isZh ? '到期日' : 'Due Date')}</th>
+                <th>${escapePdfHtml(isZh ? '录入人' : 'Scanned By')}</th>
+                <th>${escapePdfHtml(isZh ? '状态' : 'Status')}</th>
+                <th class="col-amount">${escapePdfHtml(isZh ? '总计' : 'Total')}</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml || `<tr><td colspan="10" style="text-align:center;color:#64748B;padding:16px">${escapePdfHtml(isZh ? '暂无匹配的发票记录。' : 'No invoices found.')}</td></tr>`}</tbody>
+            <tfoot>
+              <tr class="subtotal-row">
+                <td colspan="9">${escapePdfHtml(isZh ? '小计（不含税）' : 'Subtotal (Excl. Tax)')}</td>
+                <td class="col-amount">${escapePdfHtml(fmtDisplayMoney(preTaxSubtotal))}</td>
+              </tr>
+              <tr class="subtotal-row">
+                <td colspan="9">${escapePdfHtml(isZh ? '税额 / GCT' : 'Tax / GCT')}</td>
+                <td class="col-amount">${escapePdfHtml(fmtDisplayMoney(totalTax))}</td>
+              </tr>
+              <tr>
+                <td colspan="9">${escapePdfHtml(isZh ? '总计' : 'Grand Total')} (${invoices.length})</td>
+                <td class="col-amount">${escapePdfHtml(fmtDisplayMoney(grandTotal))}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
         <div class="print-footer">
           <span>Generated by BIM · Business Invoice Manager</span>
           <span>${escapePdfHtml(generatedAt)}</span>
