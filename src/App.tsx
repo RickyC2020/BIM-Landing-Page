@@ -254,7 +254,6 @@ export function App() {
   const [checkoutLoadingTier, setCheckoutLoadingTier] = useState<PlanTier | null>(null);
   const [portalLoading, setPortalLoading] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
-  const heroTrackRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const handleOnline = () => setBillingError(null);
@@ -556,72 +555,6 @@ export function App() {
       return null;
     }
   });
-
-  const [heroSketchStage, setHeroSketchStage] = useState<number>(() => {
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return 4;
-    }
-    return 0;
-  });
-
-  useEffect(() => {
-    const el = heroTrackRef.current;
-    if (!el) return;
-
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reducedMotion) {
-      el.style.setProperty('--hero-p', '1');
-      setHeroSketchStage(4);
-      return;
-    }
-
-    let rafId = 0;
-
-    const updateHeroProgress = () => {
-      rafId = 0;
-      const node = heroTrackRef.current;
-      if (!node) return;
-      if (window.innerWidth < 1024) {
-        node.style.setProperty('--hero-p', '0');
-        return;
-      }
-      const rect = node.getBoundingClientRect();
-      const scrollable = rect.height - window.innerHeight;
-      if (scrollable <= 0) {
-        node.style.setProperty('--hero-p', '0');
-        return;
-      }
-      const raw = -rect.top / scrollable;
-      const clamped = Math.max(0, Math.min(1, raw));
-      node.style.setProperty('--hero-p', clamped.toFixed(4));
-      const nextStage = Math.min(4, Math.floor(clamped * 4.999));
-      setHeroSketchStage((prev) => (prev === nextStage ? prev : nextStage));
-    };
-
-    const scheduleHeroUpdate = () => {
-      if (rafId !== 0) return;
-      rafId = window.requestAnimationFrame(updateHeroProgress);
-    };
-
-    updateHeroProgress();
-    window.addEventListener('scroll', scheduleHeroUpdate, { passive: true });
-    window.addEventListener('resize', scheduleHeroUpdate, { passive: true });
-
-    return () => {
-      window.removeEventListener('scroll', scheduleHeroUpdate);
-      window.removeEventListener('resize', scheduleHeroUpdate);
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-      }
-    };
-  }, [showDashboard, activeLegalRoute]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -1019,13 +952,9 @@ export function App() {
           </Suspense>
         ) : (
           <>
-            {/* Hero Section (Scroll-Linked 3-Device Showcase Stage on lg+) */}
-            <section
-              ref={heroTrackRef}
-              style={{ ['--hero-p' as string]: '0' }}
-              className="relative overflow-x-clip bg-white bg-grid-slate lg:min-h-[195vh]"
-            >
-              <div className="pb-20 pt-14 sm:pb-28 sm:pt-20 lg:sticky lg:top-16 lg:flex lg:min-h-[calc(100vh-4rem)] lg:items-center lg:py-10">
+            {/* Hero Section */}
+            <section className="relative overflow-x-clip bg-white bg-grid-slate">
+              <div className="pb-16 pt-12 sm:pb-24 sm:pt-16 lg:py-20">
                 {/* Subtle steel-blue ambient glow */}
                 <div
                   aria-hidden="true"
@@ -1033,7 +962,7 @@ export function App() {
                 />
 
                 <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
-                  <div className="grid items-start gap-12 lg:grid-cols-12 lg:gap-8">
+                  <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-8">
                     {/* Left Copy */}
                     <div className="lg:col-span-5">
                     <h1 className="mt-2 text-4xl font-extrabold leading-[1.12] tracking-tight text-[#1E293B] sm:text-5xl lg:text-[54px]">
@@ -1163,14 +1092,9 @@ export function App() {
                     </div>
                   </div>
 
-                  {/* Right Interactive Scroll-Driven Sketch Showcase */}
+                  {/* Right Frameless Hero Workflow Video */}
                   <div className="lg:col-span-7">
-                    <HeroSketchShowcase
-                      lang={lang}
-                      activeStageIndex={heroSketchStage}
-                      onSelectStage={setHeroSketchStage}
-                      scrollTrackRef={heroTrackRef}
-                    />
+                    <HeroSketchShowcase lang={lang} />
                   </div>
                 </div>
               </div>
