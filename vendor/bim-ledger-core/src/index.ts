@@ -91,6 +91,24 @@ export type {
   ParsedLedgerSearchQuery,
 } from './ledgerSearch';
 export {
+  buildLedgerReportHtml,
+  buildLedgerReportSummary,
+  escapeReportHtml,
+  formatReportTerms,
+  getDefaultLedgerReportLabels,
+  keepReportMoneyTogether,
+} from './ledgerReport';
+export type {
+  LedgerReportBuildInput,
+  LedgerReportBuildResult,
+  LedgerReportLabels,
+  LedgerReportMode,
+  LedgerReportRowInput,
+  LedgerReportScopeItem,
+  LedgerReportStatusKind,
+  LedgerReportSummary,
+} from './ledgerReport';
+export {
   computeDueDateISO,
   isImmediatePaymentTerms,
   isSettledOrNonPayable,

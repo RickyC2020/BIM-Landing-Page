@@ -14,6 +14,7 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
+  buildLedgerReportHtml,
   getDuplicateInvoiceIds as coreGetDuplicateInvoiceIds,
   getSavedSupplierAccountNumber,
   isImmediatePaymentTerms as coreIsImmediatePaymentTerms,
@@ -32,6 +33,9 @@ import {
   toLegacyInvoiceStatus,
   type ExtractionValidation,
   type InvoiceTaxMode,
+  type LedgerReportRowInput,
+  type LedgerReportScopeItem,
+  type LedgerReportStatusKind,
   type LineItemTaxMode,
   type PaymentStatusRecord,
   type ReminderSettings,
@@ -7579,15 +7583,6 @@ export function exportQuickBooksCsv(
   URL.revokeObjectURL(url);
 }
 
-function escapePdfHtml(raw: unknown): string {
-  return String(raw ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 export interface PdfStatementOptions {
   trnNumber?: string;
   lang?: 'en' | 'zh';
@@ -7610,9 +7605,6 @@ export function downloadPdfStatement(
   if (!win) return;
 
   const isZh = options?.lang === 'zh';
-  const cleanStoreName =
-    String(storeName || '').trim() || (isZh ? 'BIM 门店' : 'BIM Store');
-  const cleanTrn = String(options?.trnNumber || '').trim();
   const displayCurrency = String(currency || 'JMD').trim().toUpperCase() || 'JMD';
 
   const convertAmt = (amount: number, sourceCurrency?: string): number => {
@@ -7624,17 +7616,6 @@ export function downloadPdfStatement(
     return safe;
   };
 
-  const keepMoneyTogether = (formatted: string): string =>
-    String(formatted || '').replace(/^([A-Z$€£¥]{1,4})\s+/, '$1\u00A0');
-
-  const fmtDisplayMoney = (amount: number): string => {
-    const safe = Number.isFinite(amount) ? amount : 0;
-    return `${displayCurrency}\u00A0${safe.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
-  };
-
   const now = new Date();
   const todayStartMs = new Date(
     now.getFullYear(),
@@ -7642,470 +7623,122 @@ export function downloadPdfStatement(
     now.getDate(),
   ).getTime();
 
-  let grandTotal = 0;
-  let paidTotal = 0;
-  let unpaidTotal = 0;
-  let totalTax = 0;
-  let overdueCount = 0;
-  let overdueTotal = 0;
-  let dueSoonCount = 0;
-  let dueSoonTotal = 0;
-  let notYetDueCount = 0;
-  let notYetDueTotal = 0;
+  const reportRows: LedgerReportRowInput[] = invoices.map((inv) => {
+    const amt = convertAmt(Number(inv.total) || 0, inv.currency);
+    const taxAmt = convertAmt(Number(inv.taxAmount) || 0, inv.currency);
 
-  const rowsHtml = invoices
-    .map((inv, idx) => {
-      const amt = convertAmt(Number(inv.total) || 0, inv.currency);
-      const taxAmt = convertAmt(Number(inv.taxAmount) || 0, inv.currency);
-      if (taxAmt > 0) totalTax += taxAmt;
-      grandTotal += amt;
+    const isSettled = inv.status === 'paid' || isSettledOrNonPayable(inv);
+    const canonicalStatus = isSettled
+      ? 'paid'
+      : resolveInvoicePaymentStatus(inv, {
+          supplierTermsMap: options?.supplierTermsMap,
+          dueSoonDays: 7,
+          todayStartMs,
+        });
+    const isPaidRow =
+      canonicalStatus === 'paid' || canonicalStatus === 'settled';
 
-      const isSettled =
-        inv.status === 'paid' || isSettledOrNonPayable(inv);
-      const canonicalStatus = isSettled
-        ? 'paid'
-        : resolveInvoicePaymentStatus(inv, {
-            supplierTermsMap: options?.supplierTermsMap,
-            dueSoonDays: 7,
-            todayStartMs,
-          });
-      const isPaidRow =
-        canonicalStatus === 'paid' || canonicalStatus === 'settled';
-      if (isPaidRow) {
-        paidTotal += amt;
-      } else {
-        unpaidTotal += amt;
-      }
-
-      const effectiveDueMs = !isPaidRow
-        ? resolveEffectiveDueDateMs(inv, options?.supplierTermsMap)
+    const effectiveDueMs = !isPaidRow
+      ? resolveEffectiveDueDateMs(inv, options?.supplierTermsMap)
+      : null;
+    const diffDays =
+      effectiveDueMs !== null
+        ? Math.round((effectiveDueMs - todayStartMs) / 86_400_000)
         : null;
-      const diffDays =
-        effectiveDueMs !== null
-          ? Math.round((effectiveDueMs - todayStartMs) / 86_400_000)
-          : null;
 
-      let statusLabel = isZh ? '未付' : 'Unpaid';
-      let statusClass = 'badge-unpaid';
-      let dueSubHtml = '';
+    let statusKind: LedgerReportStatusKind = 'unpaid';
+    let statusLabel = isZh ? '未付' : 'Unpaid';
+    let dueSubLabel = '';
+    let dueSubTone: 'overdue' | 'amber' | null = null;
 
-      if (isPaidRow) {
-        const cleanRef = normalizePaymentRef(inv.paymentConfirmationNumber);
-        statusLabel = `${isZh ? '已付' : 'Paid'}${cleanRef ? ` (#${cleanRef})` : ''}`;
-        statusClass = 'badge-paid';
-      } else if (canonicalStatus === 'overdue') {
-        const days = diffDays !== null && diffDays < 0 ? Math.abs(diffDays) : 1;
-        statusLabel = isZh ? '已逾期' : 'Overdue';
-        statusClass = 'badge-overdue';
-        dueSubHtml = `<div class="due-sub due-sub-overdue">${escapePdfHtml(
-          isZh ? `逾期 ${days} 天` : `${days}d overdue`,
-        )}</div>`;
-        overdueCount += 1;
-        overdueTotal += amt;
-      } else if (canonicalStatus === 'due_today') {
-        statusLabel = isZh ? '今日到期' : 'Due Today';
-        statusClass = 'badge-unpaid';
-        dueSubHtml = `<div class="due-sub due-sub-amber">${escapePdfHtml(
-          isZh ? '今日到期' : 'Due today',
-        )}</div>`;
-        dueSoonCount += 1;
-        dueSoonTotal += amt;
-      } else if (canonicalStatus === 'due_soon') {
-        const days = diffDays !== null && diffDays > 0 ? diffDays : 1;
-        statusLabel = isZh ? '即将到期' : 'Due Soon';
-        statusClass = 'badge-unpaid';
-        dueSubHtml = `<div class="due-sub due-sub-amber">${escapePdfHtml(
-          isZh ? `${days} 天后到期` : `Due in ${days}d`,
-        )}</div>`;
-        dueSoonCount += 1;
-        dueSoonTotal += amt;
-      } else {
-        notYetDueCount += 1;
-        notYetDueTotal += amt;
-      }
+    if (isPaidRow) {
+      statusKind = 'paid';
+      const cleanRef = normalizePaymentRef(inv.paymentConfirmationNumber);
+      statusLabel = `${isZh ? '已付' : 'Paid'}${cleanRef ? ` (#${cleanRef})` : ''}`;
+    } else if (canonicalStatus === 'overdue') {
+      const days = diffDays !== null && diffDays < 0 ? Math.abs(diffDays) : 1;
+      statusKind = 'overdue';
+      statusLabel = isZh ? '已逾期' : 'Overdue';
+      dueSubLabel = isZh ? `逾期 ${days} 天` : `${days}d overdue`;
+      dueSubTone = 'overdue';
+    } else if (canonicalStatus === 'due_today') {
+      statusKind = 'due_today';
+      statusLabel = isZh ? '今日到期' : 'Due Today';
+      dueSubLabel = isZh ? '今日到期' : 'Due today';
+      dueSubTone = 'amber';
+    } else if (canonicalStatus === 'due_soon') {
+      const days = diffDays !== null && diffDays > 0 ? diffDays : 1;
+      statusKind = 'due_soon';
+      statusLabel = isZh ? '即将到期' : 'Due Soon';
+      dueSubLabel = isZh ? `${days} 天后到期` : `Due in ${days}d`;
+      dueSubTone = 'amber';
+    }
 
-      const rawTerms = String(inv.creditTerms || '').trim();
-      const termsDisplay = rawTerms
-        ? /^\d+$/.test(rawTerms)
-          ? `${rawTerms}d`
-          : rawTerms
+    const dueDateDisplay = effectiveDueMs
+      ? formatDisplayDate(new Date(effectiveDueMs).toISOString().slice(0, 10))
+      : inv.dueDate && inv.dueDate !== '—'
+        ? formatDisplayDate(inv.dueDate)
         : '—';
-      const dueDateDisplay = effectiveDueMs
-        ? formatDisplayDate(new Date(effectiveDueMs).toISOString().slice(0, 10))
-        : inv.dueDate && inv.dueDate !== '—'
-          ? formatDisplayDate(inv.dueDate)
-          : '—';
-      const scannedByDisplay = options?.resolveScannedBy
-        ? options.resolveScannedBy(inv)
-        : resolveInvoiceScannedByDisplay(inv);
-      const dateAddedDisplay = inv.scannedDate
-        ? formatDisplayDate(inv.scannedDate)
-        : inv.createdAtMs && inv.createdAtMs > 0
-          ? formatDisplayDate(new Date(inv.createdAtMs).toISOString().slice(0, 10))
-          : '—';
-      const formattedAmount = keepMoneyTogether(
-        typeof options?.formatAmount === 'function'
-          ? options.formatAmount(Number(inv.total) || 0, inv.currency)
-          : fmtDisplayMoney(amt),
-      );
+    const scannedByDisplay = options?.resolveScannedBy
+      ? options.resolveScannedBy(inv)
+      : resolveInvoiceScannedByDisplay(inv);
+    const dateAddedDisplay = inv.scannedDate
+      ? formatDisplayDate(inv.scannedDate)
+      : inv.createdAtMs && inv.createdAtMs > 0
+        ? formatDisplayDate(new Date(inv.createdAtMs).toISOString().slice(0, 10))
+        : '—';
+    const formattedAmount =
+      typeof options?.formatAmount === 'function'
+        ? options.formatAmount(Number(inv.total) || 0, inv.currency)
+        : undefined;
 
-      return `
-      <tr>
-        <td class="col-num">${idx + 1}</td>
-        <td class="col-nowrap">${escapePdfHtml(formatDisplayDate(inv.date) || '—')}</td>
-        <td class="col-nowrap col-muted">${escapePdfHtml(dateAddedDisplay)}</td>
-        <td class="col-company">${escapePdfHtml(inv.supplier || '—')}</td>
-        <td class="col-nowrap">${escapePdfHtml(normalizeInvoiceNumberDisplay(inv.invoiceNumber))}</td>
-        <td class="col-center col-nowrap">${escapePdfHtml(termsDisplay)}</td>
-        <td class="col-nowrap"><div>${escapePdfHtml(dueDateDisplay)}</div>${dueSubHtml}</td>
-        <td class="col-nowrap">${escapePdfHtml(scannedByDisplay || '—')}</td>
-        <td class="col-nowrap"><span class="badge ${statusClass}">${escapePdfHtml(statusLabel)}</span></td>
-        <td class="col-amount">${escapePdfHtml(formattedAmount)}</td>
-      </tr>`;
-    })
-    .join('');
-
-  const preTaxSubtotal = Math.max(0, grandTotal - totalTax);
-  const generatedAt = now.toLocaleString(isZh ? 'zh-CN' : 'en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
+    return {
+      invoiceDate: formatDisplayDate(inv.date) || '—',
+      dateAdded: dateAddedDisplay,
+      supplier: inv.supplier || '—',
+      invoiceNumber: normalizeInvoiceNumberDisplay(inv.invoiceNumber),
+      terms: String(inv.creditTerms || '').trim(),
+      dueDate: dueDateDisplay,
+      dueSubLabel,
+      dueSubTone,
+      scannedBy: scannedByDisplay || '—',
+      statusKind,
+      statusLabel,
+      amount: amt,
+      formattedAmount,
+      taxAmount: taxAmt > 0 ? taxAmt : 0,
+    };
   });
 
-  const scopeBits: string[] = [];
+  const scopeItems: LedgerReportScopeItem[] = [];
   if (options?.statusFilterLabel) {
-    scopeBits.push(
-      `<strong>${escapePdfHtml(isZh ? '状态' : 'Status')}:</strong> ${escapePdfHtml(options.statusFilterLabel)}`,
-    );
+    scopeItems.push({
+      label: isZh ? '状态' : 'Status',
+      value: options.statusFilterLabel,
+    });
   }
   if (options?.sortLabel) {
-    scopeBits.push(
-      `<strong>${escapePdfHtml(isZh ? '排序' : 'Sort')}:</strong> ${escapePdfHtml(options.sortLabel)}`,
-    );
+    scopeItems.push({
+      label: isZh ? '排序' : 'Sort',
+      value: options.sortLabel,
+    });
   }
-  scopeBits.push(
-    `<strong>${escapePdfHtml(isZh ? '记录数' : 'Records')}:</strong> ${invoices.length}`,
-  );
   if (options?.activeFiltersSummary) {
-    scopeBits.push(escapePdfHtml(options.activeFiltersSummary));
+    scopeItems.push({ value: options.activeFiltersSummary });
   }
 
-  win.document.write(`
-    <!doctype html>
-    <html>
-      <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <title>BIM Ledger Statement - ${escapePdfHtml(cleanStoreName)}</title>
-        <style>
-          @page {
-            margin: 16mm 12mm 18mm 12mm;
-            @bottom-left {
-              content: "Generated by BIM";
-              font-size: 9px;
-              color: #64748B;
-            }
-            @bottom-right {
-              content: "Page " counter(page) " of " counter(pages);
-              font-size: 9px;
-              color: #64748B;
-            }
-          }
-          * { box-sizing: border-box; }
-          html, body {
-            max-width: 100%;
-            overflow-x: hidden;
-          }
-          body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
-            padding: 16px 20px;
-            margin: 0;
-            color: #0F172A;
-            font-size: 11px;
-            line-height: 1.45;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          .brand-bar {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            align-items: center;
-            gap: 6px 12px;
-            background: #1C608C;
-            color: #FFFFFF;
-            padding: 10px 14px;
-            border-radius: 8px;
-            margin-bottom: 12px;
-          }
-          .brand-bar > div { min-width: 0; flex: 1 1 200px; }
-          .brand-app {
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.6px;
-            text-transform: uppercase;
-            color: #BFDBFE;
-            margin: 0 0 2px 0;
-          }
-          .brand-store { font-size: 15px; font-weight: 800; margin: 0; overflow-wrap: anywhere; }
-          .brand-trn { font-size: 11px; font-weight: 700; color: #E0F2FE; margin: 0; text-align: right; white-space: nowrap; }
-          .header {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            align-items: flex-end;
-            gap: 8px 14px;
-            border-bottom: 2px solid #1C608C;
-            padding-bottom: 10px;
-            margin-bottom: 14px;
-          }
-          .header-main { min-width: 0; flex: 1 1 260px; }
-          .title { font-size: 19px; font-weight: 800; margin: 0 0 4px 0; }
-          .meta { font-size: 10.5px; color: #475569; margin: 0; overflow-wrap: break-word; line-height: 1.5; }
-          .meta-right { text-align: right; white-space: nowrap; flex-shrink: 0; }
-          .unpaid-breakdown {
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 4px 10px;
-            font-size: 10px;
-            color: #334155;
-            background: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-radius: 6px;
-            padding: 7px 10px;
-            margin: 0 0 12px 0;
-          }
-          .unpaid-breakdown strong { color: #0F172A; }
-          .ub-overdue { color: #DC2626; font-weight: 700; white-space: nowrap; }
-          .ub-soon { color: #B45309; font-weight: 700; white-space: nowrap; }
-          .ub-not-due { color: #475569; font-weight: 600; white-space: nowrap; }
-          .money-nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
-          .summary-grid {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 10px;
-            margin-bottom: 14px;
-          }
-          .summary-card {
-            flex: 1 1 150px;
-            min-width: 0;
-            background: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-radius: 8px;
-            padding: 9px 11px;
-          }
-          .summary-label {
-            font-size: 9px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            color: #64748B;
-            margin-bottom: 3px;
-          }
-          .summary-value {
-            font-size: clamp(12px, 1.8vw, 14px);
-            font-weight: 800;
-            color: #0F172A;
-            white-space: nowrap;
-            font-variant-numeric: tabular-nums;
-          }
-          .summary-value.paid { color: #059669; }
-          .summary-value.unpaid { color: #D97706; }
-          .summary-value.total { color: #1C608C; }
-          .table-wrap {
-            width: 100%;
-            overflow-x: auto;
-            -webkit-overflow-scrolling: touch;
-            border: 1px solid #CBD5E1;
-            border-radius: 6px;
-          }
-          table {
-            width: 100%;
-            min-width: 720px;
-            border-collapse: collapse;
-            border: none;
-            page-break-inside: auto;
-            break-inside: auto;
-          }
-          thead { display: table-header-group; break-inside: avoid; page-break-inside: avoid; }
-          tfoot { display: table-row-group; break-inside: avoid; page-break-inside: avoid; }
-          tr { break-inside: avoid; page-break-inside: avoid; }
-          th {
-            background: #0F172A;
-            color: #FFFFFF;
-            font-size: 9.5px;
-            font-weight: 700;
-            text-align: left;
-            padding: 8px 7px;
-            white-space: nowrap;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          td {
-            padding: 7px 7px;
-            border-bottom: 1px solid #E2E8F0;
-            vertical-align: middle;
-            color: #1E293B;
-          }
-          tbody tr:nth-child(even) { background: #F8FAFC; }
-          .col-num { width: 26px; color: #64748B; text-align: center; }
-          .col-company { font-weight: 600; color: #0F172A; }
-          .col-muted { color: #64748B; }
-          .col-center { text-align: center; }
-          .col-nowrap { white-space: nowrap; }
-          .col-amount, th.col-amount { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
-          .badge {
-            display: inline-block;
-            padding: 2px 7px;
-            border-radius: 10px;
-            font-size: 9px;
-            font-weight: 700;
-            white-space: nowrap;
-          }
-          .badge-paid { background: #ECFDF5; color: #059669; border: 1px solid #A7F3D0; }
-          .badge-unpaid { background: #FFFBEB; color: #D97706; border: 1px solid #FDE68A; }
-          .badge-overdue { background: #FEF2F2; color: #DC2626; border: 1px solid #FECACA; }
-          .due-sub {
-            display: inline-block;
-            margin-top: 2px;
-            padding: 1px 5px;
-            border-radius: 4px;
-            font-size: 8.5px;
-            font-weight: 700;
-            white-space: nowrap;
-          }
-          .due-sub-overdue { background: #FEF2F2; color: #DC2626; }
-          .due-sub-amber { background: #FFFBEB; color: #B45309; }
-          tfoot td {
-            background: #F1F5F9;
-            font-weight: 800;
-            font-size: 11.5px;
-            color: #0F172A;
-            border-top: 2px solid #94A3B8;
-            padding: 8px 7px;
-          }
-          tfoot tr.subtotal-row td {
-            background: #F8FAFC;
-            font-weight: 600;
-            font-size: 10.5px;
-            color: #334155;
-            border-top: 1px solid #CBD5E1;
-            padding: 6px 7px;
-          }
-          .print-footer {
-            margin-top: 14px;
-            padding-top: 8px;
-            border-top: 1px solid #E2E8F0;
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            gap: 4px 12px;
-            font-size: 9.5px;
-            color: #64748B;
-          }
-          @media (max-width: 640px) {
-            body { padding: 12px; }
-            .meta-right { text-align: left; white-space: normal; }
-            .brand-trn { text-align: left; }
-          }
-          @media print {
-            html, body { overflow: visible; }
-            body { padding: 0; }
-            .summary-grid { flex-wrap: nowrap; }
-            .summary-card { flex: 1 1 0; }
-            .summary-value { font-size: 13.5px; }
-            .table-wrap { overflow: visible; border: none; border-radius: 0; }
-            table { min-width: 0; width: 100%; border: 1px solid #CBD5E1; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="brand-bar">
-          <div>
-            <p class="brand-app">BIM — Business Invoice Manager</p>
-            <p class="brand-store">${escapePdfHtml(cleanStoreName)}</p>
-          </div>
-          <p class="brand-trn">${cleanTrn ? `TRN: ${escapePdfHtml(cleanTrn)}` : ''}</p>
-        </div>
-        <div class="header">
-          <div class="header-main">
-            <h1 class="title">${escapePdfHtml(isZh ? '发票账本对账单' : 'Invoice Ledger Statement')}</h1>
-            <p class="meta">${scopeBits.join(' &nbsp;•&nbsp; ')}</p>
-          </div>
-          <p class="meta meta-right"><strong>${escapePdfHtml(isZh ? '生成时间' : 'Generated')}:</strong> ${escapePdfHtml(generatedAt)}</p>
-        </div>
+  const { html } = buildLedgerReportHtml({
+    language: isZh ? 'zh' : 'en',
+    storeName,
+    trnNumber: options?.trnNumber,
+    currency: displayCurrency,
+    scopeItems,
+    includeRecordsInScope: true,
+    rows: reportRows,
+    mode: 'screen',
+  });
 
-        <div class="unpaid-breakdown">
-          <strong>${escapePdfHtml(isZh ? '未付明细' : 'Unpaid Breakdown')}:</strong>
-          <span class="ub-overdue">${escapePdfHtml(isZh ? '已逾期' : 'Overdue')}: ${overdueCount} (<span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(overdueTotal))}</span>)</span>
-          <span>•</span>
-          <span class="ub-soon">${escapePdfHtml(isZh ? '7天内到期' : 'Due Soon')}: ${dueSoonCount} (<span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(dueSoonTotal))}</span>)</span>
-          <span>•</span>
-          <span class="ub-not-due">${escapePdfHtml(isZh ? '未到期' : 'Not Yet Due')}: ${notYetDueCount} (<span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(notYetDueTotal))}</span>)</span>
-        </div>
-
-        <div class="summary-grid">
-          <div class="summary-card">
-            <div class="summary-label">${escapePdfHtml(isZh ? '记录数' : 'Records')}</div>
-            <div class="summary-value">${invoices.length}</div>
-          </div>
-          <div class="summary-card">
-            <div class="summary-label">${escapePdfHtml(isZh ? '已付总额' : 'Paid Total')}</div>
-            <div class="summary-value paid"><span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(paidTotal))}</span></div>
-          </div>
-          <div class="summary-card">
-            <div class="summary-label">${escapePdfHtml(isZh ? '未付总额' : 'Unpaid Total')}</div>
-            <div class="summary-value unpaid"><span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(unpaidTotal))}</span></div>
-          </div>
-          <div class="summary-card">
-            <div class="summary-label">${escapePdfHtml(isZh ? '总计' : 'Grand Total')}</div>
-            <div class="summary-value total"><span class="money-nowrap">${escapePdfHtml(fmtDisplayMoney(grandTotal))}</span></div>
-          </div>
-        </div>
-
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th class="col-num">#</th>
-                <th>${escapePdfHtml(isZh ? '发票日期' : 'Invoice Date')}</th>
-                <th>${escapePdfHtml(isZh ? '添加日期' : 'Date Added')}</th>
-                <th>${escapePdfHtml(isZh ? '供应商' : 'Supplier')}</th>
-                <th>${escapePdfHtml(isZh ? '发票号' : 'Invoice #')}</th>
-                <th class="col-center">${escapePdfHtml(isZh ? '账期' : 'Terms')}</th>
-                <th>${escapePdfHtml(isZh ? '到期日' : 'Due Date')}</th>
-                <th>${escapePdfHtml(isZh ? '录入人' : 'Scanned By')}</th>
-                <th>${escapePdfHtml(isZh ? '状态' : 'Status')}</th>
-                <th class="col-amount">${escapePdfHtml(isZh ? '总计' : 'Total')}</th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml || `<tr><td colspan="10" style="text-align:center;color:#64748B;padding:16px">${escapePdfHtml(isZh ? '暂无匹配的发票记录。' : 'No invoices found.')}</td></tr>`}</tbody>
-            <tfoot>
-              <tr class="subtotal-row">
-                <td colspan="9">${escapePdfHtml(isZh ? '小计（不含税）' : 'Subtotal (Excl. Tax)')}</td>
-                <td class="col-amount">${escapePdfHtml(fmtDisplayMoney(preTaxSubtotal))}</td>
-              </tr>
-              <tr class="subtotal-row">
-                <td colspan="9">${escapePdfHtml(isZh ? '税额 / GCT' : 'Tax / GCT')}</td>
-                <td class="col-amount">${escapePdfHtml(fmtDisplayMoney(totalTax))}</td>
-              </tr>
-              <tr>
-                <td colspan="9">${escapePdfHtml(isZh ? '总计' : 'Grand Total')} (${invoices.length})</td>
-                <td class="col-amount">${escapePdfHtml(fmtDisplayMoney(grandTotal))}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-        <div class="print-footer">
-          <span>Generated by BIM · Business Invoice Manager</span>
-          <span>${escapePdfHtml(generatedAt)}</span>
-        </div>
-      </body>
-    </html>
-  `);
+  win.document.write(html);
   win.document.close();
   win.focus();
   win.print();
