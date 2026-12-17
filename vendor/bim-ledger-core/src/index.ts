@@ -46,6 +46,7 @@ export {
   getLineItemCheckDetails,
   isItemAlertDismissed,
   isNonProductLine,
+  isPackCaseUomTransition,
   lookupItemPriceHistory,
   normalizeSupplierItemKey,
   resolveItemHistoryMatch,

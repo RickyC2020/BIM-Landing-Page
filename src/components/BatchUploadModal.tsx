@@ -44,6 +44,7 @@ import {
   formatTodayLocalISO,
   parseInvoiceDateToISO,
   reconcileDualQuantityColumn,
+  resolveCasePackUnitSync,
   validateInvoiceExtraction,
   type ExtractedFieldConfidences,
   type ExtractionValidation,
@@ -476,26 +477,40 @@ export function BatchUploadModal({
                 : parsedTerms.selectedTerm;
             const mappedItems: EditableBatchLineItem[] = extracted.items.map((rawIt, idx) => {
               const it = reconcileDualQuantityColumn(rawIt);
+              const caseSync = resolveCasePackUnitSync({
+                description: `${it.nameEn || ''} ${it.nameZh || ''}`.trim(),
+                quantity: Number(it.quantity) || 0,
+                unitPrice: Number(it.unitPrice) || 0,
+                totalPrice: Number(it.totalPrice) || 0,
+                isCasePackPricing: Boolean(it.isCasePackPricing),
+                casePackMultiplier:
+                  typeof it.casePackMultiplier === 'number'
+                    ? it.casePackMultiplier
+                    : null,
+                allowCasePriceSplit: false,
+              });
+              const isExpanded =
+                caseSync.applicable && caseSync.mode === 'expand_case_qty';
               return {
                 _uid: makeBatchLineItemUid(idx),
                 ...(it.itemCode ? { itemCode: it.itemCode } : {}),
                 nameEn: it.nameEn,
                 nameZh: it.nameZh || it.nameEn,
-                quantity: it.quantity,
-                unitPrice: it.unitPrice,
-                totalPrice: it.totalPrice,
+                quantity: isExpanded ? caseSync.quantity : it.quantity,
+                unitPrice: isExpanded ? caseSync.unitPrice : it.unitPrice,
+                totalPrice: isExpanded ? caseSync.totalPrice : it.totalPrice,
                 ...(it.uom ? { uom: it.uom } : {}),
                 ...(it.gctAmount !== undefined ? { gctAmount: it.gctAmount } : {}),
                 ...(it.taxMode ? { taxMode: it.taxMode } : {}),
                 ...(it.isPromotional ? { isPromotional: true } : {}),
                 ...(it.isSample ? { isSample: true } : {}),
-                ...(it.isCasePackPricing
+                ...(!isExpanded && it.isCasePackPricing
                   ? {
                       isCasePackPricing: true,
                       casePackMultiplier: it.casePackMultiplier ?? null,
                     }
                   : {}),
-                ...(it.mathResolved ? { mathResolved: true } : {}),
+                ...(it.mathResolved || isExpanded ? { mathResolved: true } : {}),
               };
             });
             const ocrTotal = Math.max(0, Number(extracted.total) || 0);

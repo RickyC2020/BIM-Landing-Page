@@ -39,7 +39,7 @@ const STANDARD_PACK_CASE_MULTIPLIERS = new Set<number>([
   4, 6, 8, 10, 12, 15, 16, 18, 20, 24, 25, 30, 32, 36, 40, 48, 50, 60, 72, 96, 100,
 ]);
 
-function isPackCaseUomTransition(
+export function isPackCaseUomTransition(
   unitPrice: number,
   prevPrice: number,
   description?: string | null,

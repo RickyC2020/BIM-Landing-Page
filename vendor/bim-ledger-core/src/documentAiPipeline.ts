@@ -937,6 +937,8 @@ export function resolveCasePackUnitSync(params: {
 
 export function normalizeQuantityValue(params: {
   rawQuantity: unknown;
+  rawQuantityText?: string | null;
+  description?: string | null;
   unitPrice: number;
   totalAmount: number;
 }): {
@@ -944,8 +946,103 @@ export function normalizeQuantityValue(params: {
   inferredFromTotals: boolean;
   fixedDecimalDrop: boolean;
 } {
-  const { rawQuantity, unitPrice, totalAmount } = params;
+  const {
+    rawQuantity,
+    rawQuantityText = null,
+    description = '',
+    unitPrice,
+    totalAmount,
+  } = params;
+
+  const spacedSource =
+    typeof rawQuantityText === 'string' && rawQuantityText.trim()
+      ? rawQuantityText.trim()
+      : typeof rawQuantity === 'string'
+        ? rawQuantity.trim()
+        : '';
+
   const parsedQty = parseFuzzyNumber(rawQuantity);
+
+  // Handle spaced multi-column Quantity OCR (e.g. "2 0 0", "3 0 0 0", "20 0 0")
+  // before collapsed parsing turns "2 0 0" -> 200 or "3 0 0 0" -> 3000.
+  if (/^\d+(?:\s+\d+)+$/.test(spacedSource)) {
+    const tokens = spacedSource
+      .split(/\s+/)
+      .map((tok) => parseInt(tok, 10))
+      .filter((n) => Number.isFinite(n));
+    const collapsed = parseFuzzyNumber(spacedSource);
+    const directTol = Math.max(
+      BIM_V1_THRESHOLDS.MATH_TOLERANCE,
+      totalAmount * 0.005,
+    );
+    const collapsedMatches =
+      collapsed !== null &&
+      collapsed > 0 &&
+      unitPrice > 0 &&
+      totalAmount > 0 &&
+      Math.abs(collapsed * unitPrice - totalAmount) <= directTol;
+
+    if (!collapsedMatches && tokens.length >= 2) {
+      const candidates: number[] = [];
+      if (tokens[0] > 0) {
+        candidates.push(tokens[0]);
+      }
+      const firstNonZero = tokens.find((n) => n > 0);
+      if (firstNonZero !== undefined && !candidates.includes(firstNonZero)) {
+        candidates.push(firstNonZero);
+      }
+
+      if (unitPrice > 0 && totalAmount > 0) {
+        for (const cand of candidates) {
+          if (Math.abs(cand * unitPrice - totalAmount) <= directTol) {
+            return {
+              quantity: cand,
+              inferredFromTotals: false,
+              fixedDecimalDrop: false,
+            };
+          }
+          if (
+            reconcileCasePackLineMath({
+              quantity: cand,
+              unitPrice,
+              totalAmount,
+              description: String(description || ''),
+              isPromotional: false,
+            }).mode === 'case_pack'
+          ) {
+            return {
+              quantity: cand,
+              inferredFromTotals: false,
+              fixedDecimalDrop: false,
+            };
+          }
+          if (
+            isTaxInclusiveLineMathValid({
+              quantity: cand,
+              unitPrice,
+              totalAmount,
+            }).valid
+          ) {
+            return {
+              quantity: cand,
+              inferredFromTotals: false,
+              fixedDecimalDrop: false,
+            };
+          }
+        }
+      }
+
+      // Trailing-zero spaced columns (e.g. "2 0 0" or "3 0 0 0" = Cases/Packs/Singles)
+      // when collapsed value does not reconcile to totalAmount.
+      if (tokens[0] > 0 && tokens.slice(1).every((n) => n === 0)) {
+        return {
+          quantity: tokens[0],
+          inferredFromTotals: false,
+          fixedDecimalDrop: false,
+        };
+      }
+    }
+  }
 
   if (parsedQty === null || parsedQty <= 0) {
     if (unitPrice > 0 && totalAmount > 0) {
@@ -984,8 +1081,16 @@ export function normalizeQuantityValue(params: {
     const scaled = cleanQty / 1000;
     if (
       scaled > 0 &&
-      Math.abs(scaled * unitPrice - totalAmount) <=
-        BIM_V1_THRESHOLDS.DECIMAL_DROP_TOLERANCE
+      (Math.abs(scaled * unitPrice - totalAmount) <=
+        BIM_V1_THRESHOLDS.DECIMAL_DROP_TOLERANCE ||
+        reconcileCasePackLineMath({
+          quantity: scaled,
+          unitPrice,
+          totalAmount,
+          description: String(description || ''),
+          isPromotional: false,
+          requireDescriptionMatch: true,
+        }).mode === 'case_pack')
     ) {
       return {
         quantity: Number(scaled.toFixed(3)),
@@ -3105,6 +3210,8 @@ export function processDocumentAiInvoice(
       promotionalLineCount += 1;
       const qtyNorm = normalizeQuantityValue({
         rawQuantity: line.rawQtyVal ?? line.rawQtyText,
+        rawQuantityText: line.rawQtyText,
+        description: line.description,
         unitPrice: 0,
         totalAmount: 0,
       });
@@ -3131,6 +3238,8 @@ export function processDocumentAiInvoice(
     // Rule 3: Quantity Normalization & Case-vs-Pack Reconciliation
     const qtyNorm = normalizeQuantityValue({
       rawQuantity: line.rawQtyVal ?? line.rawQtyText,
+      rawQuantityText: line.rawQtyText,
+      description: line.description,
       unitPrice: rawUnit,
       totalAmount: rawTotal,
     });

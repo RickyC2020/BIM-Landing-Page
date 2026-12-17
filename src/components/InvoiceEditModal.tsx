@@ -33,6 +33,9 @@ import {
   type PreSavePriceCheckResult,
 } from '../utils/priceCheck';
 import {
+  isPackCaseUomTransition,
+  isTaxInclusiveLineMathValid,
+  reconcileCasePackLineMath,
   resolveCasePackUnitSync,
   type CasePackUnitSyncResult,
 } from '@bim/ledger-core';
@@ -1069,15 +1072,28 @@ export function InvoiceEditModal({
                     const itemHistMedian =
                       (itemNormKey && itemMedianByKey.get(itemNormKey)) || 0;
                     const referenceMedian = itemHistMedian || supplierMedianPrice;
+                    const itemDescText = `${it.nameEn || ''} ${it.nameZh || ''}`.trim();
+                    const isPackCaseRefTransition =
+                      referenceMedian > 0 &&
+                      unitNum > 0 &&
+                      isPackCaseUomTransition(unitNum, referenceMedian, itemDescText);
+                    const isPackCaseHistTransition =
+                      itemHistMedian > 0 &&
+                      unitNum > 0 &&
+                      isPackCaseUomTransition(unitNum, itemHistMedian, itemDescText);
                     const hasHighUnitVsHistory =
                       qtyNum === 1 &&
                       referenceMedian > 0 &&
+                      !isPackCaseRefTransition &&
                       unitNum >= referenceMedian * 2.5;
                     const isMultiPackCaseDesc = /\b\d+\s*[xX×]\s*\d*|\b\d+\s*(?:pk|pack|cs|case)\b/i.test(
-                      `${it.nameEn || ''} ${it.nameZh || ''}`,
+                      itemDescText,
                     );
                     const hasHighMultiPackUnit =
-                      qtyNum === 1 && unitNum > 10000 && isMultiPackCaseDesc;
+                      qtyNum === 1 &&
+                      unitNum > 10000 &&
+                      isMultiPackCaseDesc &&
+                      !isPackCaseRefTransition;
                     const hasUnitEqualLineTotal =
                       qtyNum > 1 &&
                       totalNum > 0 &&
@@ -1094,8 +1110,33 @@ export function InvoiceEditModal({
                       qtyChangedFromOrigWithSameUnit;
 
                     const mathTolerance = Math.max(1.0, totalNum * 0.005);
+                    const isTaxInclusiveValid =
+                      qtyNum > 0 &&
+                      unitNum > 0 &&
+                      totalNum > 0 &&
+                      isTaxInclusiveLineMathValid({
+                        quantity: qtyNum,
+                        unitPrice: unitNum,
+                        totalAmount: totalNum,
+                        gctAmount: it.gctAmount,
+                      }).valid;
+                    const isCasePackValid =
+                      Boolean(it.isCasePackPricing) ||
+                      (qtyNum > 0 &&
+                        unitNum > 0 &&
+                        totalNum > 0 &&
+                        reconcileCasePackLineMath({
+                          quantity: qtyNum,
+                          unitPrice: unitNum,
+                          totalAmount: totalNum,
+                          gctAmount: it.gctAmount,
+                          description: itemDescText,
+                          isPromotional: Boolean(it.isPromotional || it.isSample),
+                        }).mode === 'case_pack');
                     const hasMathMismatch =
                       !isType1Swap &&
+                      !isTaxInclusiveValid &&
+                      !isCasePackValid &&
                       qtyNum > 0 &&
                       unitNum > 0 &&
                       totalNum > 0 &&
@@ -1103,6 +1144,7 @@ export function InvoiceEditModal({
                     const hasLowPriceAnomaly =
                       !isType1Swap &&
                       !hasMathMismatch &&
+                      !isPackCaseHistTransition &&
                       itemHistMedian > 0 &&
                       unitNum > 0 &&
                       unitNum < itemHistMedian * 0.6;
@@ -1302,7 +1344,8 @@ export function InvoiceEditModal({
                                     )
                                   )}
                                 </>
-                              ) : (
+                              ) : hasMathMismatch &&
+                                Math.abs(expectedLineTotal - totalNum) > 0.01 ? (
                                 <>
                                   <button
                                     type="button"
@@ -1339,7 +1382,7 @@ export function InvoiceEditModal({
                                     </button>
                                   )}
                                 </>
-                              )}
+                              ) : null}
                             </div>
                           </div>
                         )}
