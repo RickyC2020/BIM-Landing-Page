@@ -179,7 +179,13 @@ export const LedgerRow = memo(function LedgerRow({
           />
         </td>
         <td className="py-2.5 pl-2 pr-1.5 xl:pl-3 xl:pr-2 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
-          {formatDisplayDate(inv.date)}
+          {formatDisplayDate(
+            typeof inv.createdAtMs === 'number' &&
+              Number.isFinite(inv.createdAtMs) &&
+              inv.createdAtMs > 0
+              ? new Date(inv.createdAtMs).toISOString().slice(0, 10)
+              : inv.scannedDate || inv.date,
+          )}
         </td>
         <td className="py-2.5 px-1.5 xl:px-2 text-left font-semibold text-[#0F172A]">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -324,6 +330,9 @@ export const LedgerRow = memo(function LedgerRow({
         <td className="py-2.5 px-1.5 xl:px-2 text-left font-mono text-[#475569]">
           <span>{normalizeInvoiceNumberDisplay(inv.invoiceNumber)}</span>
         </td>
+        <td className="py-2.5 px-1.5 xl:px-2 text-left font-mono text-[#64748B] tabular-nums whitespace-nowrap">
+          {formatDisplayDate(inv.date)}
+        </td>
         <td className="py-2.5 px-1.5 xl:px-2 text-left">
           <div className="flex items-center gap-1.5">
             {isNonPayableOrPaid ||
@@ -385,31 +394,31 @@ export const LedgerRow = memo(function LedgerRow({
           })}
         </td>
         <td className="py-2.5 px-1.5 text-left whitespace-nowrap">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenEdit(inv);
-            }}
-            aria-label={editBtnLabel}
-            title={editBtnLabel}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] transition-colors hover:border-[#0F172A] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
-          >
-            <Pencil className="h-3.5 w-3.5 shrink-0" />
-          </button>
-        </td>
-        <td className="py-2.5 px-1.5 text-left whitespace-nowrap">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenDetail(inv);
-            }}
-            className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11px] font-semibold text-[#3B6E9C] whitespace-nowrap transition-colors hover:border-[#3B6E9C] hover:bg-[#F0F9FF] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
-          >
-            <Eye className="h-3 w-3 shrink-0" />
-            <span>{viewInvoiceBtnLabel}</span>
-          </button>
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenEdit(inv);
+              }}
+              aria-label={editBtnLabel}
+              title={editBtnLabel}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] transition-colors hover:border-[#0F172A] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5 shrink-0" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenDetail(inv);
+              }}
+              className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11px] font-semibold text-[#3B6E9C] whitespace-nowrap transition-colors hover:border-[#3B6E9C] hover:bg-[#F0F9FF] focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
+            >
+              <Eye className="h-3 w-3 shrink-0" />
+              <span>{viewInvoiceBtnLabel}</span>
+            </button>
+          </div>
         </td>
         <td className="py-2.5 pl-1.5 pr-3 text-left whitespace-nowrap">
           <button

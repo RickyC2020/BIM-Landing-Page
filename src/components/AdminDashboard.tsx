@@ -4040,7 +4040,7 @@ export function AdminDashboard({
                           </th>
                           <th
                             aria-sort={
-                              sortField === 'date' || sortField === 'dateAdded'
+                              sortField === 'dateAdded'
                                 ? sortDirection === 'asc'
                                   ? 'ascending'
                                   : 'descending'
@@ -4048,70 +4048,38 @@ export function AdminDashboard({
                             }
                             className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 pl-3 pr-2 text-left whitespace-nowrap"
                           >
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (sortField === 'date') {
-                                    setSortDirection((prev) =>
-                                      prev === 'desc' ? 'asc' : 'desc',
-                                    );
-                                  } else {
-                                    setSortField('date');
-                                    setSortDirection('desc');
-                                  }
-                                }}
-                                className={`inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer ${sortField === 'date'
-                                  ? 'text-[#0F172A]'
-                                  : 'text-[#64748B] hover:text-[#0F172A]'
-                                  }`}
-                              >
-                                <span>{c.colDate}</span>
-                                {sortField === 'date' && (
-                                  <span
-                                    className="text-[11px] font-bold text-[#3B6E9C]"
-                                    aria-hidden="true"
-                                  >
-                                    {sortDirection === 'asc' ? '↑' : '↓'}
-                                  </span>
-                                )}
-                              </button>
-                              <span className="text-[#CBD5E1]" aria-hidden="true">
-                                /
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (sortField === 'dateAdded') {
-                                    setSortDirection((prev) =>
-                                      prev === 'desc' ? 'asc' : 'desc',
-                                    );
-                                  } else {
-                                    setSortField('dateAdded');
-                                    setSortDirection('desc');
-                                  }
-                                }}
-                                title={
-                                  lang === 'zh'
-                                    ? '按添加到系统的时间排序'
-                                    : 'Sort by when the invoice was added to the system'
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (sortField === 'dateAdded') {
+                                  setSortDirection((prev) =>
+                                    prev === 'desc' ? 'asc' : 'desc',
+                                  );
+                                } else {
+                                  setSortField('dateAdded');
+                                  setSortDirection('desc');
                                 }
-                                className={`inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer ${sortField === 'dateAdded'
-                                  ? 'text-[#0F172A]'
-                                  : 'text-[#64748B] hover:text-[#0F172A]'
-                                  }`}
-                              >
-                                <span>{c.colDateAdded}</span>
-                                {sortField === 'dateAdded' && (
-                                  <span
-                                    className="text-[11px] font-bold text-[#3B6E9C]"
-                                    aria-hidden="true"
-                                  >
-                                    {sortDirection === 'asc' ? '↑' : '↓'}
-                                  </span>
-                                )}
-                              </button>
-                            </div>
+                              }}
+                              title={
+                                lang === 'zh'
+                                  ? '按添加到系统的时间排序'
+                                  : 'Sort by when the invoice was added to the system'
+                              }
+                              className={`inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer ${sortField === 'dateAdded'
+                                ? 'text-[#0F172A]'
+                                : 'text-[#64748B] hover:text-[#0F172A]'
+                                }`}
+                            >
+                              <span>{c.colDateAdded}</span>
+                              {sortField === 'dateAdded' && (
+                                <span
+                                  className="text-[11px] font-bold text-[#3B6E9C]"
+                                  aria-hidden="true"
+                                >
+                                  {sortDirection === 'asc' ? '↑' : '↓'}
+                                </span>
+                              )}
+                            </button>
                           </th>
                           <th
                             aria-sort={
@@ -4154,6 +4122,44 @@ export function AdminDashboard({
                           <th className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 xl:px-2.5 text-left whitespace-nowrap">
                             {c.colInvoice}
                           </th>
+                          <th
+                            aria-sort={
+                              sortField === 'date'
+                                ? sortDirection === 'asc'
+                                  ? 'ascending'
+                                  : 'descending'
+                                : 'none'
+                            }
+                            className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 xl:px-2.5 text-left whitespace-nowrap"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (sortField === 'date') {
+                                  setSortDirection((prev) =>
+                                    prev === 'desc' ? 'asc' : 'desc',
+                                  );
+                                } else {
+                                  setSortField('date');
+                                  setSortDirection('desc');
+                                }
+                              }}
+                              className={`inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer ${sortField === 'date'
+                                ? 'text-[#0F172A]'
+                                : 'text-[#64748B] hover:text-[#0F172A]'
+                                }`}
+                            >
+                              <span>{lang === 'zh' ? '发票日期' : 'Invoice Date'}</span>
+                              {sortField === 'date' && (
+                                <span
+                                  className="text-[11px] font-bold text-[#3B6E9C]"
+                                  aria-hidden="true"
+                                >
+                                  {sortDirection === 'asc' ? '↑' : '↓'}
+                                </span>
+                              )}
+                            </button>
+                          </th>
                           <th className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 xl:px-2.5 text-left whitespace-nowrap">
                             {c.colStatus}
                           </th>
@@ -4168,11 +4174,7 @@ export function AdminDashboard({
                           </th>
                           <th
                             className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 text-left"
-                            aria-label={c.colEdit}
-                          />
-                          <th
-                            className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 px-1.5 text-left"
-                            aria-label={c.colViewInvoice}
+                            aria-label={`${c.colEdit} / ${c.colViewInvoice}`}
                           />
                           <th className="sticky top-0 xl:top-[68px] z-20 bg-slate-50 border-b border-slate-200 py-2.5 pl-1.5 pr-3 text-left whitespace-nowrap">
                             {c.colItems}
