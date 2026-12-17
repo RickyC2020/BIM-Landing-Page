@@ -791,6 +791,66 @@ export function extractPackMultipliersFromDescription(description: string): numb
   return Array.from(multipliers);
 }
 
+/**
+ * Extracts explicit bulk weight/volume/container multipliers (including decimals)
+ * from product descriptions or UOM labels (e.g. `20KG KEG`, `22.68KG`, `50LB`,
+ * `18.9L`, `30L`, `5GAL`, `2X10KG` -> `20`, `uom: "25KG"`).
+ * Kept separate from `extractPackMultipliersFromDescription` so case-pack unit
+ * expansion (`resolveCasePackUnitSync`) never rewrites keg/bag quantities.
+ */
+export function extractWeightOrVolumeMultipliers(
+  description: string,
+  uom?: string | null,
+): number[] {
+  const combined = [String(description || ''), String(uom || '')]
+    .filter(Boolean)
+    .join(' ');
+  if (!combined) return [];
+  const multipliers = new Set<number>();
+  const addVal = (val: number) => {
+    if (Number.isFinite(val) && val >= 1.5 && val <= 1000) {
+      multipliers.add(Number(val.toFixed(4)));
+    }
+  };
+
+  // Compound pack × weight/volume (e.g. "2X10KG" -> 20, "4x5LB" -> 20, "6x2.5L" -> 15)
+  const compoundWeightRe =
+    /\b(\d+(?:\.\d+)?)\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*(?:kgs?|kilos?|kilograms?|lbs?|pounds?|ltrs?|liters?|litres?|lt|l|gals?|gallons?)\b/gi;
+  let compMatch: RegExpExecArray | null = compoundWeightRe.exec(combined);
+  while (compMatch !== null) {
+    const a = parseFloat(compMatch[1]);
+    const b = parseFloat(compMatch[2]);
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      addVal(a * b);
+      addVal(b);
+    }
+    compMatch = compoundWeightRe.exec(combined);
+  }
+
+  // Standalone bulk weight/volume size (e.g. "20KG", "22.68 KG", "50LB", "18.9L", "15.5 GAL")
+  const weightRe =
+    /\b(\d+(?:\.\d+)?)\s*(?:kgs?|kilos?|kilograms?|lbs?|pounds?|ltrs?|liters?|litres?|lt|l|gals?|gallons?)\b/gi;
+  let wMatch: RegExpExecArray | null = weightRe.exec(combined);
+  while (wMatch !== null) {
+    addVal(parseFloat(wMatch[1]));
+    wMatch = weightRe.exec(combined);
+  }
+
+  // Numeric pack count embedded directly in UOM (e.g. uom: "24PK", "12CS", "20KG")
+  const cleanUom = String(uom || '').trim();
+  if (cleanUom) {
+    const uomCountRe =
+      /\b(\d+(?:\.\d+)?)\s*(?:pk|pks|pack|packs|cs|case|cases|ct|ctn|bx|box|pcs|keg|kegs|bag|bags|drum|drums)\b/gi;
+    let uMatch: RegExpExecArray | null = uomCountRe.exec(cleanUom);
+    while (uMatch !== null) {
+      addVal(parseFloat(uMatch[1]));
+      uMatch = uomCountRe.exec(cleanUom);
+    }
+  }
+
+  return Array.from(multipliers);
+}
+
 export interface CasePackUnitSyncResult {
   applicable: boolean;
   mode: 'none' | 'expand_case_qty' | 'split_case_price';
@@ -1587,6 +1647,7 @@ export function isTaxInclusiveLineMathValid(params: {
   unitPrice: number;
   totalAmount: number;
   gctAmount?: number | null;
+  taxRate?: number | null;
 }): TaxInclusiveLineMathResult {
   const qty = Number(params.quantity) || 0;
   const unit = Number(params.unitPrice) || 0;
@@ -1594,6 +1655,16 @@ export function isTaxInclusiveLineMathValid(params: {
   const gct =
     params.gctAmount !== undefined && params.gctAmount !== null
       ? Number(params.gctAmount)
+      : 0;
+  const rawRate =
+    params.taxRate !== undefined && params.taxRate !== null
+      ? Number(params.taxRate)
+      : 0;
+  const normalizedRate =
+    Number.isFinite(rawRate) && rawRate > 0
+      ? rawRate > 1
+        ? rawRate / 100
+        : rawRate
       : 0;
 
   const preTaxSubtotal = qty > 0 && unit > 0 ? round2(qty * unit) : 0;
@@ -1618,15 +1689,21 @@ export function isTaxInclusiveLineMathValid(params: {
     }
   }
 
-  // 2. Standard 15% GCT-inclusive line total (`preTaxSubtotal * 1.15 ≈ total`)
-  const expected15Gct = round2(preTaxSubtotal * 0.15);
-  const expected15Total = round2(preTaxSubtotal + expected15Gct);
-  if (Math.abs(expected15Total - total) <= tol) {
-    return {
-      valid: true,
-      preTaxSubtotal,
-      inferredGctAmount: round2(total - preTaxSubtotal),
-    };
+  // 2. Standard 15% Jamaican GCT or explicit/inferred invoice tax rate (`preTaxSubtotal * (1 + rate) ≈ total`)
+  const candidateRates = [0.15];
+  if (normalizedRate >= 0.04 && normalizedRate <= 0.35) {
+    candidateRates.push(normalizedRate);
+  }
+  for (const rate of candidateRates) {
+    const expectedTax = round2(preTaxSubtotal * rate);
+    const expectedTotal = round2(preTaxSubtotal + expectedTax);
+    if (Math.abs(expectedTotal - total) <= tol) {
+      return {
+        valid: true,
+        preTaxSubtotal,
+        inferredGctAmount: round2(total - preTaxSubtotal),
+      };
+    }
   }
 
   return { valid: false, preTaxSubtotal, inferredGctAmount: null };
@@ -1945,7 +2022,10 @@ export function reconcileCasePackLineMath(params: {
   unitPrice: number;
   totalAmount: number;
   gctAmount?: number | null;
+  taxRate?: number | null;
   description?: string;
+  uom?: string | null;
+  casePackMultiplier?: number | null;
   isPromotional?: boolean;
   requireDescriptionMatch?: boolean;
 }): CasePackMathResult {
@@ -1954,7 +2034,10 @@ export function reconcileCasePackLineMath(params: {
     unitPrice,
     totalAmount,
     gctAmount = null,
+    taxRate = null,
     description = '',
+    uom = null,
+    casePackMultiplier = null,
     isPromotional = false,
     requireDescriptionMatch = false,
   } = params;
@@ -1984,15 +2067,52 @@ export function reconcileCasePackLineMath(params: {
   }
 
   if (quantity > 0 && unitPrice > 0 && totalAmount > 0) {
-    const descMultipliers = extractPackMultipliersFromDescription(description);
-    for (const mult of descMultipliers) {
-      const diff = Math.abs(quantity * mult * unitPrice - totalAmount);
-      if (diff <= BIM_V1_THRESHOLDS.MATH_TOLERANCE) {
+    const candidateMults = new Set<number>();
+    if (
+      typeof casePackMultiplier === 'number' &&
+      Number.isFinite(casePackMultiplier) &&
+      casePackMultiplier >= 1.5
+    ) {
+      candidateMults.add(casePackMultiplier);
+    }
+    for (const m of extractPackMultipliersFromDescription(description)) {
+      candidateMults.add(m);
+    }
+    for (const m of extractWeightOrVolumeMultipliers(description, uom)) {
+      candidateMults.add(m);
+    }
+
+    for (const mult of candidateMults) {
+      const effectiveUnits = quantity * mult;
+      const multTol = Math.max(
+        BIM_V1_THRESHOLDS.MATH_TOLERANCE,
+        0.2,
+        Number((effectiveUnits * 0.006).toFixed(2)),
+        round2(totalAmount * 0.002),
+      );
+      const diff = Math.abs(effectiveUnits * unitPrice - totalAmount);
+      if (diff <= multTol) {
         return {
           valid: true,
           mode: 'case_pack',
           casePackMultiplier: mult,
           diff: round2(diff),
+        };
+      }
+      if (
+        isTaxInclusiveLineMathValid({
+          quantity: effectiveUnits,
+          unitPrice,
+          totalAmount,
+          gctAmount,
+          taxRate,
+        }).valid
+      ) {
+        return {
+          valid: true,
+          mode: 'case_pack',
+          casePackMultiplier: mult,
+          diff: 0,
         };
       }
     }
@@ -2003,6 +2123,7 @@ export function reconcileCasePackLineMath(params: {
         unitPrice,
         totalAmount,
         gctAmount,
+        taxRate,
       }).valid
     ) {
       return {
@@ -2020,8 +2141,14 @@ export function reconcileCasePackLineMath(params: {
         roundedMult >= BIM_V1_THRESHOLDS.CASE_PACK_MIN_MULTIPLIER &&
         roundedMult <= BIM_V1_THRESHOLDS.CASE_PACK_MAX_MULTIPLIER
       ) {
-        const diff = Math.abs(quantity * roundedMult * unitPrice - totalAmount);
-        if (diff <= BIM_V1_THRESHOLDS.MATH_TOLERANCE) {
+        const effectiveUnits = quantity * roundedMult;
+        const multTol = Math.max(
+          BIM_V1_THRESHOLDS.MATH_TOLERANCE,
+          0.2,
+          Number((effectiveUnits * 0.006).toFixed(2)),
+        );
+        const diff = Math.abs(effectiveUnits * unitPrice - totalAmount);
+        if (diff <= multTol) {
           return {
             valid: true,
             mode: 'case_pack',

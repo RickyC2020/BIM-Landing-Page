@@ -25,6 +25,12 @@ export interface LedgerLineItem {
   mathResolved?: boolean;
   skuLinked?: boolean;
   uom?: string | null;
+  weight?: number | string | null;
+  netWeight?: number | string | null;
+  discount?: number | string | null;
+  discountAmount?: number | string | null;
+  discountPercent?: number | string | null;
+  discountPct?: number | string | null;
   gctAmount?: number | null;
   taxMode?: LineItemTaxMode;
   isPromotional?: boolean;

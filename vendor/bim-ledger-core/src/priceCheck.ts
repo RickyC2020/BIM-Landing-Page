@@ -35,6 +35,162 @@ const NON_PRODUCT_LINE_PATTERNS: RegExp[] = [
 
 const SKU_PLACEHOLDER_RE = /^(n\/?a|null|undefined|none|-+|—)$/i;
 
+const WEIGHT_OR_KEG_UOM_RE =
+  /^(?:kgs?|kilos?|kilograms?|lbs?|pounds?|g|gm|gms|grams?|oz|ozs|l|lt|ltr|ltrs|liters?|litres?|gals?|gallons?|kegs?|drums?|casks?)$/i;
+
+const WEIGHT_OR_KEG_DESC_RE =
+  /(?:\/\s*(?:kg|lb|kilo|l|ltr)\b|\b(?:per\s+(?:kg|lb|kilo|pound|l|ltr)|catch\s*weight|by\s+weight|kegs?)\b)/i;
+
+function isWeightOrKegBilledItem(
+  item: LedgerLineItem | null | undefined,
+  rawName: string,
+): boolean {
+  const cleanUom = String(item?.uom || '').trim();
+  if (cleanUom && WEIGHT_OR_KEG_UOM_RE.test(cleanUom)) return true;
+  if (rawName && WEIGHT_OR_KEG_DESC_RE.test(rawName)) return true;
+  const w = parseNum(item?.netWeight ?? item?.weight);
+  return w > 0;
+}
+
+function getDecimalPlaces(n: number): number {
+  if (!Number.isFinite(n) || Number.isInteger(n)) return 0;
+  const s = n.toString();
+  const dotIdx = s.indexOf('.');
+  if (dotIdx < 0) return 0;
+  return Math.min(4, s.length - dotIdx - 1);
+}
+
+function computeLineMathTolerance(
+  qty: number,
+  unitPrice: number,
+  lineTotal: number,
+  isWeightItem: boolean,
+): number {
+  const baseTol = Math.max(0.2, Number((qty * 0.006).toFixed(2)));
+  if (qty > 0 && !Number.isInteger(qty) && unitPrice > 0 && lineTotal > 0) {
+    const decimals = getDecimalPlaces(qty);
+    const halfStep = decimals <= 1 ? 0.05 : decimals === 2 ? 0.005 : 0.0005;
+    const qtyRoundingAllowance = Math.min(
+      halfStep * unitPrice * 1.05,
+      Math.max(baseTol, lineTotal * 0.015),
+    );
+    return Math.max(baseTol, Number(qtyRoundingAllowance.toFixed(2)));
+  }
+  if (isWeightItem && lineTotal > 0) {
+    return Math.max(baseTol, Number((lineTotal * 0.002).toFixed(2)));
+  }
+  return baseTol;
+}
+
+function isExplicitWeightLineValid(
+  item: LedgerLineItem | null | undefined,
+  unitPrice: number,
+  lineTotal: number,
+  taxRate: number | null,
+): boolean {
+  const w = parseNum(item?.netWeight ?? item?.weight);
+  if (w <= 0 || unitPrice <= 0 || lineTotal <= 0) return false;
+  const tol = computeLineMathTolerance(w, unitPrice, lineTotal, true);
+  if (Math.abs(w * unitPrice - lineTotal) <= tol) return true;
+  return isTaxInclusiveLineMathValid({
+    quantity: w,
+    unitPrice,
+    totalAmount: lineTotal,
+    gctAmount: item?.gctAmount,
+    taxRate,
+  }).valid;
+}
+
+function isLineDiscountMathValid(
+  item: LedgerLineItem | null | undefined,
+  qty: number,
+  unitPrice: number,
+  lineTotal: number,
+  tol: number,
+): boolean {
+  if (!item || qty <= 0 || unitPrice <= 0 || lineTotal <= 0) return false;
+  const gross = qty * unitPrice;
+  const discAmt = parseNum(item.discountAmount ?? item.discount);
+  if (discAmt > 0 && Math.abs(gross - discAmt - lineTotal) <= tol) {
+    return true;
+  }
+  const discPct = parseNum(item.discountPercent ?? item.discountPct);
+  if (
+    discPct > 0 &&
+    discPct < 100 &&
+    Math.abs(gross * (1 - discPct / 100) - lineTotal) <= Math.max(tol, lineTotal * 0.002)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isReverseTaxInclusiveUnitValid(
+  qty: number,
+  unitPrice: number,
+  lineTotal: number,
+  effectiveTaxRate: number | null,
+  invoiceTotalsReconcile: boolean,
+  cleanTax: number,
+): boolean {
+  if (!invoiceTotalsReconcile || qty <= 0 || unitPrice <= 0 || lineTotal <= 0) {
+    return false;
+  }
+  if (cleanTax <= 0 && effectiveTaxRate === null) return false;
+  const gross = qty * unitPrice;
+  if (gross <= lineTotal) return false;
+  const rates = [0.15];
+  if (effectiveTaxRate !== null && effectiveTaxRate >= 0.04 && effectiveTaxRate <= 0.35) {
+    rates.push(effectiveTaxRate);
+  }
+  const tol = Math.max(0.2, Number((qty * 0.006).toFixed(2)), lineTotal * 0.002);
+  for (const rate of rates) {
+    const grossFromPreTax = Math.round(lineTotal * (1 + rate) * 100) / 100;
+    if (Math.abs(grossFromPreTax - gross) <= tol) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isCatchWeightLineValid(
+  item: LedgerLineItem | null | undefined,
+  rawName: string,
+  qty: number,
+  unitPrice: number,
+  lineTotal: number,
+  invoiceTotalsReconcile: boolean,
+): boolean {
+  if (!invoiceTotalsReconcile) return false;
+  if (!isWeightOrKegBilledItem(item, rawName)) return false;
+  if (qty <= 0 || unitPrice <= 0 || lineTotal <= qty * unitPrice) return false;
+
+  const ratio = lineTotal / (qty * unitPrice);
+  const impliedUnits = lineTotal / unitPrice;
+  const roundedImplied = Math.round(impliedUnits);
+  // Do not suppress small off-by-1 / off-by-2 integer quantity OCR typos
+  if (
+    roundedImplied >= 1 &&
+    Math.abs(roundedImplied * unitPrice - lineTotal) <= 0.02 &&
+    Math.abs(roundedImplied - qty) <= 2
+  ) {
+    return false;
+  }
+  if (ratio >= 1.5 && ratio <= 500) {
+    return true;
+  }
+  // Single-container fractional catch weight (e.g. 1 piece/pack weighing 1.35 kg)
+  if (
+    qty === 1 &&
+    ratio > 1.05 &&
+    ratio < 1.5 &&
+    Math.abs(impliedUnits - roundedImplied) >= 0.02
+  ) {
+    return true;
+  }
+  return false;
+}
+
 const STANDARD_PACK_CASE_MULTIPLIERS = new Set<number>([
   4, 6, 8, 10, 12, 15, 16, 18, 20, 24, 25, 30, 32, 36, 40, 48, 50, 60, 72, 96, 100,
 ]);
@@ -378,17 +534,29 @@ export function getLineItemCheckDetails({
   const curr = currencyPrefix(currency);
   const reasons: string[] = [];
 
+  const rawName = getRawItemName(item);
   const expectedTotal = qty * unitPrice;
   const diff = lineTotal - expectedTotal;
+  const isWeightItem = isWeightOrKegBilledItem(item, rawName);
+  const lineCheckTol = Math.max(
+    LEDGER_RULES.LINE_MATH_CHECK_MIN_TOLERANCE,
+    lineTotal * LEDGER_RULES.LINE_MATH_CHECK_REL_TOLERANCE,
+    computeLineMathTolerance(qty, unitPrice, lineTotal, isWeightItem),
+  );
   const isPromoOrCasePack =
     Boolean(item?.isPromotional || item?.isSample || item?.isCasePackPricing) ||
     reconcileCasePackLineMath({
       quantity: qty,
       unitPrice,
       totalAmount: lineTotal,
-      description: getRawItemName(item),
+      gctAmount: item?.gctAmount,
+      description: rawName,
+      uom: item?.uom,
+      casePackMultiplier: item?.casePackMultiplier,
       requireDescriptionMatch: true,
-    }).mode === 'case_pack';
+    }).mode === 'case_pack' ||
+    isExplicitWeightLineValid(item, unitPrice, lineTotal, null) ||
+    isLineDiscountMathValid(item, qty, unitPrice, lineTotal, lineCheckTol);
   const isTaxInclusiveValid =
     item?.taxMode === 'tax_inclusive' ||
     isTaxInclusiveLineMathValid({
@@ -403,11 +571,7 @@ export function getLineItemCheckDetails({
     qty > 0 &&
     unitPrice > 0 &&
     lineTotal > 0 &&
-    Math.abs(diff) >
-      Math.max(
-        LEDGER_RULES.LINE_MATH_CHECK_MIN_TOLERANCE,
-        lineTotal * LEDGER_RULES.LINE_MATH_CHECK_REL_TOLERANCE,
-      );
+    Math.abs(diff) > lineCheckTol;
 
   if (mathMismatch) {
     const diffSign = diff >= 0 ? '+' : '-';
@@ -1232,6 +1396,7 @@ export function evaluatePreSavePriceChecks({
   invoiceTotal = 0,
   taxAmount = 0,
   tax = 0,
+  taxRate,
   discountAmount = 0,
   creditNoteAmount = 0,
   returnsTotal = 0,
@@ -1247,6 +1412,7 @@ export function evaluatePreSavePriceChecks({
   invoiceTotal?: number;
   taxAmount?: number;
   tax?: number;
+  taxRate?: number;
   discountAmount?: number;
   creditNoteAmount?: number;
   returnsTotal?: number;
@@ -1260,6 +1426,92 @@ export function evaluatePreSavePriceChecks({
   const curr = currencyPrefix(currency);
   const historySource = existingInvoices ?? existingReceipts ?? [];
 
+  const cleanTax = Number(taxAmount || tax) || 0;
+  const cleanDiscount = Number(discountAmount) || 0;
+  const cleanCreditNote = Math.max(0, Number(creditNoteAmount) || 0);
+  const cleanReturns = Math.abs(Number(returnsTotal) || 0);
+  const cleanSubtotal = Number(subtotal) || 0;
+  const effectiveGrossInvoiceTotal =
+    invoiceTotal > 0
+      ? invoiceTotal + cleanReturns + cleanCreditNote + Math.max(0, cleanDiscount)
+      : 0;
+
+  let effectiveTaxRate: number | null = null;
+  const explicitTaxRateNum = Number(taxRate);
+  if (Number.isFinite(explicitTaxRateNum) && explicitTaxRateNum > 0) {
+    effectiveTaxRate =
+      explicitTaxRateNum > 1 ? explicitTaxRateNum / 100 : explicitTaxRateNum;
+  } else if (cleanTax > 0) {
+    const preTaxBase =
+      cleanSubtotal > 0
+        ? cleanSubtotal
+        : invoiceTotal > cleanTax
+          ? invoiceTotal - cleanTax
+          : 0;
+    if (preTaxBase > 0) {
+      const derived = cleanTax / preTaxBase;
+      if (derived >= 0.04 && derived <= 0.35) {
+        effectiveTaxRate = derived;
+      }
+    }
+  }
+
+  let itemsSum = 0;
+  for (let idx = 0; idx < safeItems.length; idx += 1) {
+    const { totalPrice: lineTotal } = resolveLineValues(safeItems[idx], {
+      preserveExplicitUnitPrice: true,
+    });
+    itemsSum += lineTotal;
+  }
+
+  let subtotalWarning: string | null = null;
+  let invoiceTotalsReconcile = false;
+  if (safeItems.length > 0 && invoiceTotal > 0 && itemsSum > 0) {
+    const netItemsSum = itemsSum - cleanReturns;
+    const candidateTotals = [invoiceTotal];
+    if (cleanCreditNote > 0) {
+      candidateTotals.push(Math.max(0, invoiceTotal - cleanCreditNote));
+      candidateTotals.push(invoiceTotal + cleanCreditNote);
+    }
+    const matchesTargetTotal = (target: number): boolean => {
+      const tol = Math.max(
+        LEDGER_RULES.PRE_SAVE_MATH_TOLERANCE,
+        LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
+        target * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
+      );
+      return (
+        Math.abs(netItemsSum + cleanTax - cleanDiscount - target) <= tol ||
+        Math.abs(netItemsSum - cleanDiscount - target) <= tol ||
+        Math.abs(itemsSum + cleanTax - cleanDiscount - target) <= tol ||
+        Math.abs(itemsSum - target) <= tol ||
+        (cleanCreditNote > 0 &&
+          (Math.abs(netItemsSum + cleanTax - target) <= tol ||
+            Math.abs(netItemsSum - target) <= tol))
+      );
+    };
+    const matchesAnyTotal = candidateTotals.some(matchesTargetTotal);
+    const matchesExplicitSubtotal =
+      cleanSubtotal > 0 &&
+      (Math.abs(itemsSum - cleanSubtotal) <=
+        Math.max(
+          LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
+          cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
+        ) ||
+        (cleanReturns > 0 &&
+          Math.abs(netItemsSum - cleanSubtotal) <=
+            Math.max(
+              LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
+              cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
+            )));
+    invoiceTotalsReconcile = matchesAnyTotal || matchesExplicitSubtotal;
+    if (!invoiceTotalsReconcile) {
+      subtotalWarning =
+        lang === 'zh'
+          ? `明细合计（${curr}${fmtMoney(itemsSum)}）与发票小计/总额（${curr}${fmtMoney(invoiceTotal)}）不一致`
+          : `Sum of line items (${curr}${fmtMoney(itemsSum)}) differs from invoice total (${curr}${fmtMoney(invoiceTotal)})`;
+    }
+  }
+
   const syntheticInvoice: LedgerInvoiceRecord = {
     id: '__presave__',
     supplier: String(supplier || '').trim(),
@@ -1267,18 +1519,16 @@ export function evaluatePreSavePriceChecks({
     date: '',
     currency,
     total: Number(invoiceTotal) || 0,
-    taxAmount: Number(taxAmount) || 0,
+    taxAmount: cleanTax,
     items: safeItems,
   };
   const historyMap = buildSupplierItemHistoryMap(syntheticInvoice, historySource);
 
-  let itemsSum = 0;
   for (let idx = 0; idx < safeItems.length; idx += 1) {
     const it = safeItems[idx];
     const { qty, unitPrice, totalPrice: lineTotal } = resolveLineValues(it, {
       preserveExplicitUnitPrice: true,
     });
-    itemsSum += lineTotal;
 
     if (isNonProductLine(it) || qty <= 0) continue;
 
@@ -1293,26 +1543,64 @@ export function evaluatePreSavePriceChecks({
     const prevPrice = historyEntry?.prevPrice ?? historyEntry?.median ?? 0;
 
     const isPromoLine = Boolean(it?.isPromotional || it?.isSample);
+    const isWeightItem = isWeightOrKegBilledItem(it, rawName);
+    const lineMathTolerance = computeLineMathTolerance(
+      qty,
+      unitPrice,
+      lineTotal,
+      isWeightItem,
+    );
+    const lineMathValidDirect =
+      lineTotal > 0 &&
+      unitPrice > 0 &&
+      Math.abs(qty * unitPrice - lineTotal) <= lineMathTolerance;
+
     const isCasePackValid =
       Boolean(it?.isCasePackPricing) ||
       reconcileCasePackLineMath({
         quantity: qty,
         unitPrice,
         totalAmount: lineTotal,
+        gctAmount: it?.gctAmount,
+        taxRate: effectiveTaxRate,
         description: rawName,
+        uom: it?.uom,
+        casePackMultiplier: it?.casePackMultiplier,
         requireDescriptionMatch: true,
-      }).mode === 'case_pack';
+      }).mode === 'case_pack' ||
+      isExplicitWeightLineValid(it, unitPrice, lineTotal, effectiveTaxRate) ||
+      isLineDiscountMathValid(it, qty, unitPrice, lineTotal, lineMathTolerance);
+
+    const isTaxInclusiveValid =
+      it?.taxMode === 'tax_inclusive' ||
+      isTaxInclusiveLineMathValid({
+        quantity: qty,
+        unitPrice,
+        totalAmount: lineTotal,
+        gctAmount: it?.gctAmount,
+        taxRate: effectiveTaxRate,
+      }).valid ||
+      isReverseTaxInclusiveUnitValid(
+        qty,
+        unitPrice,
+        lineTotal,
+        effectiveTaxRate,
+        invoiceTotalsReconcile,
+        cleanTax,
+      );
 
     const lineTotalAsUnitPrice =
       !it?.mathResolved &&
       !isPromoLine &&
       !isCasePackValid &&
+      !isTaxInclusiveValid &&
       qty > 1 &&
       unitPrice > 0 &&
       ((lineTotal > 0 && Math.abs(unitPrice - lineTotal) < 0.01) ||
-        (invoiceTotal > 0 &&
-          qty * unitPrice > invoiceTotal * 1.15 &&
-          unitPrice <= invoiceTotal * 1.05));
+        (!lineMathValidDirect &&
+          effectiveGrossInvoiceTotal > 0 &&
+          qty * unitPrice > effectiveGrossInvoiceTotal * 1.15 &&
+          unitPrice <= effectiveGrossInvoiceTotal * 1.05));
 
     if (lineTotalAsUnitPrice) {
       reasons.push(
@@ -1322,23 +1610,23 @@ export function evaluatePreSavePriceChecks({
       );
     }
 
-    const isTaxInclusiveValid =
-      it?.taxMode === 'tax_inclusive' ||
-      isTaxInclusiveLineMathValid({
-        quantity: qty,
+    const isCatchWeightValid =
+      !lineTotalAsUnitPrice &&
+      isCatchWeightLineValid(
+        it,
+        rawName,
+        qty,
         unitPrice,
-        totalAmount: lineTotal,
-        gctAmount: it?.gctAmount,
-      }).valid;
-    const lineMathTolerance = Math.max(
-      0.20,
-      Number((qty * 0.006).toFixed(2)),
-    );
+        lineTotal,
+        invoiceTotalsReconcile,
+      );
+
     const mathMismatch =
       !it?.mathResolved &&
       !isPromoLine &&
       !isCasePackValid &&
       !isTaxInclusiveValid &&
+      !isCatchWeightValid &&
       qty > 0 &&
       unitPrice > 0 &&
       lineTotal > 0 &&
@@ -1452,56 +1740,6 @@ export function evaluatePreSavePriceChecks({
         autoLinkedSku: resolvedMatch?.autoLinkedSku || null,
         reasons,
       });
-    }
-  }
-
-  let subtotalWarning: string | null = null;
-  if (safeItems.length > 0 && invoiceTotal > 0 && itemsSum > 0) {
-    const cleanTax = Number(taxAmount || tax) || 0;
-    const cleanDiscount = Number(discountAmount) || 0;
-    const cleanCreditNote = Math.max(0, Number(creditNoteAmount) || 0);
-    const cleanReturns = Math.abs(Number(returnsTotal) || 0);
-    const cleanSubtotal = Number(subtotal) || 0;
-    const netItemsSum = itemsSum - cleanReturns;
-    const candidateTotals = [invoiceTotal];
-    if (cleanCreditNote > 0) {
-      candidateTotals.push(Math.max(0, invoiceTotal - cleanCreditNote));
-      candidateTotals.push(invoiceTotal + cleanCreditNote);
-    }
-    const matchesTargetTotal = (target: number): boolean => {
-      const tol = Math.max(
-        LEDGER_RULES.PRE_SAVE_MATH_TOLERANCE,
-        LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
-        target * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
-      );
-      return (
-        Math.abs(netItemsSum + cleanTax - cleanDiscount - target) <= tol ||
-        Math.abs(netItemsSum - cleanDiscount - target) <= tol ||
-        Math.abs(itemsSum - target) <= tol ||
-        (cleanCreditNote > 0 &&
-          (Math.abs(netItemsSum + cleanTax - target) <= tol ||
-            Math.abs(netItemsSum - target) <= tol))
-      );
-    };
-    const matchesAnyTotal = candidateTotals.some(matchesTargetTotal);
-    const matchesExplicitSubtotal =
-      cleanSubtotal > 0 &&
-      (Math.abs(itemsSum - cleanSubtotal) <=
-        Math.max(
-          LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
-          cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
-        ) ||
-        (cleanReturns > 0 &&
-          Math.abs(netItemsSum - cleanSubtotal) <=
-            Math.max(
-              LEDGER_RULES.SUBTOTAL_MIN_TOLERANCE,
-              cleanSubtotal * LEDGER_RULES.SUBTOTAL_REL_TOLERANCE,
-            )));
-    if (!matchesAnyTotal && !matchesExplicitSubtotal) {
-      subtotalWarning =
-        lang === 'zh'
-          ? `明细合计（${curr}${fmtMoney(itemsSum)}）与发票小计/总额（${curr}${fmtMoney(invoiceTotal)}）不一致`
-          : `Sum of line items (${curr}${fmtMoney(itemsSum)}) differs from invoice total (${curr}${fmtMoney(invoiceTotal)})`;
     }
   }
 

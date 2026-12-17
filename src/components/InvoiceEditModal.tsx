@@ -587,6 +587,10 @@ export function InvoiceEditModal({
         lang,
         subtotal: computedSubtotal,
         taxAmount: parsedTax,
+        creditNoteAmount: existingCreditNote,
+        returnsTotal: Math.abs(
+          Number((invoice as { returnsTotal?: number }).returnsTotal) || 0,
+        ),
         invoiceTotal: netTotal,
       });
       if (saveTimeCheck.hasIssues) {

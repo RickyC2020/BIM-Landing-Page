@@ -100,6 +100,7 @@ export {
   KNOWN_SUPPLIER_SIGNATURES,
   extractHeaderInvoiceDateFromText,
   extractPackMultipliersFromDescription,
+  extractWeightOrVolumeMultipliers,
   formatExtractionValidationReasonMessage,
   formatTodayLocalISO,
   isPromotionalText,
