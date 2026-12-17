@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
   Smartphone,
   Store,
   Trash2,
@@ -34,7 +35,9 @@ import { formatFriendlyErrorMessage } from '../utils/friendlyErrors';
 import { LedgerRow } from './LedgerRow';
 import {
   DEFAULT_REMINDER_SETTINGS,
+  countActiveAdvancedLedgerFilters,
   isSettledOrNonPayable,
+  matchesLedgerSearch,
   normalizeReminderSettings,
   resolveInvoicePaymentStatus,
   type ReminderSettings,
@@ -411,6 +414,60 @@ export function AdminDashboard({
     }, 150);
     return () => clearTimeout(timer);
   }, [searchQuery]);
+  const [advancedFilters, setAdvancedFilters] = useState<{
+    accountNumber: string;
+    itemKeyword: string;
+    minAmount: string;
+    maxAmount: string;
+    dateFrom: string;
+    dateTo: string;
+    hasAlert: boolean;
+  }>({
+    accountNumber: '',
+    itemKeyword: '',
+    minAmount: '',
+    maxAmount: '',
+    dateFrom: '',
+    dateTo: '',
+    hasAlert: false,
+  });
+  const [showAdvancedSearchPopover, setShowAdvancedSearchPopover] = useState(false);
+  const advancedSearchPopoverRef = useRef<HTMLDivElement | null>(null);
+  const activeAdvancedFilterCount = useMemo(
+    () => countActiveAdvancedLedgerFilters(advancedFilters),
+    [advancedFilters],
+  );
+  const clearAdvancedFilters = useCallback(() => {
+    setAdvancedFilters({
+      accountNumber: '',
+      itemKeyword: '',
+      minAmount: '',
+      maxAmount: '',
+      dateFrom: '',
+      dateTo: '',
+      hasAlert: false,
+    });
+  }, []);
+  useEffect(() => {
+    if (!showAdvancedSearchPopover) return undefined;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowAdvancedSearchPopover(false);
+      }
+    };
+    const handleMouseDown = (e: MouseEvent) => {
+      const container = advancedSearchPopoverRef.current;
+      if (container && e.target instanceof Node && !container.contains(e.target)) {
+        setShowAdvancedSearchPopover(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleMouseDown);
+    };
+  }, [showAdvancedSearchPopover]);
   const [olderInvoices, setOlderInvoices] = useState<InvoiceRecord[]>([]);
   const [allAlertInvoices, setAllAlertInvoices] = useState<InvoiceRecord[]>([]);
   const [visibleCount, setVisibleCount] = useState(25);
@@ -2034,7 +2091,21 @@ export function AdminDashboard({
 
   const filteredInvoices = useMemo(() => {
     if (!data?.invoices) return [];
-    const q = debouncedSearchQuery.trim().toLowerCase();
+    const hasTextQuery = Boolean(debouncedSearchQuery.trim());
+    const hasAdv = activeAdvancedFilterCount > 0;
+    const combinedFilters =
+      hasTextQuery || hasAdv
+        ? {
+            text: debouncedSearchQuery,
+            accountNumber: advancedFilters.accountNumber,
+            itemKeyword: advancedFilters.itemKeyword,
+            minAmount: advancedFilters.minAmount,
+            maxAmount: advancedFilters.maxAmount,
+            dateFrom: advancedFilters.dateFrom,
+            dateTo: advancedFilters.dateTo,
+            hasAlert: advancedFilters.hasAlert ? true : null,
+          }
+        : null;
     const parseDateMs = (raw: string) => {
       if (!raw || raw === '—') return 0;
       const parsed = Date.parse(raw);
@@ -2068,20 +2139,14 @@ export function AdminDashboard({
                   ? paymentStatus === 'overdue'
                   : normalizedStatus === statusFilter);
       if (!matchesStatus) return false;
-      if (!q) return true;
-      if (
-        inv.supplier.toLowerCase().includes(q) ||
-        inv.invoiceNumber.toLowerCase().includes(q)
-      ) {
-        return true;
-      }
-      return inv.items.some(
-        (it) =>
-          (it.nameEn && it.nameEn.toLowerCase().includes(q)) ||
-          (it.nameZh && it.nameZh.toLowerCase().includes(q)) ||
-          (it.sku && it.sku.toLowerCase().includes(q)) ||
-          (it.itemCode && it.itemCode.toLowerCase().includes(q)),
-      );
+      if (!combinedFilters) return true;
+      return matchesLedgerSearch(inv, combinedFilters, {
+        priceHikeCount: alertSummary?.priceHikeCount ?? 0,
+        priceCheckCount: alertSummary?.priceCheckCount ?? 0,
+        needsReview: Boolean(inv.extractionValidation?.needsReview),
+        paymentStatus,
+        supplierTermsMap: supplierTermsByKey,
+      });
     });
 
     const dateMsById = new Map<string, number>();
@@ -2124,7 +2189,7 @@ export function AdminDashboard({
     });
 
     return sorted;
-  }, [data?.invoices, resolvedInvoices, allInvoicesForAlerts, priceAlertsByInvoiceId, debouncedSearchQuery, statusFilter, sortField, sortDirection, supplierTermsByKey, todayKey]);
+  }, [data?.invoices, resolvedInvoices, allInvoicesForAlerts, priceAlertsByInvoiceId, debouncedSearchQuery, advancedFilters, activeAdvancedFilterCount, statusFilter, sortField, sortDirection, supplierTermsByKey, todayKey]);
 
   const displayedInvoices = useMemo(
     () => filteredInvoices.slice(0, visibleCount),
@@ -2154,15 +2219,21 @@ export function AdminDashboard({
     setEditingInvoice(null);
     setInvoiceModalMode('edit');
     setSelectedInvoice(null);
+    setShowAdvancedSearchPopover(false);
     setSearchQuery('');
     setDebouncedSearchQuery('');
+    clearAdvancedFilters();
     setStatusFilter('all');
     setPendingHighlight({ id: cleanId, nonce: Date.now() });
-  }, []);
+  }, [clearAdvancedFilters]);
 
   useEffect(() => {
     if (!pendingHighlight) return;
-    if (statusFilter !== 'all' || debouncedSearchQuery.trim() !== '') {
+    if (
+      statusFilter !== 'all' ||
+      debouncedSearchQuery.trim() !== '' ||
+      activeAdvancedFilterCount > 0
+    ) {
       return;
     }
     const targetIdx = filteredInvoices.findIndex(
@@ -2227,6 +2298,7 @@ export function AdminDashboard({
     pendingHighlight,
     statusFilter,
     debouncedSearchQuery,
+    activeAdvancedFilterCount,
     filteredInvoices,
     visibleCount,
     hasMoreOlderInvoices,
@@ -3128,8 +3200,9 @@ export function AdminDashboard({
                     onClick={() => {
                       setStatusFilter('all');
                       setSearchQuery('');
+                      clearAdvancedFilters();
                     }}
-                    className={`rounded-xl border px-4 py-3 text-left transition ${statusFilter === 'all' && !searchQuery.trim()
+                    className={`rounded-xl border px-4 py-3 text-left transition ${statusFilter === 'all' && !searchQuery.trim() && activeAdvancedFilterCount === 0
                       ? 'border-[#CBD5E1] bg-[#F8FAFC]'
                       : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#3B6E9C]/60 cursor-pointer'
                       }`}
@@ -3324,28 +3397,255 @@ export function AdminDashboard({
 
                 {/* Search & Filter Row */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="relative w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-[220px]">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder={c.searchPlaceholder}
-                      className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] py-2 pl-9 pr-9 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
-                    />
-                    {searchQuery.length > 0 && (
-                      <button
-                        type="button"
-                        aria-label={lang === 'zh' ? '清除搜索' : 'Clear search'}
-                        onClick={() => {
-                          setSearchQuery('');
-                          searchInputRef.current?.focus();
-                        }}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-600 focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
+                  <div
+                    ref={advancedSearchPopoverRef}
+                    className="relative flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-1 sm:min-w-[240px]"
+                  >
+                    <div className="relative min-w-0 flex-1">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
+                      <input
+                        ref={searchInputRef}
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder={c.searchPlaceholder}
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] py-2 pl-9 pr-9 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                      />
+                      {searchQuery.length > 0 && (
+                        <button
+                          type="button"
+                          aria-label={lang === 'zh' ? '清除搜索' : 'Clear search'}
+                          onClick={() => {
+                            setSearchQuery('');
+                            searchInputRef.current?.focus();
+                          }}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-600 focus-visible:outline-2 focus-visible:outline-[#3B6E9C] cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedSearchPopover((prev) => !prev)}
+                      aria-expanded={showAdvancedSearchPopover}
+                      aria-haspopup="dialog"
+                      title={lang === 'zh' ? '高级搜索与筛选' : 'Advanced Search & Filters'}
+                      aria-label={
+                        lang === 'zh'
+                          ? activeAdvancedFilterCount > 0
+                            ? `高级搜索筛选，已启用 ${activeAdvancedFilterCount} 项`
+                            : '打开高级搜索筛选'
+                          : activeAdvancedFilterCount > 0
+                            ? `Advanced search filters, ${activeAdvancedFilterCount} active`
+                            : 'Open advanced search filters'
+                      }
+                      className={`relative inline-flex h-[34px] w-[36px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                        activeAdvancedFilterCount > 0 || showAdvancedSearchPopover
+                          ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                          : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:border-[#CBD5E1] hover:bg-white hover:text-[#0F172A]'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-4 w-4" />
+                      {activeAdvancedFilterCount > 0 && (
+                        <span className="absolute -right-1.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-amber-600 px-1 text-[10px] font-extrabold leading-none text-white tabular-nums">
+                          {activeAdvancedFilterCount}
+                        </span>
+                      )}
+                    </button>
+
+                    {showAdvancedSearchPopover && (
+                      <div
+                        role="dialog"
+                        aria-label={lang === 'zh' ? '高级搜索筛选' : 'Advanced search filters'}
+                        className="absolute left-0 top-full z-40 mt-2 w-full min-w-[300px] max-w-[390px] rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xl"
                       >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
+                        <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2.5">
+                          <div>
+                            <p className="text-xs font-extrabold text-[#0F172A]">
+                              {lang === 'zh' ? '高级搜索与筛选' : 'Advanced Search'}
+                            </p>
+                            <p className="text-[11px] text-[#64748B]">
+                              {lang === 'zh'
+                                ? '支持账号、商品/SKU、金额区间与日期'
+                                : 'Filter by Account #, SKU/item, total, or date'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowAdvancedSearchPopover(false)}
+                            aria-label={lang === 'zh' ? '关闭' : 'Close'}
+                            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        <div className="mt-3 space-y-3">
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#334155]">
+                              {lang === 'zh' ? '账号 (Account #)' : 'Account #'}
+                            </label>
+                            <input
+                              type="text"
+                              value={advancedFilters.accountNumber}
+                              onChange={(e) =>
+                                setAdvancedFilters((prev) => ({
+                                  ...prev,
+                                  accountNumber: e.target.value,
+                                }))
+                              }
+                              placeholder={lang === 'zh' ? '例如：AC-8821' : 'e.g. AC-8821'}
+                              className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#334155]">
+                              {lang === 'zh' ? '商品 / SKU / 重量' : 'Line Item / SKU / Weight'}
+                            </label>
+                            <input
+                              type="text"
+                              value={advancedFilters.itemKeyword}
+                              onChange={(e) =>
+                                setAdvancedFilters((prev) => ({
+                                  ...prev,
+                                  itemKeyword: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                lang === 'zh'
+                                  ? '例如：20KG、WATA、SKU 编码'
+                                  : 'e.g. 20KG, WATA, SKU code'
+                              }
+                              className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#334155]">
+                              {lang === 'zh'
+                                ? `金额区间 (${settingsForm.currency || 'JMD'})`
+                                : `Total Range (${settingsForm.currency || 'JMD'})`}
+                            </label>
+                            <div className="mt-1 grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={advancedFilters.minAmount}
+                                onChange={(e) =>
+                                  setAdvancedFilters((prev) => ({
+                                    ...prev,
+                                    minAmount: e.target.value,
+                                  }))
+                                }
+                                placeholder={lang === 'zh' ? '最低金额' : 'Min Total'}
+                                className="w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                              />
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={advancedFilters.maxAmount}
+                                onChange={(e) =>
+                                  setAdvancedFilters((prev) => ({
+                                    ...prev,
+                                    maxAmount: e.target.value,
+                                  }))
+                                }
+                                placeholder={lang === 'zh' ? '最高金额' : 'Max Total'}
+                                className="w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#334155]">
+                              {lang === 'zh' ? '发票日期区间' : 'Invoice Date Range'}
+                            </label>
+                            <div className="mt-1 grid grid-cols-2 gap-2">
+                              <input
+                                type="date"
+                                aria-label={lang === 'zh' ? '开始日期' : 'Date From'}
+                                value={advancedFilters.dateFrom}
+                                onChange={(e) =>
+                                  setAdvancedFilters((prev) => ({
+                                    ...prev,
+                                    dateFrom: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-1.5 text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                              />
+                              <input
+                                type="date"
+                                aria-label={lang === 'zh' ? '结束日期' : 'Date To'}
+                                value={advancedFilters.dateTo}
+                                onChange={(e) =>
+                                  setAdvancedFilters((prev) => ({
+                                    ...prev,
+                                    dateTo: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-1.5 text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={advancedFilters.hasAlert}
+                            onClick={() =>
+                              setAdvancedFilters((prev) => ({
+                                ...prev,
+                                hasAlert: !prev.hasAlert,
+                              }))
+                            }
+                            className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                              advancedFilters.hasAlert
+                                ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                                : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] hover:border-[#CBD5E1]'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <AlertTriangle
+                                className={`h-3.5 w-3.5 ${
+                                  advancedFilters.hasAlert ? 'text-white' : 'text-amber-600'
+                                }`}
+                              />
+                              {lang === 'zh'
+                                ? '仅看存在提醒 / 待复核'
+                                : 'Has Alert / Needs Review'}
+                            </span>
+                            <span
+                              className={`inline-flex h-4 w-4 items-center justify-center rounded-full border ${
+                                advancedFilters.hasAlert
+                                  ? 'border-white bg-white text-[#3B6E9C]'
+                                  : 'border-slate-300 bg-white text-transparent'
+                              }`}
+                            >
+                              <Check className="h-3 w-3" />
+                            </span>
+                          </button>
+                        </div>
+
+                        <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-3">
+                          <button
+                            type="button"
+                            onClick={clearAdvancedFilters}
+                            className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-bold text-[#475569] transition hover:bg-slate-50 cursor-pointer"
+                          >
+                            {lang === 'zh' ? '清除' : 'Clear'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowAdvancedSearchPopover(false)}
+                            className="rounded-lg bg-[#3B6E9C] px-4 py-1.5 text-xs font-bold text-white transition hover:bg-[#2F5B82] cursor-pointer"
+                          >
+                            {lang === 'zh' ? '完成' : 'Done'}
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
 
@@ -3475,6 +3775,7 @@ export function AdminDashboard({
                           onClick={() => {
                             setStatusFilter('all');
                             setSearchQuery('');
+                            clearAdvancedFilters();
                           }}
                           className="rounded-lg border border-[#3B6E9C]/30 bg-[#F0F9FF] px-3.5 py-1.5 text-xs font-bold text-[#3B6E9C] transition hover:bg-[#3B6E9C] hover:text-white cursor-pointer"
                         >

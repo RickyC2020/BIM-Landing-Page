@@ -77,6 +77,20 @@ export {
 } from './reminderSettings';
 export type { ReminderSettings } from './reminderSettings';
 export {
+  countActiveAdvancedLedgerFilters,
+  hasActiveAdvancedLedgerFilters,
+  matchesLedgerSearch,
+  parseLedgerSearchAmount,
+  parseLedgerSearchText,
+} from './ledgerSearch';
+export type {
+  LedgerSearchAlertContext,
+  LedgerSearchDueWindow,
+  LedgerSearchFilters,
+  LedgerSearchableRecord,
+  ParsedLedgerSearchQuery,
+} from './ledgerSearch';
+export {
   computeDueDateISO,
   isImmediatePaymentTerms,
   isSettledOrNonPayable,
