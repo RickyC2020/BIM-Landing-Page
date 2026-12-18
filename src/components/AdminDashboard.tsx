@@ -39,6 +39,7 @@ import {
   isSettledOrNonPayable,
   matchesLedgerSearch,
   normalizeReminderSettings,
+  parseLocalCalendarDateMs,
   resolveInvoicePaymentStatus,
   type ReminderSettings,
 } from '@bim/ledger-core';
@@ -351,6 +352,15 @@ export function AdminDashboard({
     }
   }, [profileModalOpen]);
 
+  useEffect(() => {
+    return () => {
+      if (settingsSavedTimerRef.current) {
+        clearTimeout(settingsSavedTimerRef.current);
+        settingsSavedTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const updateSettingsField = <K extends keyof StoreSettings>(
     field: K,
     value: StoreSettings[K],
@@ -481,6 +491,7 @@ export function AdminDashboard({
   const [hasMoreOlderInvoices, setHasMoreOlderInvoices] = useState(false);
   const [loadingOlderInvoices, setLoadingOlderInvoices] = useState(false);
   const lastVisibleDocRef = useRef<QueryDocumentSnapshot | null>(null);
+  const primaryOwnerFieldRef = useRef<'uid' | 'ownerUid' | 'userId' | 'adminUid'>('uid');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'overdue' | 'due_soon' | 'due_today' | 'due' | 'paid' | 'priceHike' | 'priceCheck'
   >('all');
@@ -958,14 +969,21 @@ export function AdminDashboard({
         currency: currencyRef.current,
         staffCodes: staffCodesRef.current,
       },
-      (liveInvoices, lastDoc) => {
+      (liveInvoices, lastDoc, hasMorePrimary, ownerField) => {
         if (isPortalSigningOut()) return;
         liveInvoicesRef.current = liveInvoices;
+        if (ownerField) {
+          primaryOwnerFieldRef.current = ownerField;
+        }
         if (lastDoc && olderInvoicesRef.current.length === 0) {
           lastVisibleDocRef.current = lastDoc;
         }
-        if (liveInvoices.length >= 500 && olderInvoicesRef.current.length === 0) {
-          setHasMoreOlderInvoices(true);
+        if (olderInvoicesRef.current.length === 0) {
+          setHasMoreOlderInvoices(
+            typeof hasMorePrimary === 'boolean'
+              ? hasMorePrimary
+              : liveInvoices.length >= 500,
+          );
         }
         setData((prev) => {
           if (!prev) return prev;
@@ -990,7 +1008,13 @@ export function AdminDashboard({
         });
         setSelectedInvoice((prev) => {
           if (!prev) return prev;
-          return liveInvoices.find((inv) => inv.id === prev.id) ?? prev;
+          if (isInvoiceDeleted(prev.id)) return null;
+          const foundLive = liveInvoices.find((inv) => inv.id === prev.id);
+          if (foundLive) return foundLive;
+          const foundOlder = olderInvoicesRef.current.find(
+            (inv) => inv.id === prev.id,
+          );
+          return foundOlder ?? null;
         });
       },
     );
@@ -1224,6 +1248,7 @@ export function AdminDashboard({
   useEffect(() => {
     const hasAdminModal =
       Boolean(deleteAccountModalOpen) ||
+      Boolean(bulkDeleteModalOpen) ||
       Boolean(confirmRevokeCode) ||
       Boolean(confirmPaidInvoice) ||
       Boolean(statusModalInvoice) ||
@@ -1238,6 +1263,10 @@ export function AdminDashboard({
       }
       if (deleteAccountModalOpen) {
         if (!deletingAccount) setDeleteAccountModalOpen(false);
+        return;
+      }
+      if (bulkDeleteModalOpen) {
+        if (!bulkDeleting) setBulkDeleteModalOpen(false);
         return;
       }
       if (confirmRevokeCode) {
@@ -1267,6 +1296,8 @@ export function AdminDashboard({
   }, [
     deleteAccountModalOpen,
     deletingAccount,
+    bulkDeleteModalOpen,
+    bulkDeleting,
     confirmRevokeCode,
     isUpdatingStaffCodes,
     confirmPaidInvoice,
@@ -1551,6 +1582,9 @@ export function AdminDashboard({
         onToggleLang(settingsForm.language);
       }
       setSettingsSaved(true);
+      if (settingsSavedTimerRef.current) {
+        clearTimeout(settingsSavedTimerRef.current);
+      }
       settingsSavedTimerRef.current = setTimeout(() => {
         setSettingsSaved(false);
         settingsSavedTimerRef.current = null;
@@ -1785,11 +1819,11 @@ export function AdminDashboard({
       setData((prev) =>
         prev
           ? {
-              ...prev,
-              invoices: prev.invoices.map((item) =>
-                item.id === inv.id ? { ...item, ...patch } : item,
-              ),
-            }
+            ...prev,
+            invoices: prev.invoices.map((item) =>
+              item.id === inv.id ? { ...item, ...patch } : item,
+            ),
+          }
           : prev,
       );
       setSelectedInvoice((prev) =>
@@ -1824,11 +1858,11 @@ export function AdminDashboard({
       setData((prev) =>
         prev
           ? {
-              ...prev,
-              invoices: prev.invoices.map((item) =>
-                item.id === inv.id ? { ...item, ...patch } : item,
-              ),
-            }
+            ...prev,
+            invoices: prev.invoices.map((item) =>
+              item.id === inv.id ? { ...item, ...patch } : item,
+            ),
+          }
           : prev,
       );
       setSelectedInvoice((prev) =>
@@ -1936,12 +1970,17 @@ export function AdminDashboard({
   );
 
   const handleLoadOlderInvoices = async () => {
-    if (loadingOlderInvoices || !data?.invoices?.length) return;
+    if (
+      loadingOlderInvoices ||
+      (!data?.invoices?.length && !lastVisibleDocRef.current)
+    ) {
+      return;
+    }
     if (allAlertInvoices.length > 0 && filteredInvoices.length > visibleCount) {
       setVisibleCount((prev) => prev + 25);
       return;
     }
-    const currentList = data.invoices;
+    const currentList = data?.invoices ?? [];
     const minCreatedMs = currentList.reduce((min, inv) => {
       const ms = inv.createdAtMs || 0;
       if (ms <= 0) return min;
@@ -1957,6 +1996,7 @@ export function AdminDashboard({
       const page = await fetchOlderReceiptsPage(user.uid, cursor, {
         defaultCurrency: settingsForm.currency,
         pageSize: 25,
+        ownerField: primaryOwnerFieldRef.current,
       });
       if (page.lastDoc) {
         lastVisibleDocRef.current = page.lastDoc;
@@ -2078,7 +2118,7 @@ export function AdminDashboard({
       byId.set(inv.id, inv);
     }
     return Array.from(byId.values());
-  }, [allAlertInvoices, resolvedInvoices, staffCodeLabels, supplierTermsByKey]);
+  }, [allAlertInvoices, resolvedInvoices, staffCodeLabels, supplierTermsByKey, todayKey]);
 
   const skuAliasesBySupplier = useMemo(() => {
     const map = new Map<string, Record<string, string>>();
@@ -2112,21 +2152,17 @@ export function AdminDashboard({
     const combinedFilters =
       hasTextQuery || hasAdv
         ? {
-            text: debouncedSearchQuery,
-            accountNumber: advancedFilters.accountNumber,
-            itemKeyword: advancedFilters.itemKeyword,
-            minAmount: advancedFilters.minAmount,
-            maxAmount: advancedFilters.maxAmount,
-            dateFrom: advancedFilters.dateFrom,
-            dateTo: advancedFilters.dateTo,
-            hasAlert: advancedFilters.hasAlert ? true : null,
-          }
+          text: debouncedSearchQuery,
+          accountNumber: advancedFilters.accountNumber,
+          itemKeyword: advancedFilters.itemKeyword,
+          minAmount: advancedFilters.minAmount,
+          maxAmount: advancedFilters.maxAmount,
+          dateFrom: advancedFilters.dateFrom,
+          dateTo: advancedFilters.dateTo,
+          hasAlert: advancedFilters.hasAlert ? true : null,
+        }
         : null;
-    const parseDateMs = (raw: string) => {
-      if (!raw || raw === '—') return 0;
-      const parsed = Date.parse(raw);
-      return Number.isNaN(parsed) ? 0 : parsed;
-    };
+    const parseDateMs = (raw: string) => parseLocalCalendarDateMs(raw) ?? 0;
 
     const sourceList = (
       allInvoicesForAlerts.length > 0 ? allInvoicesForAlerts : resolvedInvoices
@@ -2138,9 +2174,9 @@ export function AdminDashboard({
       const paymentStatus = isSettledOrNonPayable(inv)
         ? 'paid'
         : resolveInvoicePaymentStatus(inv, {
-            supplierTermsMap: supplierTermsByKey,
-            dueSoonDays: 7,
-          });
+          supplierTermsMap: supplierTermsByKey,
+          dueSoonDays: 7,
+        });
       const matchesStatus =
         statusFilter === 'all' ||
         (statusFilter === 'priceHike'
@@ -2284,6 +2320,24 @@ export function AdminDashboard({
     }
   }, [someDisplayedSelected]);
 
+  useEffect(() => {
+    if (deletingInProgressRef.current) return;
+    setSelectedInvoiceIds((prev) => {
+      if (prev.size === 0) return prev;
+      const visibleIds = new Set(filteredInvoices.map((inv) => inv.id));
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (visibleIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [filteredInvoices]);
+
   const toggleSelectDisplayedInvoices = useCallback(() => {
     if (deletingInProgressRef.current) return;
     setSelectedInvoiceIds((prev) => {
@@ -2337,7 +2391,9 @@ export function AdminDashboard({
       for (let i = 0; i < targets.length; i += CONCURRENCY) {
         const chunk = targets.slice(i, i + CONCURRENCY);
         const results = await Promise.allSettled(
-          chunk.map((inv) => deleteInvoiceRecord(inv.id, user.uid, inv._docPaths)),
+          chunk.map((inv) =>
+            deleteInvoiceRecord(inv.id, user.uid, inv._docPaths, { skipStatsDelta: true }),
+          ),
         );
         results.forEach((res, idx) => {
           const targetInv = chunk[idx];
@@ -2366,9 +2422,9 @@ export function AdminDashboard({
         setData((prev) =>
           prev
             ? {
-                ...prev,
-                invoices: prev.invoices.filter((item) => !succeededIds.has(item.id)),
-              }
+              ...prev,
+              invoices: prev.invoices.filter((item) => !succeededIds.has(item.id)),
+            }
             : prev,
         );
         setSelectedInvoice((prev) => (prev && succeededIds.has(prev.id) ? null : prev));
@@ -2389,7 +2445,7 @@ export function AdminDashboard({
           .then((updated) => {
             if (!isPortalSigningOut()) setStoreStats(updated);
           })
-          .catch(() => {});
+          .catch(() => { });
       }
 
       if (failedIds.size > 0) {
@@ -2489,6 +2545,19 @@ export function AdminDashboard({
     hasMoreOlderInvoices,
     loadingOlderInvoices,
   ]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightResetTimerRef.current) {
+        clearTimeout(highlightResetTimerRef.current);
+        highlightResetTimerRef.current = null;
+      }
+      if (highlightScrollRafRef.current !== null) {
+        cancelAnimationFrame(highlightScrollRafRef.current);
+        highlightScrollRafRef.current = null;
+      }
+    };
+  }, []);
 
   const handleDismissInvoiceAlert = useCallback(
     async (inv: InvoiceRecord, alertType: 'priceHike' | 'priceCheck') => {
@@ -2614,9 +2683,19 @@ export function AdminDashboard({
       return {
         totalSavedCount: storeStats.totalInvoicesCount,
         unpaidCount: storeStats.unpaidCount,
-        overdueAmount: storeStats.overdueTotal,
+        overdueAmount: convertCurrency(
+          storeStats.overdueTotal,
+          'JMD',
+          settingsForm.currency,
+          usdRates,
+        ),
         overdueCount: storeStats.overdueCount,
-        dueSoonAmount: storeStats.dueWithin7DaysTotal,
+        dueSoonAmount: convertCurrency(
+          storeStats.dueWithin7DaysTotal,
+          'JMD',
+          settingsForm.currency,
+          usdRates,
+        ),
         dueSoonCount: storeStats.dueWithin7DaysCount,
         dueTodayCount,
       };
@@ -3317,6 +3396,13 @@ export function AdminDashboard({
                             lang === 'zh' ? '提醒/待复核' : 'Alerts/Review',
                           );
                         }
+                        if (hasMoreOlderInvoices && allAlertInvoices.length === 0) {
+                          filterSummaryParts.push(
+                            lang === 'zh'
+                              ? '仅含已加载记录（还有更早记录未加载）'
+                              : 'Loaded records only (more older records available)',
+                          );
+                        }
                         downloadPdfStatement(
                           filteredInvoices,
                           settingsForm.businessName,
@@ -3351,6 +3437,13 @@ export function AdminDashboard({
                           },
                         );
                       }}
+                      title={
+                        hasMoreOlderInvoices && allAlertInvoices.length === 0
+                          ? lang === 'zh'
+                            ? '仅导出当前已加载记录，点击“加载更多记录”可包含更早发票。'
+                            : 'Exports loaded records only. Click "Load more records" first to include older invoices.'
+                          : undefined
+                      }
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-2 text-xs font-bold text-[#3B6E9C] transition hover:bg-[#3B6E9C] hover:text-white cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />
@@ -3445,6 +3538,13 @@ export function AdminDashboard({
                               </p>
                             </div>
                           </button>
+                          {hasMoreOlderInvoices && allAlertInvoices.length === 0 && (
+                            <p className="mt-1 border-t border-[#F1F5F9] px-3 pt-2 pb-1 text-[10px] leading-snug text-[#B45309]">
+                              {lang === 'zh'
+                                ? '提示：仅导出当前已加载记录。如需导出全部，请先点击底部“加载更多记录”。'
+                                : 'Note: Exports loaded records only. Click "Load more records" below to include older invoices.'}
+                            </p>
+                          )}
                         </div>
                       )}
                     </div>
@@ -3581,19 +3681,17 @@ export function AdminDashboard({
                 {(ledgerMetrics.overdueCount > 0 || ledgerMetrics.dueTodayCount > 0) &&
                   dismissedDueBannerDateKey !== todayKey && (
                     <div
-                      className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 ${
-                        ledgerMetrics.overdueCount > 0
+                      className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 ${ledgerMetrics.overdueCount > 0
                           ? 'border-rose-200 bg-rose-50/90 text-rose-900'
                           : 'border-amber-200 bg-amber-50/90 text-amber-950'
-                      }`}
+                        }`}
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <Bell
-                          className={`h-4 w-4 shrink-0 ${
-                            ledgerMetrics.overdueCount > 0
+                          className={`h-4 w-4 shrink-0 ${ledgerMetrics.overdueCount > 0
                               ? 'text-rose-600'
                               : 'text-amber-600'
-                          }`}
+                            }`}
                         />
                         <span className="text-xs font-semibold">
                           {lang === 'zh'
@@ -3609,11 +3707,10 @@ export function AdminDashboard({
                                 prev === 'overdue' ? 'all' : 'overdue',
                               );
                             }}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
-                              statusFilter === 'overdue'
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${statusFilter === 'overdue'
                                 ? 'border-rose-600 bg-rose-600 text-white'
                                 : 'border-rose-300 bg-white text-rose-700 hover:bg-rose-100'
-                            }`}
+                              }`}
                           >
                             <span>
                               {lang === 'zh'
@@ -3634,11 +3731,10 @@ export function AdminDashboard({
                                 prev === 'due_today' ? 'all' : 'due_today',
                               );
                             }}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
-                              statusFilter === 'due_today'
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${statusFilter === 'due_today'
                                 ? 'border-orange-600 bg-orange-600 text-white'
                                 : 'border-amber-300 bg-white text-amber-800 hover:bg-amber-100'
-                            }`}
+                              }`}
                           >
                             <span>
                               {lang === 'zh'
@@ -3652,14 +3748,14 @@ export function AdminDashboard({
                         )}
                         {(statusFilter === 'overdue' ||
                           statusFilter === 'due_today') && (
-                          <button
-                            type="button"
-                            onClick={() => setStatusFilter('all')}
-                            className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-[#475569] underline-offset-2 hover:underline cursor-pointer"
-                          >
-                            {lang === 'zh' ? '显示全部' : 'Show all'}
-                          </button>
-                        )}
+                            <button
+                              type="button"
+                              onClick={() => setStatusFilter('all')}
+                              className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-[#475569] underline-offset-2 hover:underline cursor-pointer"
+                            >
+                              {lang === 'zh' ? '显示全部' : 'Show all'}
+                            </button>
+                          )}
                       </div>
                       <button
                         type="button"
@@ -3721,11 +3817,10 @@ export function AdminDashboard({
                             ? `Advanced search filters, ${activeAdvancedFilterCount} active`
                             : 'Open advanced search filters'
                       }
-                      className={`relative inline-flex h-[34px] w-[36px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
-                        activeAdvancedFilterCount > 0 || showAdvancedSearchPopover
+                      className={`relative inline-flex h-[34px] w-[36px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${activeAdvancedFilterCount > 0 || showAdvancedSearchPopover
                           ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
                           : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:border-[#CBD5E1] hover:bg-white hover:text-[#0F172A]'
-                      }`}
+                        }`}
                     >
                       <SlidersHorizontal className="h-4 w-4" />
                       {activeAdvancedFilterCount > 0 && (
@@ -3881,28 +3976,25 @@ export function AdminDashboard({
                                 hasAlert: !prev.hasAlert,
                               }))
                             }
-                            className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
-                              advancedFilters.hasAlert
+                            className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${advancedFilters.hasAlert
                                 ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
                                 : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] hover:border-[#CBD5E1]'
-                            }`}
+                              }`}
                           >
                             <span className="inline-flex items-center gap-1.5">
                               <AlertTriangle
-                                className={`h-3.5 w-3.5 ${
-                                  advancedFilters.hasAlert ? 'text-white' : 'text-amber-600'
-                                }`}
+                                className={`h-3.5 w-3.5 ${advancedFilters.hasAlert ? 'text-white' : 'text-amber-600'
+                                  }`}
                               />
                               {lang === 'zh'
                                 ? '仅看存在提醒 / 待复核'
                                 : 'Has Alert / Needs Review'}
                             </span>
                             <span
-                              className={`inline-flex h-4 w-4 items-center justify-center rounded-full border ${
-                                advancedFilters.hasAlert
+                              className={`inline-flex h-4 w-4 items-center justify-center rounded-full border ${advancedFilters.hasAlert
                                   ? 'border-white bg-white text-[#3B6E9C]'
                                   : 'border-slate-300 bg-white text-transparent'
-                              }`}
+                                }`}
                             >
                               <Check className="h-3 w-3" />
                             </span>
@@ -4089,10 +4181,10 @@ export function AdminDashboard({
                                         ? '今日到期'
                                         : 'Due Today'
                                       : c.filters[
-                                          (['all', 'overdue', 'due', 'paid'] as const).indexOf(
-                                            statusFilter,
-                                          )
-                                        ];
+                                      (['all', 'overdue', 'due', 'paid'] as const).indexOf(
+                                        statusFilter,
+                                      )
+                                      ];
                             return lang === 'zh'
                               ? `状态：${filterLabel}${searchQuery.trim() ? ` · 搜索：“${searchQuery.trim()}”` : ''}`
                               : `Filter: ${filterLabel}${searchQuery.trim() ? ` · Search: "${searchQuery.trim()}"` : ''}`;
@@ -4590,14 +4682,12 @@ export function AdminDashboard({
                                 onClick={() =>
                                   patchReminders({ enabled: !activeReminders.enabled })
                                 }
-                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                                  activeReminders.enabled ? 'bg-emerald-500' : 'bg-slate-300'
-                                }`}
+                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${activeReminders.enabled ? 'bg-emerald-500' : 'bg-slate-300'
+                                  }`}
                               >
                                 <span
-                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                                    activeReminders.enabled ? 'translate-x-6' : 'translate-x-1'
-                                  }`}
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${activeReminders.enabled ? 'translate-x-6' : 'translate-x-1'
+                                    }`}
                                 />
                               </button>
                             </div>
@@ -4623,11 +4713,10 @@ export function AdminDashboard({
                                           key={`web-before-${opt.day}`}
                                           type="button"
                                           onClick={() => toggleDay('daysBeforeDue', opt.day)}
-                                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                                            selected
+                                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${selected
                                               ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
                                               : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-slate-100'
-                                          }`}
+                                            }`}
                                         >
                                           {lang === 'zh' ? opt.zh : opt.en}
                                         </button>
@@ -4655,11 +4744,10 @@ export function AdminDashboard({
                                           onClick={() =>
                                             toggleDay('overdueFollowUpDays', opt.day)
                                           }
-                                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                                            selected
+                                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${selected
                                               ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
                                               : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-slate-100'
-                                          }`}
+                                            }`}
                                         >
                                           {lang === 'zh' ? opt.zh : opt.en}
                                         </button>
@@ -5614,16 +5702,14 @@ export function AdminDashboard({
                 <h3 className="text-base font-bold text-[#0F172A]">
                   {lang === 'zh'
                     ? `删除 ${selectedInvoicesForBulkDelete.length} 条发票记录`
-                    : `Delete ${selectedInvoicesForBulkDelete.length} Invoice${
-                        selectedInvoicesForBulkDelete.length === 1 ? '' : 's'
-                      }`}
+                    : `Delete ${selectedInvoicesForBulkDelete.length} Invoice${selectedInvoicesForBulkDelete.length === 1 ? '' : 's'
+                    }`}
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
                   {lang === 'zh'
                     ? `确定要永久删除选中的 ${selectedInvoicesForBulkDelete.length} 张发票吗？此操作无法撤销。`
-                    : `Are you sure you want to permanently delete ${selectedInvoicesForBulkDelete.length} selected invoice${
-                        selectedInvoicesForBulkDelete.length === 1 ? '' : 's'
-                      }? This action cannot be undone.`}
+                    : `Are you sure you want to permanently delete ${selectedInvoicesForBulkDelete.length} selected invoice${selectedInvoicesForBulkDelete.length === 1 ? '' : 's'
+                    }? This action cannot be undone.`}
                 </p>
               </div>
               <button
@@ -5816,8 +5902,8 @@ export function AdminDashboard({
               const nextSuppliers = createdSupplier
                 ? prev.suppliers.some((s) => s.id === createdSupplier.id)
                   ? prev.suppliers.map((s) =>
-                      s.id === createdSupplier.id ? createdSupplier : s,
-                    )
+                    s.id === createdSupplier.id ? createdSupplier : s,
+                  )
                   : [...prev.suppliers, createdSupplier]
                 : prev.suppliers;
               return {
@@ -5865,8 +5951,8 @@ export function AdminDashboard({
                 const nextSuppliers = createdSupplier
                   ? prev.suppliers.some((s) => s.id === createdSupplier.id)
                     ? prev.suppliers.map((s) =>
-                        s.id === createdSupplier.id ? createdSupplier : s,
-                      )
+                      s.id === createdSupplier.id ? createdSupplier : s,
+                    )
                     : [...prev.suppliers, createdSupplier]
                   : prev.suppliers;
                 return {

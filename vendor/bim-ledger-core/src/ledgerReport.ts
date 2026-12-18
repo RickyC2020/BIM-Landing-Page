@@ -179,60 +179,61 @@ export function getDefaultLedgerReportLabels(
 export function buildLedgerReportSummary(
   rows: readonly LedgerReportRowInput[],
 ): LedgerReportSummary {
-  let grandTotal = 0;
-  let paidTotal = 0;
-  let unpaidTotal = 0;
-  let totalTax = 0;
+  const toCents = (val: number): number => Math.round(val * 100);
+  let grandTotalCents = 0;
+  let paidTotalCents = 0;
+  let unpaidTotalCents = 0;
+  let totalTaxCents = 0;
   let overdueCount = 0;
-  let overdueTotal = 0;
+  let overdueTotalCents = 0;
   let dueSoonCount = 0;
-  let dueSoonTotal = 0;
+  let dueSoonTotalCents = 0;
   let notYetDueCount = 0;
-  let notYetDueTotal = 0;
+  let notYetDueTotalCents = 0;
 
   for (const row of rows) {
     const safeAmt = Number.isFinite(Number(row.amount)) ? Number(row.amount) : 0;
     const safeTax = Number.isFinite(Number(row.taxAmount))
       ? Number(row.taxAmount)
       : 0;
-    grandTotal += safeAmt;
-    if (safeTax > 0) {
-      totalTax += safeTax;
-    }
+    const amtCents = toCents(safeAmt);
+    const taxCents = toCents(safeTax);
+    grandTotalCents += amtCents;
+    totalTaxCents += taxCents;
 
     if (row.statusKind === 'paid') {
-      paidTotal += safeAmt;
+      paidTotalCents += amtCents;
     } else {
-      unpaidTotal += safeAmt;
+      unpaidTotalCents += amtCents;
       if (row.statusKind === 'overdue') {
         overdueCount += 1;
-        overdueTotal += safeAmt;
+        overdueTotalCents += amtCents;
       } else if (
         row.statusKind === 'due_today' ||
         row.statusKind === 'due_soon'
       ) {
         dueSoonCount += 1;
-        dueSoonTotal += safeAmt;
+        dueSoonTotalCents += amtCents;
       } else {
         notYetDueCount += 1;
-        notYetDueTotal += safeAmt;
+        notYetDueTotalCents += amtCents;
       }
     }
   }
 
   return {
     recordCount: rows.length,
-    grandTotal,
-    paidTotal,
-    unpaidTotal,
-    totalTax,
-    preTaxSubtotal: Math.max(0, grandTotal - totalTax),
+    grandTotal: grandTotalCents / 100,
+    paidTotal: paidTotalCents / 100,
+    unpaidTotal: unpaidTotalCents / 100,
+    totalTax: totalTaxCents / 100,
+    preTaxSubtotal: (grandTotalCents - totalTaxCents) / 100,
     overdueCount,
-    overdueTotal,
+    overdueTotal: overdueTotalCents / 100,
     dueSoonCount,
-    dueSoonTotal,
+    dueSoonTotal: dueSoonTotalCents / 100,
     notYetDueCount,
-    notYetDueTotal,
+    notYetDueTotal: notYetDueTotalCents / 100,
   };
 }
 

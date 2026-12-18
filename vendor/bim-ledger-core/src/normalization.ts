@@ -184,6 +184,7 @@ export interface NormalizedLedgerReceipt extends LedgerInvoiceRecord {
   currency: string;
   subtotal: number;
   taxAmount: number;
+  returnsTotal?: number;
   total: number;
   creditNoteAmount: number;
   isCreditNote: boolean;
@@ -257,14 +258,15 @@ export function normalizeLedgerLineItem(raw: unknown): NormalizedLedgerLineItem 
     rawTotal !== undefined && rawTotal !== null && rawTotal !== ''
       ? parseFuzzyNumber(rawTotal)
       : null;
-  const hasExplicitTotal = parsedTotal !== null && parsedTotal >= 0;
+  const hasExplicitTotal = parsedTotal !== null && Number.isFinite(parsedTotal);
 
   // Preserve explicit unitPrice when present; only fall back to totalPrice / qty if missing/zero.
   const parsedUnitPrice =
     rawUnitPrice !== undefined && rawUnitPrice !== null && rawUnitPrice !== ''
       ? parseFuzzyNumber(rawUnitPrice)
       : null;
-  const hasExplicitUnitPrice = parsedUnitPrice !== null && parsedUnitPrice >= 0;
+  const hasExplicitUnitPrice =
+    parsedUnitPrice !== null && Number.isFinite(parsedUnitPrice);
 
   let totalPrice = hasExplicitTotal ? (parsedTotal as number) : 0;
   let unitPrice = hasExplicitUnitPrice
@@ -286,7 +288,7 @@ export function normalizeLedgerLineItem(raw: unknown): NormalizedLedgerLineItem 
   ) {
     unitPrice = Number((totalPrice / qty).toFixed(2));
   }
-  if (!hasExplicitTotal && unitPrice > 0) {
+  if (!hasExplicitTotal && unitPrice !== 0) {
     totalPrice = Math.round(unitPrice * qty * 100) / 100;
   }
 
@@ -308,7 +310,7 @@ export function normalizeLedgerLineItem(raw: unknown): NormalizedLedgerLineItem 
     quantity: qty,
     unitPrice,
     totalPrice,
-    ...(parsedGct !== null && parsedGct >= 0 ? { gctAmount: parsedGct } : {}),
+    ...(parsedGct !== null && Number.isFinite(parsedGct) ? { gctAmount: parsedGct } : {}),
     ...(normalizedTaxMode ? { taxMode: normalizedTaxMode } : {}),
   };
 }
@@ -340,7 +342,7 @@ export function normalizeLedgerReceipt(
 
   const parsedTotal = parseFuzzyNumber(data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0);
   const total = parsedTotal !== null ? parsedTotal : 0;
-  const parsedTax = parseFuzzyNumber(data.taxAmount ?? data.gctAmount ?? 0);
+  const parsedTax = parseFuzzyNumber(data.taxAmount ?? data.gctAmount ?? data.tax ?? 0);
   const taxAmount = parsedTax !== null ? parsedTax : 0;
   const taxLabel = String(data.taxLabel || '').trim();
   const parsedTaxRate = parseFuzzyNumber(data.taxRate);
@@ -355,13 +357,20 @@ export function normalizeLedgerReceipt(
       total,
       returnsTotal: Math.abs(parseFuzzyNumber(data.returnsTotal) ?? 0),
     });
-  const parsedSubtotal = parseFuzzyNumber(data.subtotal ?? Math.max(0, total - taxAmount));
+  const parsedReturns = parseFuzzyNumber(data.returnsTotal);
+  const returnsTotal = parsedReturns !== null && parsedReturns !== 0 ? Math.abs(parsedReturns) : 0;
+  const parsedSubtotal = parseFuzzyNumber(data.subtotal ?? total - taxAmount);
   const subtotal = parsedSubtotal !== null ? parsedSubtotal : 0;
   const parsedCredit = parseFuzzyNumber(
     data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0,
   );
   const creditNoteAmount = parsedCredit !== null ? Math.max(0, parsedCredit) : 0;
-  const isCreditNote = Boolean(data.isCreditNote || data.hasCreditNote || creditNoteAmount > 0);
+  const docTypeLower = String(data.documentType || data.type || '').trim().toLowerCase();
+  const isCreditNote =
+    docTypeLower === 'credit_note' || (creditNoteAmount > 0 && total <= 0);
+  const hasCreditNote = Boolean(
+    data.hasCreditNote || creditNoteAmount > 0 || isCreditNote,
+  );
 
   const createdAtMs =
     (typeof data.createdAtMs === 'number' && Number.isFinite(data.createdAtMs) && data.createdAtMs > 0
@@ -407,10 +416,11 @@ export function normalizeLedgerReceipt(
     ...(taxLabel ? { taxLabel } : {}),
     ...(taxRate > 0 ? { taxRate } : {}),
     invoiceTaxMode,
+    ...(returnsTotal > 0 ? { returnsTotal } : {}),
     total,
     creditNoteAmount,
     isCreditNote,
-    hasCreditNote: isCreditNote,
+    hasCreditNote,
     isDuplicate: Boolean(data.isDuplicate),
     duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
     priceHikeDismissed: Boolean(data.priceHikeDismissed),

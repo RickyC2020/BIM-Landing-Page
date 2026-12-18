@@ -41,7 +41,6 @@ export interface ResolvePaymentStatusOptions {
   dueSoonDays?: number;
 }
 
-const MS_PER_DAY = 86_400_000;
 
 const SHORT_MONTHS = [
   'jan',
@@ -136,6 +135,14 @@ export function resolveCreditDays(terms?: string | null): number | null {
   const monthMatch = /(\d+)\s*(?:MONTHS?|MOS?)\b/i.exec(raw);
   if (monthMatch) {
     const days = Number(monthMatch[1]) * 30;
+    if (Number.isFinite(days) && days >= 0 && days <= 3650) {
+      return Math.round(days);
+    }
+  }
+
+  const netMatch = /\bNET\s+(\d+)\b/i.exec(raw);
+  if (netMatch) {
+    const days = Number(netMatch[1]);
     if (Number.isFinite(days) && days >= 0 && days <= 3650) {
       return Math.round(days);
     }
@@ -333,7 +340,8 @@ export function resolveEffectiveDueDateMs(
  * Returns true when a record is already settled or non-payable and must be
  * excluded from overdue/due alerts, reminders, and unpaid/overdue KPI counters:
  * - `isPaid === true` / `paid === true` / `status === 'paid'`
- * - `documentType === 'credit_note'` / `type === 'credit_note'` / `isCreditNote === true` / `isReturn === true`
+ * - `documentType === 'credit_note'` / `type === 'credit_note'` / `isReturn === true`
+ * - `isCreditNote === true` only when net balance is missing or `<= 0` (partial credit notes remain payable)
  * - Net balance / total `<= 0` (when a total value is present)
  * - Unresolved duplicate (`isDuplicate === true && duplicateDismissed !== true`)
  */
@@ -347,13 +355,18 @@ export function isSettledOrNonPayable(
     return true;
   }
 
+  const netTotal =
+    parseOptionalTotalNumber(record.adjustedTotal) ??
+    parseOptionalTotalNumber(record.total) ??
+    parseOptionalTotalNumber(record.grandTotal);
+
   const docType = String(record.documentType || '').trim().toLowerCase();
   const rawType = String(record.type || '').trim().toLowerCase();
   if (
     docType === 'credit_note' ||
     rawType === 'credit_note' ||
-    record.isCreditNote === true ||
-    record.isReturn === true
+    record.isReturn === true ||
+    (record.isCreditNote === true && (netTotal === null || netTotal <= 0))
   ) {
     return true;
   }
@@ -362,10 +375,6 @@ export function isSettledOrNonPayable(
     return true;
   }
 
-  const netTotal =
-    parseOptionalTotalNumber(record.adjustedTotal) ??
-    parseOptionalTotalNumber(record.total) ??
-    parseOptionalTotalNumber(record.grandTotal);
   if (netTotal !== null && netTotal <= 0) {
     return true;
   }
@@ -420,7 +429,14 @@ export function resolveInvoicePaymentStatus(
       ? options.dueSoonDays
       : 7;
 
-  if (dueMs <= todayStartMs + dueSoonDays * MS_PER_DAY) {
+  const todayDate = new Date(todayStartMs);
+  const dueSoonCutoffMs = new Date(
+    todayDate.getFullYear(),
+    todayDate.getMonth(),
+    todayDate.getDate() + dueSoonDays,
+  ).getTime();
+
+  if (dueMs <= dueSoonCutoffMs) {
     return 'due_soon';
   }
 

@@ -100,7 +100,8 @@ async function getPaddleInstance(): Promise<Paddle> {
   const envRaw = String(import.meta.env.VITE_PADDLE_ENV || 'sandbox')
     .trim()
     .toLowerCase();
-  const environment = envRaw === 'production' ? 'production' : 'sandbox';
+  const environment =
+    envRaw === 'production' || envRaw === 'live' ? 'production' : 'sandbox';
 
   if (!paddlePromise) {
     paddlePromise = initializePaddle({

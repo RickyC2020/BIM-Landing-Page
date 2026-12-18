@@ -183,7 +183,10 @@ export const LedgerRow = memo(function LedgerRow({
             typeof inv.createdAtMs === 'number' &&
               Number.isFinite(inv.createdAtMs) &&
               inv.createdAtMs > 0
-              ? new Date(inv.createdAtMs).toISOString().slice(0, 10)
+              ? (() => {
+                  const d = new Date(inv.createdAtMs);
+                  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                })()
               : inv.scannedDate || inv.date,
           )}
         </td>
@@ -335,7 +338,11 @@ export const LedgerRow = memo(function LedgerRow({
         </td>
         <td className="py-2.5 px-1.5 xl:px-2 text-left">
           <div className="flex items-center gap-1.5">
-            {isNonPayableOrPaid ||
+            {isDuplicate && !inv.duplicateDismissed && inv.status !== 'paid' ? (
+              <span className="inline-flex min-w-[66px] items-center justify-center whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-center text-[10px] font-bold text-amber-800">
+                {lang === 'zh' ? '重复' : 'Duplicate'}
+              </span>
+            ) : isNonPayableOrPaid ||
             resolvedPaymentStatus === 'paid' ||
             resolvedPaymentStatus === 'settled' ? (
               <button

@@ -28,16 +28,29 @@ export const TIER_SPEC: Record<
   },
 };
 
+export function isPaddleProductionEnv(rawEnv?: string): boolean {
+  const envRaw = String(
+    rawEnv ?? process.env.PADDLE_ENV ?? process.env.VITE_PADDLE_ENV ?? 'sandbox',
+  )
+    .trim()
+    .toLowerCase();
+  return envRaw === 'production' || envRaw === 'live';
+}
+
+export function getPaddleApiBaseUrl(): string {
+  return isPaddleProductionEnv()
+    ? 'https://api.paddle.com'
+    : 'https://sandbox-api.paddle.com';
+}
+
 export function getPaddleClient(): Paddle {
   const apiKey = process.env.PADDLE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('Missing PADDLE_API_KEY environment variable.');
   }
-  const envRaw = String(process.env.PADDLE_ENV || process.env.VITE_PADDLE_ENV || 'sandbox')
-    .trim()
-    .toLowerCase();
-  const environment =
-    envRaw === 'production' ? Environment.production : Environment.sandbox;
+  const environment = isPaddleProductionEnv()
+    ? Environment.production
+    : Environment.sandbox;
   return new Paddle(apiKey, { environment });
 }
 

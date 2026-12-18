@@ -44,5 +44,5 @@ export async function verifyFirebaseBearerToken(
   if (!idToken) {
     throw new Error('Empty Firebase ID token.');
   }
-  return getAdminAuth().verifyIdToken(idToken);
+  return getAdminAuth().verifyIdToken(idToken, true);
 }

@@ -29,6 +29,8 @@ import {
   resolveEffectiveDueDateMs as coreResolveEffectiveDueDateMs,
   resolveInvoicePaymentStatus,
   resolveInvoiceTaxMode,
+  formatCsvNumericCell,
+  formatCsvTextCell,
   sanitizeExtractionValidation,
   toLegacyInvoiceStatus,
   type ExtractionValidation,
@@ -747,6 +749,34 @@ export function isExcludedReceiptRecord(
   return false;
 }
 
+export function isExcludedReceiptForStats(
+  raw: Record<string, unknown>,
+): boolean {
+  if (isExcludedReceiptRecord(raw)) return true;
+  if (
+    raw.isDuplicate === true &&
+    raw.duplicateDismissed !== true &&
+    raw.notDuplicate !== true
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isIgnorableLegacyStatsQueryError(
+  err: unknown,
+  isPrimary: boolean,
+): boolean {
+  if (isPrimary) return false;
+  const code = String((err as { code?: unknown } | null)?.code ?? '').toLowerCase();
+  return (
+    code === 'permission-denied' ||
+    code === 'firestore/permission-denied' ||
+    code === 'failed-precondition' ||
+    code === 'firestore/failed-precondition'
+  );
+}
+
 function normalizeLineItem(raw: unknown): InvoiceLineItem {
   const rawObj = (raw && typeof raw === 'object' ? raw : {}) as Record<
     string,
@@ -755,12 +785,12 @@ function normalizeLineItem(raw: unknown): InvoiceLineItem {
   const item = normalizeLedgerLineItem(raw);
   const rawExplicitSku = String(
     rawObj.sku ??
-      rawObj.skuCode ??
-      rawObj.itemCode ??
-      rawObj.item_code ??
-      rawObj.code ??
-      rawObj.productCode ??
-      '',
+    rawObj.skuCode ??
+    rawObj.itemCode ??
+    rawObj.item_code ??
+    rawObj.code ??
+    rawObj.productCode ??
+    '',
   ).trim();
   const cleanedExplicitSku = rawExplicitSku
     .toUpperCase()
@@ -798,14 +828,14 @@ function normalizeLineItem(raw: unknown): InvoiceLineItem {
     ...(rawObj.isPromotional === true ? { isPromotional: true } : {}),
     ...(rawObj.isCasePackPricing === true
       ? {
-          isCasePackPricing: true,
-          casePackMultiplier:
-            typeof rawObj.casePackMultiplier === 'number' &&
+        isCasePackPricing: true,
+        casePackMultiplier:
+          typeof rawObj.casePackMultiplier === 'number' &&
             Number.isFinite(rawObj.casePackMultiplier) &&
             rawObj.casePackMultiplier > 1
-              ? rawObj.casePackMultiplier
-              : null,
-        }
+            ? rawObj.casePackMultiplier
+            : null,
+      }
       : {}),
   };
 }
@@ -943,8 +973,8 @@ function hydrateSummaryReceiptRecord(
       hasCreditNote: core.hasCreditNote,
       markupPercent:
         data.markupPercent !== undefined &&
-        data.markupPercent !== null &&
-        Number.isFinite(Number(data.markupPercent))
+          data.markupPercent !== null &&
+          Number.isFinite(Number(data.markupPercent))
           ? Math.max(0, Number(data.markupPercent))
           : null,
       priceHikeDismissed: core.priceHikeDismissed,
@@ -971,10 +1001,16 @@ function hydrateSummaryReceiptRecord(
   };
 }
 
+export type ReceiptOwnerField = 'uid' | 'ownerUid' | 'userId' | 'adminUid';
+
 export async function fetchOlderReceiptsPage(
   ownerUid: string,
   cursor: QueryDocumentSnapshot | number,
-  options: { defaultCurrency?: string; pageSize?: number } = {},
+  options: {
+    defaultCurrency?: string;
+    pageSize?: number;
+    ownerField?: ReceiptOwnerField;
+  } = {},
 ): Promise<{
   invoices: InvoiceRecord[];
   lastDoc: QueryDocumentSnapshot | null;
@@ -983,6 +1019,7 @@ export async function fetchOlderReceiptsPage(
 }> {
   const cleanUid = String(ownerUid || '').trim();
   const pageSize = options.pageSize ?? INITIAL_INVOICE_QUERY_LIMIT;
+  const ownerField: ReceiptOwnerField = options.ownerField || 'uid';
   if (!cleanUid || !cursor) {
     return { invoices: [], lastDoc: null, nextCursorMs: null, hasMore: false };
   }
@@ -996,6 +1033,7 @@ export async function fetchOlderReceiptsPage(
       query(
         collection(db, 'receipts'),
         where('uid', '==', cleanUid),
+        where(ownerField, '==', cleanUid),
         orderBy('createdAt', 'desc'),
         orderBy('__name__', 'desc'),
         startAfter(cursorValue),
@@ -1007,6 +1045,7 @@ export async function fetchOlderReceiptsPage(
       query(
         collection(db, 'receipts'),
         where('uid', '==', cleanUid),
+        where(ownerField, '==', cleanUid),
         orderBy('createdAt', 'desc'),
         startAfter(cursorValue),
         limit(pageSize),
@@ -1065,9 +1104,12 @@ export async function fetchAllStoreReceiptsForAlerts(
 
   let docs = primarySnap?.docs ?? [];
   if (docs.length === 0) {
-    const [ownerSnap, adminSnap] = await Promise.all([
+    const [ownerSnap, userSnap, adminSnap] = await Promise.all([
       getDocs(
         query(collection(db, 'receipts'), where('ownerUid', '==', cleanUid)),
+      ).catch(() => null),
+      getDocs(
+        query(collection(db, 'receipts'), where('userId', '==', cleanUid)),
       ).catch(() => null),
       getDocs(
         query(collection(db, 'receipts'), where('adminUid', '==', cleanUid)),
@@ -1075,6 +1117,7 @@ export async function fetchAllStoreReceiptsForAlerts(
     ]);
     const byId = new Map<string, (typeof docs)[number]>();
     for (const d of ownerSnap?.docs ?? []) byId.set(d.id, d);
+    for (const d of userSnap?.docs ?? []) byId.set(d.id, d);
     for (const d of adminSnap?.docs ?? []) byId.set(d.id, d);
     docs = Array.from(byId.values());
   }
@@ -1161,8 +1204,8 @@ export async function cleanupLegacyImageDataUrls(
     const raw = (d.data() || {}) as Record<string, unknown>;
     const rawUrls = Array.isArray(raw.imageUrls)
       ? raw.imageUrls.filter(
-          (u): u is string => typeof u === 'string' && u.startsWith('http'),
-        )
+        (u): u is string => typeof u === 'string' && u.startsWith('http'),
+      )
       : [];
     const hasStorageUrl =
       (typeof raw.imageUrl === 'string' && raw.imageUrl.startsWith('http')) ||
@@ -1299,26 +1342,25 @@ function computeReceiptStatsContribution(
   const paymentStatus = isPaidFlag
     ? 'paid'
     : resolveInvoicePaymentStatus(
-        {
-          ...(raw as Partial<PaymentStatusRecord>),
-          isPaid: isPaidFlag,
-          status:
-            String(raw.status ?? '').toLowerCase() === 'overdue'
-              ? 'overdue'
-              : 'due',
-          date: dateStr,
-          dueDate: dueDateStr,
-          creditTerms,
-          supplier: supplierName,
-        },
-        { supplierTermsMap: supplierTermsByKey, dueSoonDays: 7 },
-      );
+      {
+        ...(raw as Partial<PaymentStatusRecord>),
+        isPaid: isPaidFlag,
+        status:
+          String(raw.status ?? '').toLowerCase() === 'overdue'
+            ? 'overdue'
+            : 'due',
+        date: dateStr,
+        dueDate: dueDateStr,
+        creditTerms,
+        supplier: supplierName,
+      },
+      { supplierTermsMap: supplierTermsByKey, dueSoonDays: 7 },
+    );
 
-  const totalNum = Math.max(
-    0,
-    Number(raw.adjustedTotal ?? raw.total ?? raw.grandTotal ?? 0) || 0,
-  );
-  const taxNum = Math.max(0, Number(raw.taxAmount ?? raw.tax ?? 0) || 0);
+  const rawTotal = Number(raw.adjustedTotal ?? raw.total ?? raw.grandTotal ?? 0);
+  const totalNum = Number.isFinite(rawTotal) ? rawTotal : 0;
+  const rawTax = Number(raw.taxAmount ?? raw.tax ?? 0);
+  const taxNum = Number.isFinite(rawTax) ? rawTax : 0;
   const subtotalNum = resolvePreTaxSubtotal(raw.subtotal, totalNum, taxNum);
   const effectiveMarkup = resolveEffectiveMarkupPercent(
     raw.markupPercent,
@@ -1382,12 +1424,14 @@ export async function applyStoreStatsDelta(
     );
   }
 
-  const prev = prevRaw
-    ? computeReceiptStatsContribution(prevRaw, resolvedMinMarkup)
-    : ZERO_RECEIPT_STATS_CONTRIBUTION;
-  const next = nextRaw
-    ? computeReceiptStatsContribution(nextRaw, resolvedMinMarkup)
-    : ZERO_RECEIPT_STATS_CONTRIBUTION;
+  const prev =
+    prevRaw && !isExcludedReceiptForStats(prevRaw)
+      ? computeReceiptStatsContribution(prevRaw, resolvedMinMarkup)
+      : ZERO_RECEIPT_STATS_CONTRIBUTION;
+  const next =
+    nextRaw && !isExcludedReceiptForStats(nextRaw)
+      ? computeReceiptStatsContribution(nextRaw, resolvedMinMarkup)
+      : ZERO_RECEIPT_STATS_CONTRIBUTION;
 
   const dTotal = next.totalCount - prev.totalCount;
   const dTotalAmount = round2(next.totalAmount - prev.totalAmount);
@@ -1517,11 +1561,17 @@ function parseStoreStatsDoc(
       0,
       round2(Number(data.estimatedMinGrossProfit) || 0),
     ),
-    minMarkupPct: Math.max(
-      0,
-      Number(data.minMarkupPct ?? DEFAULT_MIN_MARKUP_PCT) ||
-        DEFAULT_MIN_MARKUP_PCT,
-    ),
+    minMarkupPct: (() => {
+      const rawPct =
+        data.minMarkupPct !== undefined &&
+          data.minMarkupPct !== null &&
+          data.minMarkupPct !== ''
+          ? Number(data.minMarkupPct)
+          : DEFAULT_MIN_MARKUP_PCT;
+      return Number.isFinite(rawPct)
+        ? Math.max(0, rawPct)
+        : DEFAULT_MIN_MARKUP_PCT;
+    })(),
     supplierTotals,
     updatedAtMs:
       typeof updatedAtRaw?.toMillis === 'function'
@@ -1550,12 +1600,17 @@ export async function recalculateStoreStats(
     query(collection(db, 'receipts'), where('userId', '==', cleanStoreId)),
     query(collection(db, 'receipts'), where('adminUid', '==', cleanStoreId)),
   ];
-  const [suppliersSnap, userSettingsSnap, ...snaps] = await Promise.all([
+  const [suppliersSnap, userSettingsSnap, ...queryResults] = await Promise.all([
     getDocs(collection(db, 'users', cleanStoreId, 'suppliers')).catch(
       () => null,
     ),
     getDoc(doc(db, 'userSettings', cleanStoreId)).catch(() => null),
-    ...queries.map((q) => getDocs(q).catch(() => null)),
+    ...queries.map((q) =>
+      getDocs(q).then(
+        (value) => ({ status: 'fulfilled' as const, value }),
+        (reason) => ({ status: 'rejected' as const, reason }),
+      ),
+    ),
   ]);
   const deletedIds = new Set<string>(deletedInvoiceIdsSet);
   const remoteDeleted = userSettingsSnap?.exists()
@@ -1587,2162 +1642,1061 @@ export async function recalculateStoreStats(
   const supplierTermsByKey = buildSupplierTermsMap(supplierList);
 
   const byId = new Map<string, Record<string, unknown>>();
-  for (const snap of snaps) {
-    if (!snap) continue;
-    snap.docs.forEach((d) => {
+  for (let i = 0; i < queryResults.length; i += 1) {
+    const res = queryResults[i];
+    if (res.status === 'rejected') {
+      if (!isIgnorableLegacyStatsQueryError(res.reason, i === 0)) {
+        throw res.reason;
+      }
+      continue;
+    }
+    res.value.docs.forEach((d) => {
       if (!byId.has(d.id)) {
         byId.set(d.id, d.data() as Record<string, unknown>);
       }
     });
   }
 
-  let totalInvoicesCount = 0;
-  let totalLedgerAmount = 0;
-  let unpaidCount = 0;
-  let unpaidTotal = 0;
-  let overdueCount = 0;
-  let overdueTotal = 0;
-  let dueWithin7DaysCount = 0;
-  let dueWithin7DaysTotal = 0;
-  let estimatedMinGrossProfit = 0;
-  const supplierTotals: Record<string, StoreSupplierStat> = {};
+      let totalInvoicesCount = 0;
+      let totalLedgerAmount = 0;
+      let unpaidCount = 0;
+      let unpaidTotal = 0;
+      let overdueCount = 0;
+      let overdueTotal = 0;
+      let dueWithin7DaysCount = 0;
+      let dueWithin7DaysTotal = 0;
+      let estimatedMinGrossProfit = 0;
+      const supplierTotals: Record<string, StoreSupplierStat> = {};
 
-  byId.forEach((raw, docId) => {
-    const rawId = String(raw.id || '').trim();
-    const rawClientId = String(raw.clientId || '').trim();
-    const rawReceiptId = String(raw.receiptId || '').trim();
-    if (
-      deletedIds.has(docId) ||
-      isInvoiceDeleted(docId) ||
-      (rawId && (deletedIds.has(rawId) || isInvoiceDeleted(rawId))) ||
-      (rawClientId &&
-        (deletedIds.has(rawClientId) || isInvoiceDeleted(rawClientId))) ||
-      (rawReceiptId &&
-        (deletedIds.has(rawReceiptId) || isInvoiceDeleted(rawReceiptId)))
-    ) {
-      return;
-    }
-    if (isExcludedReceiptRecord(raw)) return;
-    const c = computeReceiptStatsContribution(
-      raw,
-      minMarkupPct,
-      supplierTermsByKey,
-    );
-    totalInvoicesCount += c.totalCount;
-    totalLedgerAmount = round2(totalLedgerAmount + c.totalAmount);
-    unpaidCount += c.unpaidCount;
-    unpaidTotal = round2(unpaidTotal + c.unpaidTotal);
-    overdueCount += c.overdueCount;
-    overdueTotal = round2(overdueTotal + c.overdueTotal);
-    dueWithin7DaysCount += c.dueWithin7DaysCount;
-    dueWithin7DaysTotal = round2(dueWithin7DaysTotal + c.dueWithin7DaysTotal);
-    estimatedMinGrossProfit = round2(
-      estimatedMinGrossProfit + c.estimatedMinGrossProfit,
-    );
-    if (c.supplierKey) {
-      const prev = supplierTotals[c.supplierKey];
-      if (prev) {
-        prev.amount = round2(prev.amount + c.supplierAmount);
-        prev.count += c.supplierCount;
-      } else {
-        supplierTotals[c.supplierKey] = {
-          name: c.supplierName,
-          amount: c.supplierAmount,
-          count: c.supplierCount,
-        };
+      byId.forEach((raw, docId) => {
+        const rawId = String(raw.id || '').trim();
+        const rawClientId = String(raw.clientId || '').trim();
+        const rawReceiptId = String(raw.receiptId || '').trim();
+        if (
+          deletedIds.has(docId) ||
+          isInvoiceDeleted(docId) ||
+          (rawId && (deletedIds.has(rawId) || isInvoiceDeleted(rawId))) ||
+          (rawClientId &&
+            (deletedIds.has(rawClientId) || isInvoiceDeleted(rawClientId))) ||
+          (rawReceiptId &&
+            (deletedIds.has(rawReceiptId) || isInvoiceDeleted(rawReceiptId)))
+        ) {
+          return;
+        }
+        if (isExcludedReceiptRecord(raw)) return;
+        if (isExcludedReceiptForStats(raw)) return;
+        const c = computeReceiptStatsContribution(
+          raw,
+          minMarkupPct,
+          supplierTermsByKey,
+        );
+        totalInvoicesCount += c.totalCount;
+        totalLedgerAmount = round2(totalLedgerAmount + c.totalAmount);
+        unpaidCount += c.unpaidCount;
+        unpaidTotal = round2(unpaidTotal + c.unpaidTotal);
+        overdueCount += c.overdueCount;
+        overdueTotal = round2(overdueTotal + c.overdueTotal);
+        dueWithin7DaysCount += c.dueWithin7DaysCount;
+        dueWithin7DaysTotal = round2(dueWithin7DaysTotal + c.dueWithin7DaysTotal);
+        estimatedMinGrossProfit = round2(
+          estimatedMinGrossProfit + c.estimatedMinGrossProfit,
+        );
+        if (c.supplierKey) {
+          const prev = supplierTotals[c.supplierKey];
+          if (prev) {
+            prev.amount = round2(prev.amount + c.supplierAmount);
+            prev.count += c.supplierCount;
+          } else {
+            supplierTotals[c.supplierKey] = {
+              name: c.supplierName,
+              amount: c.supplierAmount,
+              count: c.supplierCount,
+            };
+          }
+        }
+      });
+
+      const nextStats: StoreStats = {
+        storeId: cleanStoreId,
+        totalInvoicesCount,
+        totalLedgerAmount,
+        unpaidCount,
+        unpaidTotal,
+        overdueCount,
+        overdueTotal,
+        dueWithin7DaysCount,
+        dueWithin7DaysTotal,
+        estimatedMinGrossProfit,
+        minMarkupPct,
+        supplierTotals,
+        updatedAtMs: Date.now(),
+      };
+
+      const statsDocPayload = {
+        storeId: cleanStoreId,
+        totalInvoicesCount,
+        totalLedgerAmount,
+        unpaidCount,
+        unpaidTotal,
+        overdueCount,
+        overdueTotal,
+        dueWithin7DaysCount,
+        dueWithin7DaysTotal,
+        estimatedMinGrossProfit,
+        minMarkupPct,
+        supplierTotals,
+        updatedAt: serverTimestamp(),
+      };
+
+      try {
+        await setDoc(doc(db, 'storeStats', cleanStoreId), statsDocPayload);
+      } catch (err) {
+        const e = err as { code?: string; message?: string };
+        console.error('[SaveSettingsDiag]', {
+          path: `storeStats/${cleanStoreId}`,
+          payload: statsDocPayload,
+          code: e?.code,
+          message: e?.message ?? String(err),
+        });
+        throw err;
       }
-    }
-  });
 
-  const nextStats: StoreStats = {
-    storeId: cleanStoreId,
-    totalInvoicesCount,
-    totalLedgerAmount,
-    unpaidCount,
-    unpaidTotal,
-    overdueCount,
-    overdueTotal,
-    dueWithin7DaysCount,
-    dueWithin7DaysTotal,
-    estimatedMinGrossProfit,
-    minMarkupPct,
-    supplierTotals,
-    updatedAtMs: Date.now(),
-  };
-
-  const statsDocPayload = {
-    storeId: cleanStoreId,
-    totalInvoicesCount,
-    totalLedgerAmount,
-    unpaidCount,
-    unpaidTotal,
-    overdueCount,
-    overdueTotal,
-    dueWithin7DaysCount,
-    dueWithin7DaysTotal,
-    estimatedMinGrossProfit,
-    minMarkupPct,
-    supplierTotals,
-    updatedAt: serverTimestamp(),
-  };
-
-  try {
-    await setDoc(doc(db, 'storeStats', cleanStoreId), statsDocPayload);
-  } catch (err) {
-    const e = err as { code?: string; message?: string };
-    console.error('[SaveSettingsDiag]', {
-      path: `storeStats/${cleanStoreId}`,
-      payload: statsDocPayload,
-      code: e?.code,
-      message: e?.message ?? String(err),
-    });
-    throw err;
-  }
-
-  return nextStats;
+      return nextStats;
 }
 
 export function subscribeToStoreStats(
-  storeId: string,
-  onStats: (stats: StoreStats | null, exists: boolean) => void,
-  onError?: (err: Error) => void,
-): () => void {
-  const cleanStoreId = String(storeId || '').trim();
-  if (!cleanStoreId) return () => {};
-  const unsub = onSnapshot(
-    doc(db, 'storeStats', cleanStoreId),
-    (snap) => {
-      if (!snap.exists()) {
-        onStats(null, false);
-        return;
-      }
-      onStats(
-        parseStoreStatsDoc(cleanStoreId, snap.data() as Record<string, unknown>),
-        true,
-      );
-    },
-    (err) => {
-      onError?.(err instanceof Error ? err : new Error(String(err)));
-    },
-  );
-  return registerListener(unsub);
-}
-
-export async function fetchStoreReceiptsCountFallback(
-  storeId: string,
-): Promise<number> {
-  const cleanStoreId = String(storeId || '').trim();
-  if (!cleanStoreId) return 0;
-  const snap = await getCountFromServer(
-    query(collection(db, 'receipts'), where('uid', '==', cleanStoreId)),
-  );
-  return Math.max(0, Math.round(Number(snap.data().count) || 0));
-}
-
-const DELETED_INVOICE_IDS_STORAGE_KEY = 'bim_deleted_invoice_ids_v1';
-const deletedInvoiceIdsSet = new Set<string>();
-const receiptIdToDocPaths = new Map<string, Set<string>>();
-const knownInvoiceDocPathsById = receiptIdToDocPaths;
-try {
-  const rawDeletedIds = localStorage.getItem(DELETED_INVOICE_IDS_STORAGE_KEY);
-  if (rawDeletedIds) {
-    const parsed = JSON.parse(rawDeletedIds);
-    if (Array.isArray(parsed)) {
-      parsed.forEach((id) => {
-        const clean = String(id || '').trim();
-        if (clean) deletedInvoiceIdsSet.add(clean);
-      });
-    }
-  }
-} catch {
-  // Ignore storage errors
-}
-
-export function isInvoiceDeleted(invoiceId?: string | null): boolean {
-  const cleanId = String(invoiceId || '').trim();
-  if (!cleanId) return false;
-  if (deletedInvoiceIdsSet.has(cleanId)) return true;
-  try {
-    const raw = localStorage.getItem(DELETED_INVOICE_IDS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.includes(cleanId)) {
-        deletedInvoiceIdsSet.add(cleanId);
-        return true;
-      }
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return false;
-}
-
-export const isInvoiceDeletedLocally = isInvoiceDeleted;
-
-function recordKnownInvoiceDocPaths(invoiceId: string, paths: string[]): string[] {
-  const cleanId = String(invoiceId || '').trim();
-  if (!cleanId) return paths;
-  const set = receiptIdToDocPaths.get(cleanId) || new Set<string>();
-  for (const p of paths) {
-    const cleanP = String(p || '').trim();
-    if (cleanP) set.add(cleanP);
-  }
-  receiptIdToDocPaths.set(cleanId, set);
-  return Array.from(set);
-}
-
-function registerReceiptDocPath(
-  docId: string,
-  raw: Record<string, unknown>,
-  refPath: string,
-): void {
-  const cleanPath = String(refPath || '').trim();
-  if (!cleanPath) return;
-  const candidateKeys = [
-    docId,
-    raw.id,
-    raw.clientId,
-    raw.receiptId,
-  ]
-    .map((v) => String(v ?? '').trim())
-    .filter(Boolean);
-  for (const k of candidateKeys) {
-    recordKnownInvoiceDocPaths(k, [cleanPath]);
-  }
-}
-
-function markInvoiceDeletedLocally(invoiceId: string): void {
-  const cleanId = String(invoiceId || '').trim();
-  if (!cleanId) return;
-  deletedInvoiceIdsSet.add(cleanId);
-  try {
-    localStorage.setItem(
-      DELETED_INVOICE_IDS_STORAGE_KEY,
-      JSON.stringify(Array.from(deletedInvoiceIdsSet).slice(-500)),
-    );
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function buildInvoiceCandidatePaths(
-  invoiceId: string,
-  ownerUid?: string,
-  docPaths?: string[],
-): string[] {
-  const cleanId = String(invoiceId || '').trim();
-  const cleanUid = String(ownerUid || '').trim();
-  const paths = new Set<string>();
-  if (Array.isArray(docPaths)) {
-    for (const p of docPaths) {
-      const cleanP = String(p || '').trim();
-      if (cleanP) paths.add(cleanP);
-    }
-  }
-  const known = knownInvoiceDocPathsById.get(cleanId);
-  if (known) {
-    known.forEach((p) => paths.add(p));
-  }
-  if (cleanId) {
-    paths.add(`receipts/${cleanId}`);
-    paths.add(`invoices/${cleanId}`);
-    if (cleanUid) {
-      paths.add(`users/${cleanUid}/receipts/${cleanId}`);
-      paths.add(`users/${cleanUid}/invoices/${cleanId}`);
-    }
-  }
-  return Array.from(paths);
-}
-
-export async function safeDeleteInvoiceStorageImage(
-  ownerUid: string,
-  deletedInvoiceId: string,
-  storagePaths: Array<string | null | undefined>,
-): Promise<void> {
-  const cleanUid = String(ownerUid || '').trim();
-  const cleanDeletedId = String(deletedInvoiceId || '').trim();
-  const uniquePaths = Array.from(
-    new Set(
-      (Array.isArray(storagePaths) ? storagePaths : [])
-        .map((p) => String(p || '').trim())
-        .filter((p) => p.length > 0 && !p.startsWith('http')),
-    ),
-  );
-  if (!cleanUid || uniquePaths.length === 0) return;
-
-  await Promise.all(
-    uniquePaths.map(async (targetPath) => {
-      try {
-        const [scopedPathSnap, scopedArrSnap, rootPathSnap, rootArrSnap] =
-          await Promise.all([
-            getDocs(
-              query(
-                collection(db, 'users', cleanUid, 'invoices'),
-                where('storagePath', '==', targetPath),
-                limit(5),
-              ),
-            ).catch(() => null),
-            getDocs(
-              query(
-                collection(db, 'users', cleanUid, 'invoices'),
-                where('storagePaths', 'array-contains', targetPath),
-                limit(5),
-              ),
-            ).catch(() => null),
-            getDocs(
-              query(
-                collection(db, 'receipts'),
-                where('uid', '==', cleanUid),
-                where('storagePath', '==', targetPath),
-                limit(5),
-              ),
-            ).catch(() => null),
-            getDocs(
-              query(
-                collection(db, 'receipts'),
-                where('uid', '==', cleanUid),
-                where('storagePaths', 'array-contains', targetPath),
-                limit(5),
-              ),
-            ).catch(() => null),
-          ]);
-
-        const hasOtherReference = [
-          scopedPathSnap,
-          scopedArrSnap,
-          rootPathSnap,
-          rootArrSnap,
-        ].some((snap) =>
-          Boolean(
-            snap?.docs.some((d) => {
-              if (d.id === cleanDeletedId) return false;
-              const data = d.data() || {};
-              return !data.deleted && !data.isDeleted;
-            }),
-          ),
-        );
-
-        if (hasOtherReference) {
-          return;
-        }
-        await deleteObject(ref(storage, targetPath)).catch(() => {});
-      } catch {
-        // Non-blocking storage cleanup
-      }
-    }),
-  );
-}
-
-export async function deleteInvoiceRecord(
-  invoiceId: string,
-  ownerUid?: string,
-  docPaths?: string[],
-): Promise<void> {
-  const cleanId = String(invoiceId || '').trim();
-  if (!cleanId) return;
-  markInvoiceDeletedLocally(cleanId);
-  if (Array.isArray(docPaths)) {
-    docPaths.forEach((p) => {
-      const segId = String(p || '').trim().split('/').pop();
-      if (segId) markInvoiceDeletedLocally(segId);
-    });
-  }
-
-  const effectiveDocPaths = buildInvoiceCandidatePaths(cleanId, ownerUid, docPaths);
-  const refsByPath = new Map<
-    string,
-    { refDoc: ReturnType<typeof doc>; snapData: Record<string, unknown> | null }
-  >();
-
-  for (const p of effectiveDocPaths) {
-    const segments = p.split('/').filter(Boolean);
-    if (segments.length % 2 !== 0) continue;
-    const refDoc = doc(db, segments[0], ...segments.slice(1));
-    refsByPath.set(refDoc.path, { refDoc, snapData: null });
-  }
-
-  // Try to read existing snapshot data for stats delta (never gate deleteDoc on getDoc)
-  const primaryRef = doc(db, 'receipts', cleanId);
-  const primarySnap = await getDoc(primaryRef).catch(() => null);
-  if (primarySnap && primarySnap.exists()) {
-    refsByPath.set(primaryRef.path, {
-      refDoc: primaryRef,
-      snapData: primarySnap.data() as Record<string, unknown>,
-    });
-  }
-
-  // Also query by `id` and `receiptId` fields across collections and collectionGroups in case doc.id is an auto-ID
-  const cleanUidGuess = String(ownerUid || '').trim();
-  const queryTargets = [
-    collection(db, 'receipts'),
-    collection(db, 'invoices'),
-    collectionGroup(db, 'receipts'),
-    collectionGroup(db, 'invoices'),
-    ...(cleanUidGuess
-      ? [
-          collection(db, 'users', cleanUidGuess, 'receipts'),
-          collection(db, 'users', cleanUidGuess, 'invoices'),
-        ]
-      : []),
-  ];
-
-  const queriedExplicitPaths = new Set<string>();
-  await Promise.all(
-    queryTargets.flatMap((colRef) =>
-      (['id', 'clientId', 'receiptId'] as const).map(async (fieldName) => {
-        try {
-          const qSnap = await getDocs(
-            query(colRef, where(fieldName, '==', cleanId)),
-          ).catch(() => null);
-          if (!qSnap) return;
-          qSnap.docs.forEach((d) => {
-            markInvoiceDeletedLocally(d.id);
-            queriedExplicitPaths.add(d.ref.path);
-            if (!refsByPath.has(d.ref.path)) {
-              refsByPath.set(d.ref.path, {
-                refDoc: d.ref,
-                snapData: (d.data() || {}) as Record<string, unknown>,
-              });
-            }
-          });
-        } catch {
-          // Ignore query permission/index issues on unused collections
-        }
-      }),
-    ),
-  );
-
-  const entriesToDelete = Array.from(refsByPath.entries());
-  const prevRaw =
-    entriesToDelete.find(([, v]) => v.snapData !== null)?.[1]?.snapData ?? null;
-  const deletedPaths: string[] = [];
-
-  if (entriesToDelete.length > 0) {
-    const tombstonePayload = {
-      deleted: true,
-      isDeleted: true,
-      deletedAt: new Date().toISOString(),
-    };
-    const explicitPaths = new Set<string>([
-      `receipts/${cleanId}`,
-      ...(Array.isArray(docPaths) ? docPaths : []),
-      ...(receiptIdToDocPaths.get(cleanId) ?? []),
-      ...Array.from(queriedExplicitPaths),
-    ]);
-    const results = await Promise.allSettled(
-      entriesToDelete.map(async ([p, { refDoc, snapData }]) => {
-        if (!explicitPaths.has(p) && snapData === null) {
-          const checkSnap = await getDoc(refDoc).catch(() => null);
-          if (!checkSnap || !checkSnap.exists()) {
+      storeId: string,
+      onStats: (stats: StoreStats | null, exists: boolean) => void,
+      onError?: (err: Error) => void,
+    ): () => void {
+      const cleanStoreId = String(storeId || '').trim();
+      if (!cleanStoreId) return () => { };
+      const unsub = onSnapshot(
+        doc(db, 'storeStats', cleanStoreId),
+        (snap) => {
+          if (!snap.exists()) {
+            onStats(null, false);
             return;
           }
+          onStats(
+            parseStoreStatsDoc(cleanStoreId, snap.data() as Record<string, unknown>),
+            true,
+          );
+        },
+        (err) => {
+          onError?.(err instanceof Error ? err : new Error(String(err)));
+        },
+      );
+      return registerListener(unsub);
+    }
+
+    export async function fetchStoreReceiptsCountFallback(
+      storeId: string,
+    ): Promise<number> {
+      const cleanStoreId = String(storeId || '').trim();
+      if (!cleanStoreId) return 0;
+      const snap = await getCountFromServer(
+        query(collection(db, 'receipts'), where('uid', '==', cleanStoreId)),
+      );
+      return Math.max(0, Math.round(Number(snap.data().count) || 0));
+    }
+
+    const DELETED_INVOICE_IDS_STORAGE_KEY = 'bim_deleted_invoice_ids_v1';
+    const deletedInvoiceIdsSet = new Set<string>();
+    const receiptIdToDocPaths = new Map<string, Set<string>>();
+    const knownInvoiceDocPathsById = receiptIdToDocPaths;
+    try {
+      const rawDeletedIds = localStorage.getItem(DELETED_INVOICE_IDS_STORAGE_KEY);
+      if (rawDeletedIds) {
+        const parsed = JSON.parse(rawDeletedIds || '[]');
+        if (Array.isArray(parsed)) {
+          parsed.forEach((id) => {
+            const clean = String(id || '').trim();
+            if (clean) deletedInvoiceIdsSet.add(clean);
+          });
         }
-        await deleteDoc(refDoc);
-        deletedPaths.push(p);
-      }),
-    );
-    const tombstoneOps: Array<Promise<void>> = [];
-    results.forEach((res, idx) => {
-      const [p, { refDoc }] = entriesToDelete[idx];
-      if (res.status === 'rejected') {
-        const errCode = String(
-          (res.reason as { code?: string } | undefined)?.code || '',
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    export function isInvoiceDeleted(invoiceId?: string | null): boolean {
+      const cleanId = String(invoiceId || '').trim();
+      if (!cleanId) return false;
+      if (deletedInvoiceIdsSet.has(cleanId)) return true;
+      try {
+        const raw = localStorage.getItem(DELETED_INVOICE_IDS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.includes(cleanId)) {
+            deletedInvoiceIdsSet.add(cleanId);
+            return true;
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      return false;
+    }
+
+    export const isInvoiceDeletedLocally = isInvoiceDeleted;
+
+    function recordKnownInvoiceDocPaths(invoiceId: string, paths: string[]): string[] {
+      const cleanId = String(invoiceId || '').trim();
+      if (!cleanId) return paths;
+      const set = receiptIdToDocPaths.get(cleanId) || new Set<string>();
+      for (const p of paths) {
+        const cleanP = String(p || '').trim();
+        if (cleanP) set.add(cleanP);
+      }
+      receiptIdToDocPaths.set(cleanId, set);
+      return Array.from(set);
+    }
+
+    function registerReceiptDocPath(
+      docId: string,
+      raw: Record<string, unknown>,
+      refPath: string,
+    ): void {
+      const cleanPath = String(refPath || '').trim();
+      if (!cleanPath) return;
+      const candidateKeys = [
+        docId,
+        raw.id,
+        raw.clientId,
+        raw.receiptId,
+      ]
+        .map((v) => String(v ?? '').trim())
+        .filter(Boolean);
+      for (const k of candidateKeys) {
+        recordKnownInvoiceDocPaths(k, [cleanPath]);
+      }
+    }
+
+    function markInvoiceDeletedLocally(invoiceId: string): void {
+      const cleanId = String(invoiceId || '').trim();
+      if (!cleanId) return;
+      deletedInvoiceIdsSet.add(cleanId);
+      try {
+        localStorage.setItem(
+          DELETED_INVOICE_IDS_STORAGE_KEY,
+          JSON.stringify(Array.from(deletedInvoiceIdsSet).slice(-500)),
         );
-        if (errCode === 'permission-denied') {
-          console.debug('[BIM Delete Fallback -> Tombstone]', p);
-        } else {
-          console.warn('[BIM Delete Error]', p, res.reason);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    function buildInvoiceCandidatePaths(
+      invoiceId: string,
+      ownerUid?: string,
+      docPaths?: string[],
+    ): string[] {
+      const cleanId = String(invoiceId || '').trim();
+      const cleanUid = String(ownerUid || '').trim();
+      const paths = new Set<string>();
+      if (Array.isArray(docPaths)) {
+        for (const p of docPaths) {
+          const cleanP = String(p || '').trim();
+          if (cleanP) paths.add(cleanP);
         }
-      } else if (deletedPaths.includes(p)) {
-        const deletedId = p.split('/').pop();
-        if (deletedId) markInvoiceDeletedLocally(deletedId);
       }
-      if (!explicitPaths.has(p) && res.status === 'fulfilled' && !deletedPaths.includes(p)) {
-        return;
+      const known = knownInvoiceDocPathsById.get(cleanId);
+      if (known) {
+        known.forEach((p) => paths.add(p));
       }
-      tombstoneOps.push(
-        (async () => {
+      if (cleanId) {
+        paths.add(`receipts/${cleanId}`);
+        paths.add(`invoices/${cleanId}`);
+        if (cleanUid) {
+          paths.add(`users/${cleanUid}/receipts/${cleanId}`);
+          paths.add(`users/${cleanUid}/invoices/${cleanId}`);
+        }
+      }
+      return Array.from(paths);
+    }
+
+    export async function safeDeleteInvoiceStorageImage(
+      ownerUid: string,
+      deletedInvoiceId: string,
+      storagePaths: Array<string | null | undefined>,
+    ): Promise<void> {
+      const cleanUid = String(ownerUid || '').trim();
+      const cleanDeletedId = String(deletedInvoiceId || '').trim();
+      const uniquePaths = Array.from(
+        new Set(
+          (Array.isArray(storagePaths) ? storagePaths : [])
+            .map((p) => String(p || '').trim())
+            .filter((p) => p.length > 0 && !p.startsWith('http')),
+        ),
+      );
+      if (!cleanUid || uniquePaths.length === 0) return;
+
+      await Promise.all(
+        uniquePaths.map(async (targetPath) => {
           try {
-            const serverSnap = await getDocFromServer(refDoc);
-            if (serverSnap.exists()) {
-              await setDoc(refDoc, tombstonePayload, { merge: true });
+            const [scopedPathSnap, scopedArrSnap, rootPathSnap, rootArrSnap] =
+              await Promise.all([
+                getDocs(
+                  query(
+                    collection(db, 'users', cleanUid, 'invoices'),
+                    where('storagePath', '==', targetPath),
+                    limit(5),
+                  ),
+                ).catch(() => null),
+                getDocs(
+                  query(
+                    collection(db, 'users', cleanUid, 'invoices'),
+                    where('storagePaths', 'array-contains', targetPath),
+                    limit(5),
+                  ),
+                ).catch(() => null),
+                getDocs(
+                  query(
+                    collection(db, 'receipts'),
+                    where('uid', '==', cleanUid),
+                    where('storagePath', '==', targetPath),
+                    limit(5),
+                  ),
+                ).catch(() => null),
+                getDocs(
+                  query(
+                    collection(db, 'receipts'),
+                    where('uid', '==', cleanUid),
+                    where('storagePaths', 'array-contains', targetPath),
+                    limit(5),
+                  ),
+                ).catch(() => null),
+              ]);
+
+            const hasOtherReference = [
+              scopedPathSnap,
+              scopedArrSnap,
+              rootPathSnap,
+              rootArrSnap,
+            ].some((snap) =>
+              Boolean(
+                snap?.docs.some((d) => {
+                  if (d.id === cleanDeletedId) return false;
+                  const data = d.data() || {};
+                  return !data.deleted && !data.isDeleted;
+                }),
+              ),
+            );
+
+            if (hasOtherReference) {
+              return;
             }
+            await deleteObject(ref(storage, targetPath)).catch(() => { });
           } catch {
-            // If server read is blocked or doc is gone, write tombstone on rejection
-            if (res.status === 'rejected' && explicitPaths.has(p)) {
-              await setDoc(refDoc, tombstonePayload, { merge: true }).catch(
-                () => undefined,
-              );
+            // Non-blocking storage cleanup
+          }
+        }),
+      );
+    }
+
+    export async function deleteInvoiceRecord(
+      invoiceId: string,
+      ownerUid?: string,
+      docPaths?: string[],
+      options?: { skipStatsDelta?: boolean },
+    ): Promise<void> {
+      const cleanId = String(invoiceId || '').trim();
+      if (!cleanId) return;
+      const localIdsToMark = new Set<string>([cleanId]);
+      if (Array.isArray(docPaths)) {
+        docPaths.forEach((p) => {
+          const segId = String(p || '').trim().split('/').pop();
+          if (segId) localIdsToMark.add(segId);
+        });
+      }
+
+      const effectiveDocPaths = buildInvoiceCandidatePaths(cleanId, ownerUid, docPaths);
+      const refsByPath = new Map<
+        string,
+        { refDoc: ReturnType<typeof doc>; snapData: Record<string, unknown> | null }
+      >();
+
+      for (const p of effectiveDocPaths) {
+        const segments = p.split('/').filter(Boolean);
+        if (segments.length % 2 !== 0) continue;
+        const refDoc = doc(db, segments[0], ...segments.slice(1));
+        refsByPath.set(refDoc.path, { refDoc, snapData: null });
+      }
+
+      // Try to read existing snapshot data for stats delta (never gate deleteDoc on getDoc)
+      const primaryRef = doc(db, 'receipts', cleanId);
+      const primarySnap = await getDoc(primaryRef).catch(() => null);
+      if (primarySnap && primarySnap.exists()) {
+        refsByPath.set(primaryRef.path, {
+          refDoc: primaryRef,
+          snapData: primarySnap.data() as Record<string, unknown>,
+        });
+      }
+
+      // Also query by `id` and `receiptId` fields across collections and collectionGroups in case doc.id is an auto-ID
+      const cleanUidGuess = String(ownerUid || '').trim();
+      const queryTargets = [
+        collection(db, 'receipts'),
+        collection(db, 'invoices'),
+        collectionGroup(db, 'receipts'),
+        collectionGroup(db, 'invoices'),
+        ...(cleanUidGuess
+          ? [
+            collection(db, 'users', cleanUidGuess, 'receipts'),
+            collection(db, 'users', cleanUidGuess, 'invoices'),
+          ]
+          : []),
+      ];
+
+      const queriedExplicitPaths = new Set<string>();
+      await Promise.all(
+        queryTargets.flatMap((colRef) =>
+          (['id', 'clientId', 'receiptId'] as const).map(async (fieldName) => {
+            try {
+              const qSnap = await getDocs(
+                query(colRef, where(fieldName, '==', cleanId)),
+              ).catch(() => null);
+              if (!qSnap) return;
+              qSnap.docs.forEach((d) => {
+                localIdsToMark.add(d.id);
+                queriedExplicitPaths.add(d.ref.path);
+                if (!refsByPath.has(d.ref.path)) {
+                  refsByPath.set(d.ref.path, {
+                    refDoc: d.ref,
+                    snapData: (d.data() || {}) as Record<string, unknown>,
+                  });
+                }
+              });
+            } catch {
+              // Ignore query permission/index issues on unused collections
+            }
+          }),
+        ),
+      );
+
+      const entriesToDelete = Array.from(refsByPath.entries());
+      const prevRaw =
+        entriesToDelete.find(([, v]) => v.snapData !== null)?.[1]?.snapData ?? null;
+      const deletedPaths: string[] = [];
+
+      if (entriesToDelete.length > 0) {
+        const tombstonePayload = {
+          deleted: true,
+          isDeleted: true,
+          deletedAt: new Date().toISOString(),
+        };
+        const explicitPaths = new Set<string>([
+          `receipts/${cleanId}`,
+          ...(Array.isArray(docPaths) ? docPaths : []),
+          ...(receiptIdToDocPaths.get(cleanId) ?? []),
+          ...Array.from(queriedExplicitPaths),
+        ]);
+        const results = await Promise.allSettled(
+          entriesToDelete.map(async ([p, { refDoc, snapData }]) => {
+            if (!explicitPaths.has(p) && snapData === null) {
+              const checkSnap = await getDoc(refDoc).catch(() => null);
+              if (!checkSnap || !checkSnap.exists()) {
+                return;
+              }
+            }
+            await deleteDoc(refDoc);
+            deletedPaths.push(p);
+          }),
+        );
+        const tombstoneOps: Array<Promise<void>> = [];
+        let rejectedCount = 0;
+        let firstRejection: unknown = null;
+        let tombstonedCount = 0;
+        let confirmedGoneCount = 0;
+        results.forEach((res, idx) => {
+          const [p, { refDoc }] = entriesToDelete[idx];
+          if (res.status === 'rejected') {
+            rejectedCount += 1;
+            if (firstRejection === null) firstRejection = res.reason;
+            const errCode = String(
+              (res.reason as { code?: string } | undefined)?.code || '',
+            );
+            if (errCode === 'permission-denied') {
+              console.debug('[BIM Delete Fallback -> Tombstone]', p);
+            } else {
+              console.warn('[BIM Delete Error]', p, res.reason);
+            }
+          } else if (deletedPaths.includes(p)) {
+            confirmedGoneCount += 1;
+            const deletedId = p.split('/').pop();
+            if (deletedId) localIdsToMark.add(deletedId);
+          }
+          if (!explicitPaths.has(p) && res.status === 'fulfilled' && !deletedPaths.includes(p)) {
+            return;
+          }
+          tombstoneOps.push(
+            (async () => {
+              try {
+                const serverSnap = await getDocFromServer(refDoc);
+                if (!serverSnap.exists()) {
+                  confirmedGoneCount += 1;
+                } else {
+                  await setDoc(refDoc, tombstonePayload, { merge: true });
+                  tombstonedCount += 1;
+                }
+              } catch {
+                // If server read is blocked or doc is gone, write tombstone on rejection
+                if (res.status === 'rejected' && explicitPaths.has(p)) {
+                  const ok = await setDoc(refDoc, tombstonePayload, { merge: true })
+                    .then(() => true)
+                    .catch(() => false);
+                  if (ok) tombstonedCount += 1;
+                }
+              }
+            })(),
+          );
+        });
+        if (tombstoneOps.length > 0) {
+          await Promise.allSettled(tombstoneOps);
+        }
+        if (
+          rejectedCount > 0 &&
+          deletedPaths.length === 0 &&
+          tombstonedCount === 0 &&
+          confirmedGoneCount === 0
+        ) {
+          throw firstRejection instanceof Error
+            ? firstRejection
+            : new Error('Failed to delete invoice record.');
+        }
+      }
+
+      localIdsToMark.forEach((id) => markInvoiceDeletedLocally(id));
+
+      console.log('[BIM Delete Invoice]', {
+        invoiceId: cleanId,
+        docPaths: effectiveDocPaths,
+        deletedPaths,
+      });
+
+      const cleanUid = String(
+        ownerUid ||
+        prevRaw?.uid ||
+        prevRaw?.ownerUid ||
+        prevRaw?.userId ||
+        prevRaw?.adminUid ||
+        '',
+      ).trim();
+      if (cleanUid) {
+        const candidateStoragePaths: string[] = [];
+        for (const [, entry] of entriesToDelete) {
+          const snap = entry.snapData;
+          if (!snap) continue;
+          if (typeof snap.storagePath === 'string' && snap.storagePath.trim()) {
+            candidateStoragePaths.push(snap.storagePath.trim());
+          }
+          if (Array.isArray(snap.storagePaths)) {
+            for (const p of snap.storagePaths) {
+              if (typeof p === 'string' && p.trim()) {
+                candidateStoragePaths.push(p.trim());
+              }
             }
           }
-        })(),
-      );
-    });
-    if (tombstoneOps.length > 0) {
-      await Promise.allSettled(tombstoneOps);
-    }
-  }
-
-  console.log('[BIM Delete Invoice]', {
-    invoiceId: cleanId,
-    docPaths: effectiveDocPaths,
-    deletedPaths,
-  });
-
-  const cleanUid = String(
-    ownerUid ||
-      prevRaw?.uid ||
-      prevRaw?.ownerUid ||
-      prevRaw?.userId ||
-      prevRaw?.adminUid ||
-      '',
-  ).trim();
-  if (cleanUid) {
-    const candidateStoragePaths: string[] = [];
-    for (const [, entry] of entriesToDelete) {
-      const snap = entry.snapData;
-      if (!snap) continue;
-      if (typeof snap.storagePath === 'string' && snap.storagePath.trim()) {
-        candidateStoragePaths.push(snap.storagePath.trim());
-      }
-      if (Array.isArray(snap.storagePaths)) {
-        for (const p of snap.storagePaths) {
-          if (typeof p === 'string' && p.trim()) {
-            candidateStoragePaths.push(p.trim());
-          }
+        }
+        if (candidateStoragePaths.length > 0) {
+          void safeDeleteInvoiceStorageImage(
+            cleanUid,
+            cleanId,
+            candidateStoragePaths,
+          ).catch(() => { });
+        }
+        const idsToSync = Array.from(
+          new Set(
+            [
+              cleanId,
+              ...deletedPaths.map((p) => p.split('/').pop() || '').filter(Boolean),
+            ].filter(Boolean),
+          ),
+        );
+        if (idsToSync.length > 0) {
+          await setDoc(
+            doc(db, 'userSettings', cleanUid),
+            {
+              deletedInvoiceIds: arrayUnion(...idsToSync),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          ).catch(() => undefined);
+        }
+        if (prevRaw && !options?.skipStatsDelta) {
+          void applyStoreStatsDelta(cleanUid, prevRaw, null).catch(() => { });
         }
       }
     }
-    if (candidateStoragePaths.length > 0) {
-      void safeDeleteInvoiceStorageImage(
-        cleanUid,
-        cleanId,
-        candidateStoragePaths,
-      ).catch(() => {});
-    }
-    const idsToSync = Array.from(
-      new Set(
-        [
-          cleanId,
-          ...deletedPaths.map((p) => p.split('/').pop() || '').filter(Boolean),
-        ].filter(Boolean),
-      ),
-    );
-    if (idsToSync.length > 0) {
-      await setDoc(
-        doc(db, 'userSettings', cleanUid),
-        {
-          deletedInvoiceIds: arrayUnion(...idsToSync),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      ).catch(() => undefined);
-    }
-    if (prevRaw) {
-      void applyStoreStatsDelta(cleanUid, prevRaw, null).catch(() => {});
-    }
-  }
-}
 
-function formatDocDate(raw: unknown): string {
-  if (!raw) return '—';
-  if (typeof raw === 'string') return formatDisplayDate(raw);
-  if (
-    typeof raw === 'object' &&
-    raw !== null &&
-    'toDate' in raw &&
-    typeof (raw as { toDate: () => Date }).toDate === 'function'
-  ) {
-    const dt = (raw as { toDate: () => Date }).toDate();
-    return `${DISPLAY_MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
-  }
-  return '—';
-}
-
-const PLACEHOLDER_VALUE_REGEX = /^(n\/?a|null|undefined|none|-+|—)$/i;
-
-export function normalizePaymentRef(value: unknown): string | null {
-  const clean = String(value ?? '').trim();
-  if (!clean || PLACEHOLDER_VALUE_REGEX.test(clean)) return null;
-  return clean;
-}
-
-function normalizeOptionalActorText(value: unknown): string {
-  const clean = String(value ?? '').trim();
-  if (!clean || PLACEHOLDER_VALUE_REGEX.test(clean)) return '';
-  return clean;
-}
-
-export function resolveInvoiceScannedByDisplay(
-  inv: {
-    scannedByRole?: 'staff' | 'admin' | string;
-    scannedByCode?: string;
-    staffCode?: string;
-    scannedByLabel?: string;
-    scannedByName?: string;
-    staffName?: string;
-    scannedByActor?: string;
-    scannedBy?: string;
-  },
-  staffCodeLabels?: Record<string, string> | Map<string, string>,
-): string {
-  const isStaff = inv.scannedByRole === 'staff';
-  const code = normalizeOptionalActorText(
-    inv.scannedByCode ?? inv.staffCode,
-  ).toUpperCase();
-  const rawLabel = normalizeOptionalActorText(inv.scannedByLabel ?? inv.scannedBy);
-  const rawName = normalizeOptionalActorText(inv.scannedByName ?? inv.staffName);
-  const rawActor = normalizeOptionalActorText(inv.scannedByActor);
-  const isGenericOrCode = (val: string): boolean => {
-    if (!val) return true;
-    const lower = val.toLowerCase();
-    if (lower === 'staff' || /^staff\s*\(/i.test(val)) return true;
-    if (code && val.trim().toUpperCase() === code) return true;
-    return false;
-  };
-
-  const rawLiveLabel = code
-    ? normalizeOptionalActorText(
-        staffCodeLabels instanceof Map
-          ? staffCodeLabels.get(code)
-          : staffCodeLabels?.[code],
-      )
-    : '';
-  const liveLabel = !isGenericOrCode(rawLiveLabel) ? rawLiveLabel : '';
-
-  if (isStaff || code) {
-    const storedName = !isGenericOrCode(rawName)
-      ? rawName
-      : !isGenericOrCode(rawLabel)
-        ? rawLabel
-        : '';
-    return (
-      liveLabel ||
-      storedName ||
-      code ||
-      (!isGenericOrCode(rawActor) ? rawActor : '') ||
-      'Staff'
-    );
-  }
-  return rawName || rawLabel || rawActor || 'Admin';
-}
-
-export const resolveScannedByLabel = resolveInvoiceScannedByDisplay;
-
-const INITIAL_INVOICE_QUERY_LIMIT = 500;
-const migratedBase64ReceiptIds = new Set<string>();
-let hasLoggedSampleFieldSizes = false;
-
-function logSampleReceiptFieldSizes(
-  docId: string,
-  raw: Record<string, unknown>,
-): void {
-  if (hasLoggedSampleFieldSizes) return;
-  const fieldSizes = Object.entries(raw)
-    .map(([k, v]) => [k, JSON.stringify(v)?.length || 0] as const)
-    .sort((a, b) => b[1] - a[1]);
-  const totalBytes = fieldSizes.reduce((sum, [, bytes]) => sum + bytes, 0);
-  if (totalBytes < 10240) return;
-  hasLoggedSampleFieldSizes = true;
-  console.info('[BIM Receipt Field Sizes]', {
-    docId,
-    totalBytes,
-    fields: fieldSizes,
-  });
-}
-
-function isEmbeddedBase64Value(val: unknown): val is string {
-  if (typeof val !== 'string') return false;
-  const trimmed = val.trim();
-  if (trimmed.startsWith('data:image/') || trimmed.startsWith('data:application/pdf')) {
-    return true;
-  }
-  return trimmed.length > 8192 && !trimmed.startsWith('http');
-}
-
-function stripHeavyFieldsFromReceipt(
-  raw: Record<string, unknown>,
-): Record<string, unknown> {
-  const cleaned: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (
-      key === 'imageDataUrl' ||
-      key === 'imageBase64' ||
-      key === 'fileData' ||
-      key === 'base64' ||
-      key === 'receiptImage' ||
-      key === 'rawImage' ||
-      key === 'rawText' ||
-      key === 'ocrText' ||
-      key === 'pdfData' ||
-      key === 'imageUri' ||
-      key === 'image' ||
-      key === 'photo'
-    ) {
-      continue;
-    }
-    if (key === 'imageUrl' && isEmbeddedBase64Value(value)) {
-      continue;
-    }
-    if (key === 'imageUrls' && Array.isArray(value)) {
-      cleaned[key] = value.filter(
-        (u) => typeof u === 'string' && u.startsWith('http'),
-      );
-      continue;
-    }
-    if (typeof value === 'string' && value.length > 32768 && !value.startsWith('http')) {
-      continue;
-    }
-    cleaned[key] = value;
-  }
-  return cleaned;
-}
-
-async function offloadEmbeddedBase64IfNeeded(
-  docId: string,
-  fallbackOwnerUid: string,
-  raw: Record<string, unknown>,
-): Promise<void> {
-  if (!docId || migratedBase64ReceiptIds.has(docId)) return;
-
-  const heavyFields: Record<string, unknown> = {};
-  const imageCandidateKeys = [
-    'imageDataUrl',
-    'imageUrl',
-    'imageUri',
-    'image',
-    'photo',
-    'imageBase64',
-    'fileData',
-    'base64',
-    'receiptImage',
-    'rawImage',
-  ];
-  let embeddedImgCandidate = '';
-  for (const key of imageCandidateKeys) {
-    const val = raw[key];
-    if (isEmbeddedBase64Value(val)) {
-      embeddedImgCandidate = val;
-      break;
-    }
-  }
-  if (!embeddedImgCandidate && Array.isArray(raw.imageUrls)) {
-    const arrHit = raw.imageUrls.find((u) => isEmbeddedBase64Value(u));
-    if (typeof arrHit === 'string') {
-      embeddedImgCandidate = arrHit;
-    }
-  }
-
-  for (const [key, val] of Object.entries(raw)) {
-    if (key === 'items' || key === 'lineItems') continue;
-    if (
-      key === 'imageDataUrl' ||
-      key === 'imageBase64' ||
-      key === 'fileData' ||
-      key === 'base64' ||
-      key === 'receiptImage' ||
-      key === 'rawImage' ||
-      key === 'rawText' ||
-      key === 'ocrText' ||
-      key === 'pdfData' ||
-      key === 'imageUri' ||
-      key === 'image' ||
-      key === 'photo'
-    ) {
-      if (val !== undefined) heavyFields[key] = val;
-    } else if (key === 'imageUrl' && isEmbeddedBase64Value(val)) {
-      heavyFields[key] = val;
-    } else if (
-      key === 'imageUrls' &&
-      Array.isArray(val) &&
-      val.some((u) => isEmbeddedBase64Value(u))
-    ) {
-      heavyFields[key] = val;
-    } else if (
-      typeof val === 'string' &&
-      val.length > 16384 &&
-      !val.startsWith('http')
-    ) {
-      heavyFields[key] = val;
-    }
-  }
-
-  if (!embeddedImgCandidate && Object.keys(heavyFields).length === 0) {
-    return;
-  }
-  migratedBase64ReceiptIds.add(docId);
-
-  try {
-    const owner =
-      String(raw.ownerUid || raw.adminUid || raw.uid || fallbackOwnerUid).trim() ||
-      fallbackOwnerUid;
-    const rawHttpUrls = Array.isArray(raw.imageUrls)
-      ? raw.imageUrls.filter(
-          (u): u is string => typeof u === 'string' && u.startsWith('http'),
-        )
-      : [];
-    let nextImageUrl =
-      typeof raw.imageUrl === 'string' && raw.imageUrl.startsWith('http')
-        ? raw.imageUrl
-        : rawHttpUrls[0] || '';
-    let nextStoragePath =
-      typeof raw.storagePath === 'string' && raw.storagePath.trim()
-        ? raw.storagePath.trim()
-        : '';
-
-    const alreadyHasStorageUrl = Boolean(nextImageUrl);
-    if (!alreadyHasStorageUrl && embeddedImgCandidate) {
-      const dataUrl = embeddedImgCandidate.startsWith('data:')
-        ? embeddedImgCandidate
-        : `data:image/jpeg;base64,${embeddedImgCandidate}`;
-      const res = await fetch(dataUrl);
-      const blob = await res.blob();
-      nextStoragePath = `receipts/${owner}/${docId}.jpg`;
-      const storageRef = ref(storage, nextStoragePath);
-      await uploadBytes(storageRef, blob, {
-        contentType: blob.type || 'image/jpeg',
-      });
-      nextImageUrl = await getDownloadURL(storageRef);
-    }
-
-    if (!alreadyHasStorageUrl && Object.keys(heavyFields).length > 0) {
-      await setDoc(
-        doc(db, 'receiptDetails', docId),
-        {
-          ...heavyFields,
-          ownerUid: owner,
-          migratedAt: serverTimestamp(),
-        },
-        { merge: true },
-      ).catch(() => { });
-    }
-
-    const patch: Record<string, unknown> = {};
-    for (const key of Object.keys(heavyFields)) {
-      patch[key] = deleteField();
-    }
-    if (nextImageUrl) {
-      patch.imageUrl = nextImageUrl;
-    } else if (isEmbeddedBase64Value(raw.imageUrl)) {
-      patch.imageUrl = deleteField();
-    }
-    if (Array.isArray(raw.imageUrls)) {
-      const httpUrls = raw.imageUrls.filter(
-        (u): u is string => typeof u === 'string' && u.startsWith('http'),
-      );
-      patch.imageUrls = httpUrls.length > 0 ? httpUrls : deleteField();
-    }
-    if (nextStoragePath) {
-      patch.storagePath = nextStoragePath;
-    }
-
-    await updateDoc(doc(db, 'receipts', docId), patch);
-  } catch (err) {
-    console.warn('[BIM Receipt Offload] failed for', docId, err);
-  }
-}
-
-async function getDocsWithOrderedFallback(
-  orderedQuery: ReturnType<typeof query>,
-  fallbackQuery: ReturnType<typeof query>,
-) {
-  try {
-    return await getDocs(orderedQuery);
-  } catch {
-    return await getDocs(fallbackQuery).catch(() => null);
-  }
-}
-
-export async function fetchStoreDashboardData(
-  uid: string,
-  fallbackEmail = '',
-  options: { includeInvoices?: boolean } = {},
-): Promise<StoreDashboardData> {
-  const includeInvoices = options.includeInvoices !== false;
-  const tStart = performance.now();
-  const periodKey = getCurrentPeriodKey();
-
-  const [
-    userSnap,
-    settingsSnap,
-    usageSnap,
-    staffSnap,
-    suppliersSnap,
-    uidReceiptsSnap,
-    userIdReceiptsSnap,
-    adminUidReceiptsSnap,
-    ownerUidReceiptsSnap,
-  ] = await Promise.all([
-    getDoc(doc(db, 'users', uid)).catch(() => null),
-    getDoc(doc(db, 'userSettings', uid)).catch(() => null),
-    getDoc(doc(db, 'users', uid, 'usage', periodKey)).catch(() => null),
-    getDocs(collection(db, 'users', uid, 'staffCodes')).catch(() => null),
-    getDocs(collection(db, 'users', uid, 'suppliers')).catch(() => null),
-    includeInvoices
-      ? getDocsWithOrderedFallback(
-          query(
-            collection(db, 'receipts'),
-            where('uid', '==', uid),
-            orderBy('createdAt', 'desc'),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-          query(
-            collection(db, 'receipts'),
-            where('uid', '==', uid),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-        )
-      : Promise.resolve(null),
-    includeInvoices
-      ? getDocsWithOrderedFallback(
-          query(
-            collection(db, 'receipts'),
-            where('userId', '==', uid),
-            orderBy('createdAt', 'desc'),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-          query(
-            collection(db, 'receipts'),
-            where('userId', '==', uid),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-        )
-      : Promise.resolve(null),
-    includeInvoices
-      ? getDocsWithOrderedFallback(
-          query(
-            collection(db, 'receipts'),
-            where('adminUid', '==', uid),
-            orderBy('createdAt', 'desc'),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-          query(
-            collection(db, 'receipts'),
-            where('adminUid', '==', uid),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-        )
-      : Promise.resolve(null),
-    includeInvoices
-      ? getDocsWithOrderedFallback(
-          query(
-            collection(db, 'receipts'),
-            where('ownerUid', '==', uid),
-            orderBy('createdAt', 'desc'),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-          query(
-            collection(db, 'receipts'),
-            where('ownerUid', '==', uid),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-        )
-      : Promise.resolve(null),
-  ]);
-  const tInitialMs = Math.round(performance.now() - tStart);
-
-  const userData = userSnap?.exists() ? userSnap.data() || {} : {};
-  const tier = normalizeTier(
-    userData.tier ||
-    userData.plan ||
-    userData.subscriptionTier ||
-    userData.planTier,
-  );
-  const limits = TIER_LIMITS[tier];
-
-  if (auth.currentUser?.uid === uid && !auth.currentUser?.isAnonymous) {
-    setDoc(
-      doc(db, 'users', uid, 'public', 'limits'),
-      {
-        subscriptionTier: tier,
-        tier,
-        maxTotalDevices: limits.maxTotalDevices,
-        maxStaffCodes: limits.maxStaffCodes,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ).catch(() => {});
-  }
-
-  const settingsData = settingsSnap?.exists() ? settingsSnap.data() || {} : {};
-  const resolvedBusinessName = resolveStoreNameFromProfile(
-    settingsData,
-    userData,
-    auth.currentUser?.displayName,
-  );
-  const settings: StoreSettings = {
-    businessName: resolvedBusinessName,
-    businessEmail: String(settingsData.businessEmail || fallbackEmail || ''),
-    currency: String(settingsData.currency || 'JMD'),
-    defaultTaxRate: String(settingsData.defaultTaxRate ?? '15'),
-    defaultMinMarkupPercent: String(
-      settingsData.defaultMinMarkupPercent ??
-        settingsData.defaultMinMarkup ??
-        settingsData.minMarkupPercent ??
-        DEFAULT_MIN_MARKUP_PCT,
-    ),
-    language: settingsData.language === 'zh' ? 'zh' : 'en',
-    reminderSettings:
-      settingsData.reminderSettings && typeof settingsData.reminderSettings === 'object'
-        ? normalizeReminderSettings(settingsData.reminderSettings)
-        : readCachedReminderSettings(uid) || normalizeReminderSettings(undefined),
-  };
-
-  const usageData = usageSnap?.exists() ? usageSnap.data() || {} : {};
-  const scanCount = Number(usageData.scanCount || 0);
-
-  const staffCodes: StaffCodeRecord[] = [];
-  const activeStaffUidSet = new Set<string>(
-    Array.isArray(userData.activeStaffUids)
-      ? userData.activeStaffUids
-        .map((u: unknown) => String(u || '').trim())
-        .filter(Boolean)
-      : [],
-  );
-  const staffCodeSet = new Set<string>();
-
-  staffSnap?.forEach((d) => {
-    const data = d.data() || {};
-    const code = String(data.code || d.id).trim().toUpperCase();
-    if (!code || staffCodeSet.has(code)) return;
-    staffCodeSet.add(code);
-    const claimedByUid = data.claimedByUid ? String(data.claimedByUid).trim() : null;
-    if (claimedByUid) activeStaffUidSet.add(claimedByUid);
-    const boundStaffUid = data.boundStaffUid ? String(data.boundStaffUid).trim() : null;
-    if (boundStaffUid) activeStaffUidSet.add(boundStaffUid);
-    staffCodes.push({
-      id: d.id,
-      code,
-      status:
-        data.status === 'revoked'
-          ? 'revoked'
-          : data.status === 'claimed'
-            ? 'claimed'
-            : 'active',
-      label: data.label ? String(data.label).trim() : undefined,
-      deviceName: data.deviceName ? String(data.deviceName).trim() : undefined,
-      claimedByDeviceId: data.claimedByDeviceId
-        ? String(data.claimedByDeviceId)
-        : null,
-      claimedByUid,
-    });
-  });
-
-  const staffLabelByCode = new Map<string, string>();
-  staffCodes.forEach((sc) => {
-    if (sc.code && sc.label) {
-      staffLabelByCode.set(sc.code.toUpperCase(), sc.label.trim());
-    }
-  });
-
-  // Reconcile active staff codes against the current plan tier quota (totalDevicesAllowed - 1)
-  const cappedLimit = Math.min(Math.max(0, limits.maxStaffCodes), MAX_STAFF_CODES_CAP);
-  const activeStaffCodes = staffCodes.filter((sc) => sc.status !== 'revoked');
-  if (activeStaffCodes.length > cappedLimit) {
-    const prioritized = [...activeStaffCodes].sort((a, b) => {
-      const aScore =
-        (a.status === 'claimed' || a.claimedByDeviceId ? 2 : 0) +
-        (a.label ? 1 : 0);
-      const bScore =
-        (b.status === 'claimed' || b.claimedByDeviceId ? 2 : 0) +
-        (b.label ? 1 : 0);
-      return bScore - aScore;
-    });
-    // Only deactivate excess blank/unassigned slots; preserve assigned or labeled codes across tier switches
-    const excess = prioritized
-      .slice(cappedLimit)
-      .filter((sc) => sc.status !== 'claimed' && !sc.claimedByDeviceId && !sc.label);
-    const excessSet = new Set(excess.map((sc) => sc.code));
-    const batch = writeBatch(db);
-    let batchWrites = 0;
-    for (const sc of excess) {
-      batch.set(
-        doc(db, 'users', uid, 'staffCodes', sc.code),
-        {
-          code: sc.code,
-          status: 'revoked',
-          active: false,
-          revoked: true,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
-      batch.set(
-        doc(db, 'staffCodes', sc.code),
-        {
-          adminUid: uid,
-          codeId: sc.code,
-          active: false,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
-      batch.set(
-        doc(db, 'staffCodeIndex', sc.code),
-        {
-          code: sc.code,
-          adminUid: uid,
-          status: 'revoked',
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
-      batchWrites += 3;
-    }
-    if (batchWrites > 0) {
-      // Fire-and-forget excess code deactivation so initial dashboard render isn't blocked
-      void batch.commit().catch(() => { });
-    }
-    staffCodes.forEach((sc, idx) => {
-      if (excessSet.has(sc.code)) {
-        staffCodes[idx] = { ...sc, status: 'revoked' };
-      }
-    });
-  } else if (activeStaffCodes.length < cappedLimit) {
-    const missingCount = cappedLimit - activeStaffCodes.length;
-    const batch = writeBatch(db);
-    const createdCodes: StaffCodeRecord[] = [];
-    for (let i = 0; i < missingCount; i += 1) {
-      let newCode = generateStaffCode();
-      while (staffCodeSet.has(newCode)) {
-        newCode = generateStaffCode();
-      }
-      staffCodeSet.add(newCode);
-      batch.set(doc(db, 'users', uid, 'staffCodes', newCode), {
-        code: newCode,
-        status: 'active',
-        label: null,
-        claimedByDeviceId: null,
-        claimedByUid: null,
-        createdAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'staffCodes', newCode), {
-        adminUid: uid,
-        codeId: newCode,
-        active: true,
-        updatedAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'staffCodeIndex', newCode), {
-        code: newCode,
-        adminUid: uid,
-        status: 'active',
-        updatedAt: serverTimestamp(),
-      });
-      createdCodes.push({
-        id: newCode,
-        code: newCode,
-        status: 'active',
-        claimedByDeviceId: null,
-        claimedByUid: null,
-      });
-    }
-    if (createdCodes.length > 0) {
-      await batch.commit().catch(() => { });
-      staffCodes.push(...createdCodes);
-    }
-  }
-
-  // Also fetch any receipts written under bound staff UIDs or staff codes
-  const extraQueries: Promise<Awaited<ReturnType<typeof getDocs>> | null>[] = [];
-  if (includeInvoices) {
-    const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== uid);
-    for (let i = 0; i < staffUidList.length; i += 10) {
-      const batch = staffUidList.slice(i, i + 10);
-      extraQueries.push(
-        getDocsWithOrderedFallback(
-          query(
-            collection(db, 'receipts'),
-            where('uid', 'in', batch),
-            orderBy('createdAt', 'desc'),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-          query(
-            collection(db, 'receipts'),
-            where('uid', 'in', batch),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-        ),
-      );
-    }
-    const staffCodeList = Array.from(staffCodeSet);
-    for (let i = 0; i < staffCodeList.length; i += 10) {
-      const batch = staffCodeList.slice(i, i + 10);
-      extraQueries.push(
-        getDocsWithOrderedFallback(
-          query(
-            collection(db, 'receipts'),
-            where('scannedByCode', 'in', batch),
-            orderBy('createdAt', 'desc'),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-          query(
-            collection(db, 'receipts'),
-            where('scannedByCode', 'in', batch),
-            limit(INITIAL_INVOICE_QUERY_LIMIT),
-          ),
-        ),
-      );
-    }
-  }
-  const tExtraStart = performance.now();
-  const extraSnaps = extraQueries.length > 0 ? await Promise.all(extraQueries) : [];
-  const tExtraMs = Math.round(performance.now() - tExtraStart);
-  if (import.meta.env.DEV) {
-    console.info('[BIM Portal Perf] fetchStoreDashboardData:', {
-      initialQueriesMs: tInitialMs,
-      staffExtraQueriesMs: tExtraMs,
-      staffExtraQueryCount: extraQueries.length,
-      totalBeforeMapMs: Math.round(performance.now() - tStart),
-    });
-  }
-
-  if (Array.isArray(settingsData.deletedInvoiceIds)) {
-    settingsData.deletedInvoiceIds.forEach((id) => {
-      const clean = String(id || '').trim();
-      if (clean) markInvoiceDeletedLocally(clean);
-    });
-  }
-
-  const mergedDocsById = new Map<string, Record<string, unknown>>();
-  const collectSnap = (snap: Awaited<ReturnType<typeof getDocs>> | null) => {
-    snap?.forEach((d) => {
-      const raw = (d.data() || {}) as Record<string, unknown>;
-      registerReceiptDocPath(d.id, raw, d.ref.path);
-      const rawFieldId = String(raw.id || '').trim();
+    function formatDocDate(raw: unknown): string {
+      if (!raw) return '—';
+      if (typeof raw === 'string') return formatDisplayDate(raw);
       if (
-        deletedInvoiceIdsSet.has(d.id) ||
-        (rawFieldId && deletedInvoiceIdsSet.has(rawFieldId)) ||
-        isExcludedReceiptRecord(raw)
+        typeof raw === 'object' &&
+        raw !== null &&
+        'toDate' in raw &&
+        typeof (raw as { toDate: () => Date }).toDate === 'function'
       ) {
+        const dt = (raw as { toDate: () => Date }).toDate();
+        return `${DISPLAY_MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
+      }
+      return '—';
+    }
+
+    const PLACEHOLDER_VALUE_REGEX = /^(n\/?a|null|undefined|none|-+|—)$/i;
+
+    export function normalizePaymentRef(value: unknown): string | null {
+      const clean = String(value ?? '').trim();
+      if (!clean || PLACEHOLDER_VALUE_REGEX.test(clean)) return null;
+      return clean;
+    }
+
+    function normalizeOptionalActorText(value: unknown): string {
+      const clean = String(value ?? '').trim();
+      if (!clean || PLACEHOLDER_VALUE_REGEX.test(clean)) return '';
+      return clean;
+    }
+
+    export function resolveInvoiceScannedByDisplay(
+      inv: {
+        scannedByRole?: 'staff' | 'admin' | string;
+        scannedByCode?: string;
+        staffCode?: string;
+        scannedByLabel?: string;
+        scannedByName?: string;
+        staffName?: string;
+        scannedByActor?: string;
+        scannedBy?: string;
+      },
+      staffCodeLabels?: Record<string, string> | Map<string, string>,
+    ): string {
+      const isStaff = inv.scannedByRole === 'staff';
+      const code = normalizeOptionalActorText(
+        inv.scannedByCode ?? inv.staffCode,
+      ).toUpperCase();
+      const rawLabel = normalizeOptionalActorText(inv.scannedByLabel ?? inv.scannedBy);
+      const rawName = normalizeOptionalActorText(inv.scannedByName ?? inv.staffName);
+      const rawActor = normalizeOptionalActorText(inv.scannedByActor);
+      const isGenericOrCode = (val: string): boolean => {
+        if (!val) return true;
+        const lower = val.toLowerCase();
+        if (lower === 'staff' || /^staff\s*\(/i.test(val)) return true;
+        if (code && val.trim().toUpperCase() === code) return true;
+        return false;
+      };
+
+      const rawLiveLabel = code
+        ? normalizeOptionalActorText(
+          staffCodeLabels instanceof Map
+            ? staffCodeLabels.get(code)
+            : staffCodeLabels?.[code],
+        )
+        : '';
+      const liveLabel = !isGenericOrCode(rawLiveLabel) ? rawLiveLabel : '';
+
+      if (isStaff || code) {
+        const storedName = !isGenericOrCode(rawName)
+          ? rawName
+          : !isGenericOrCode(rawLabel)
+            ? rawLabel
+            : '';
+        return (
+          liveLabel ||
+          storedName ||
+          code ||
+          (!isGenericOrCode(rawActor) ? rawActor : '') ||
+          'Staff'
+        );
+      }
+      return rawName || rawLabel || rawActor || 'Admin';
+    }
+
+    export const resolveScannedByLabel = resolveInvoiceScannedByDisplay;
+
+    const INITIAL_INVOICE_QUERY_LIMIT = 500;
+    const migratedBase64ReceiptIds = new Set<string>();
+    let hasLoggedSampleFieldSizes = false;
+
+    function logSampleReceiptFieldSizes(
+      docId: string,
+      raw: Record<string, unknown>,
+    ): void {
+      if (hasLoggedSampleFieldSizes) return;
+      const fieldSizes = Object.entries(raw)
+        .map(([k, v]) => [k, JSON.stringify(v)?.length || 0] as const)
+        .sort((a, b) => b[1] - a[1]);
+      const totalBytes = fieldSizes.reduce((sum, [, bytes]) => sum + bytes, 0);
+      if (totalBytes < 10240) return;
+      hasLoggedSampleFieldSizes = true;
+      console.info('[BIM Receipt Field Sizes]', {
+        docId,
+        totalBytes,
+        fields: fieldSizes,
+      });
+    }
+
+    function isEmbeddedBase64Value(val: unknown): val is string {
+      if (typeof val !== 'string') return false;
+      const trimmed = val.trim();
+      if (trimmed.startsWith('data:image/') || trimmed.startsWith('data:application/pdf')) {
+        return true;
+      }
+      return trimmed.length > 8192 && !trimmed.startsWith('http');
+    }
+
+    function stripHeavyFieldsFromReceipt(
+      raw: Record<string, unknown>,
+    ): Record<string, unknown> {
+      const cleaned: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(raw)) {
+        if (
+          key === 'imageDataUrl' ||
+          key === 'imageBase64' ||
+          key === 'fileData' ||
+          key === 'base64' ||
+          key === 'receiptImage' ||
+          key === 'rawImage' ||
+          key === 'rawText' ||
+          key === 'ocrText' ||
+          key === 'pdfData' ||
+          key === 'imageUri' ||
+          key === 'image' ||
+          key === 'photo'
+        ) {
+          continue;
+        }
+        if (key === 'imageUrl' && isEmbeddedBase64Value(value)) {
+          continue;
+        }
+        if (key === 'imageUrls' && Array.isArray(value)) {
+          cleaned[key] = value.filter(
+            (u) => typeof u === 'string' && u.startsWith('http'),
+          );
+          continue;
+        }
+        if (typeof value === 'string' && value.length > 32768 && !value.startsWith('http')) {
+          continue;
+        }
+        cleaned[key] = value;
+      }
+      return cleaned;
+    }
+
+    async function offloadEmbeddedBase64IfNeeded(
+      docId: string,
+      fallbackOwnerUid: string,
+      raw: Record<string, unknown>,
+    ): Promise<void> {
+      if (!docId || migratedBase64ReceiptIds.has(docId)) return;
+
+      const heavyFields: Record<string, unknown> = {};
+      const imageCandidateKeys = [
+        'imageDataUrl',
+        'imageUrl',
+        'imageUri',
+        'image',
+        'photo',
+        'imageBase64',
+        'fileData',
+        'base64',
+        'receiptImage',
+        'rawImage',
+      ];
+      let embeddedImgCandidate = '';
+      for (const key of imageCandidateKeys) {
+        const val = raw[key];
+        if (isEmbeddedBase64Value(val)) {
+          embeddedImgCandidate = val;
+          break;
+        }
+      }
+      if (!embeddedImgCandidate && Array.isArray(raw.imageUrls)) {
+        const arrHit = raw.imageUrls.find((u) => isEmbeddedBase64Value(u));
+        if (typeof arrHit === 'string') {
+          embeddedImgCandidate = arrHit;
+        }
+      }
+
+      for (const [key, val] of Object.entries(raw)) {
+        if (key === 'items' || key === 'lineItems') continue;
+        if (
+          key === 'imageDataUrl' ||
+          key === 'imageBase64' ||
+          key === 'fileData' ||
+          key === 'base64' ||
+          key === 'receiptImage' ||
+          key === 'rawImage' ||
+          key === 'rawText' ||
+          key === 'ocrText' ||
+          key === 'pdfData' ||
+          key === 'imageUri' ||
+          key === 'image' ||
+          key === 'photo'
+        ) {
+          if (val !== undefined) heavyFields[key] = val;
+        } else if (key === 'imageUrl' && isEmbeddedBase64Value(val)) {
+          heavyFields[key] = val;
+        } else if (
+          key === 'imageUrls' &&
+          Array.isArray(val) &&
+          val.some((u) => isEmbeddedBase64Value(u))
+        ) {
+          heavyFields[key] = val;
+        } else if (
+          typeof val === 'string' &&
+          val.length > 16384 &&
+          !val.startsWith('http')
+        ) {
+          heavyFields[key] = val;
+        }
+      }
+
+      if (!embeddedImgCandidate && Object.keys(heavyFields).length === 0) {
         return;
       }
-      if (!mergedDocsById.has(d.id)) {
-        mergedDocsById.set(d.id, raw);
-      }
-    });
-  };
-  collectSnap(uidReceiptsSnap);
-  collectSnap(userIdReceiptsSnap);
-  collectSnap(adminUidReceiptsSnap);
-  collectSnap(ownerUidReceiptsSnap);
-  extraSnaps.forEach(collectSnap);
+      migratedBase64ReceiptIds.add(docId);
 
-  const toMillis = (val: unknown): number => {
-    if (!val) return 0;
-    if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
-    if (typeof (val as { toMillis?: () => number }).toMillis === 'function') {
-      return (val as { toMillis: () => number }).toMillis();
-    }
-    if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
-      return (val as { toDate: () => Date }).toDate().getTime();
-    }
-    if (typeof (val as { seconds?: number }).seconds === 'number') {
-      return (val as { seconds: number }).seconds * 1000;
-    }
-    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
-    const parsed = Date.parse(String(val));
-    return Number.isNaN(parsed) ? 0 : parsed;
-  };
+      try {
+        const owner =
+          String(raw.ownerUid || raw.adminUid || raw.uid || fallbackOwnerUid).trim() ||
+          fallbackOwnerUid;
+        const rawHttpUrls = Array.isArray(raw.imageUrls)
+          ? raw.imageUrls.filter(
+            (u): u is string => typeof u === 'string' && u.startsWith('http'),
+          )
+          : [];
+        let nextImageUrl =
+          typeof raw.imageUrl === 'string' && raw.imageUrl.startsWith('http')
+            ? raw.imageUrl
+            : rawHttpUrls[0] || '';
+        let nextStoragePath =
+          typeof raw.storagePath === 'string' && raw.storagePath.trim()
+            ? raw.storagePath.trim()
+            : '';
 
-  const invoicesWithOrder: Array<{ sortMs: number; record: InvoiceRecord }> = [];
-  const droppedByOwnership: Array<{
-    docId: string;
-    docUid: string;
-    docAdminUid: string;
-    docOwnerUid: string;
-    docStaffCode: string;
-  }> = [];
+        const alreadyHasStorageUrl = Boolean(nextImageUrl);
+        if (!alreadyHasStorageUrl && embeddedImgCandidate) {
+          const dataUrl = embeddedImgCandidate.startsWith('data:')
+            ? embeddedImgCandidate
+            : `data:image/jpeg;base64,${embeddedImgCandidate}`;
+          const res = await fetch(dataUrl);
+          const blob = await res.blob();
+          nextStoragePath = `receipts/${owner}/${docId}.jpg`;
+          const storageRef = ref(storage, nextStoragePath);
+          await uploadBytes(storageRef, blob, {
+            contentType: blob.type || 'image/jpeg',
+          });
+          nextImageUrl = await getDownloadURL(storageRef);
+        }
 
-  const seenClientIdsDashboard = new Set<string>();
-  mergedDocsById.forEach((data, docId) => {
-    if (isExcludedReceiptRecord(data)) return;
-    const rawClientId = data.clientId ? String(data.clientId).trim() : '';
-    if (rawClientId) {
-      if (seenClientIdsDashboard.has(rawClientId)) return;
-      seenClientIdsDashboard.add(rawClientId);
-    }
-    const docUid = String(data.uid || '').trim();
-    const docUserId = String(data.userId || '').trim();
-    const docAdminUid = String(data.adminUid || '').trim();
-    const docOwnerUid = String(data.ownerUid || '').trim();
-    const docStaffCode = String(
-      data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
-    ).trim();
-    const docScannedByUid = String(data.scannedByUid || '').trim();
-    if (import.meta.env.DEV && docScannedByUid) {
-      console.log('[BIM Portal] Receipt with scannedByUid:', {
-        docId,
-        uid: docUid || null,
-        userId: docUserId || null,
-        ownerUid: docOwnerUid || null,
-        adminUid: docAdminUid || null,
-        scannedByUid: docScannedByUid,
-        scannedByCode: docStaffCode || null,
-      });
-    }
-    const isWorkspaceDoc =
-      docUid === uid ||
-      docUserId === uid ||
-      docAdminUid === uid ||
-      docOwnerUid === uid ||
-      (docUid && activeStaffUidSet.has(docUid)) ||
-      (docStaffCode && staffCodeSet.has(docStaffCode));
-    if (!isWorkspaceDoc) {
-      droppedByOwnership.push({
-        docId,
-        docUid,
-        docAdminUid,
-        docOwnerUid,
-        docStaffCode,
-      });
-      return;
-    }
+        if (!alreadyHasStorageUrl && Object.keys(heavyFields).length > 0) {
+          await setDoc(
+            doc(db, 'receiptDetails', docId),
+            {
+              ...heavyFields,
+              ownerUid: owner,
+              migratedAt: serverTimestamp(),
+            },
+            { merge: true },
+          ).catch(() => { });
+        }
 
-    const totalNum = Number(
-      data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0,
-    );
-    const taxNum = Number(data.taxAmount ?? data.gctAmount ?? 0);
-    const subtotalNum = Number(
-      data.subtotal ?? Math.max(0, totalNum - taxNum),
-    );
-
-    const rawImageUrls = Array.isArray(data.imageUrls)
-      ? data.imageUrls.filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
-      : [];
-    const directUrl =
-      typeof data.imageUrl === 'string' && data.imageUrl.startsWith('http')
-        ? data.imageUrl
-        : rawImageUrls[0] || null;
-    const storagePath =
-      typeof data.storagePath === 'string' && data.storagePath.trim()
-        ? data.storagePath.trim()
-        : null;
-
-    const rawItems = Array.isArray(data.items)
-      ? data.items
-      : Array.isArray(data.lineItems)
-        ? data.lineItems
-        : [];
-    const items: InvoiceLineItem[] = rawItems.map(normalizeLineItem);
-
-    const isStaff =
-      data.scannedByRole === 'staff' || data.createdByRole === 'staff';
-    const staffCode = String(
-      data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
-    )
-      .trim()
-      .toUpperCase();
-    const rawScannedByLabel = normalizeOptionalActorText(
-      data.scannedByLabel ?? data.scannedBy,
-    );
-    const rawScannedByName = normalizeOptionalActorText(
-      data.scannedByName ?? data.staffName,
-    );
-    const scannedByRole: 'staff' | 'admin' = isStaff ? 'staff' : 'admin';
-    const scannedByActor = resolveInvoiceScannedByDisplay(
-      {
-        scannedByRole,
-        scannedByCode: staffCode,
-        scannedByLabel: rawScannedByLabel,
-        scannedByName: rawScannedByName,
-        scannedByActor: normalizeOptionalActorText(data.scannedByActor),
-      },
-      staffLabelByCode,
-    );
-    const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
-
-    const sortMs =
-      toMillis(data.createdAt) ||
-      toMillis(data.addedAt) ||
-      toMillis(data.uploadedAt) ||
-      toMillis(data.scannedAt) ||
-      toMillis(data.updatedAt);
-
-    const creditNoteAmount = Math.max(
-      0,
-      Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0) || 0,
-    );
-    const isCreditNote = Boolean(
-      data.isCreditNote || data.hasCreditNote || creditNoteAmount > 0,
-    );
-
-    invoicesWithOrder.push({
-      sortMs,
-      record: {
-        id: docId,
-        supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
-        supplierId: data.supplierId ? String(data.supplierId).trim() : null,
-        ...(data.accountNumber
-          ? { accountNumber: String(data.accountNumber).trim() }
-          : {}),
-        invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
-        date: formatDocDate(data.invoiceDate || data.createdAt),
-        dueDate: formatDocDate(data.dueDate),
-        status: parseInvoiceStatus(data),
-        subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
-        originalTotal: Number.isFinite(Number(data.originalTotal))
-          ? Number(data.originalTotal)
-          : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
-        total: Number.isFinite(totalNum) ? totalNum : 0,
-        taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
-        ...(data.taxLabel ? { taxLabel: String(data.taxLabel).trim() } : {}),
-        ...(Number.isFinite(Number(data.taxRate)) && Number(data.taxRate) > 0
-          ? { taxRate: Number(data.taxRate) }
-          : {}),
-        invoiceTaxMode:
-          normalizeInvoiceTaxMode(data.invoiceTaxMode) ||
-          resolveInvoiceTaxMode({
-            items,
-            subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
-            taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
-            total: Number.isFinite(totalNum) ? totalNum : 0,
-          }),
-        currency: String(data.currency || settings.currency || 'JMD'),
-        ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
-        imageUrl: directUrl,
-        ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
-        storagePath,
-        ...(data.hasLocalPhoto !== undefined
-          ? { hasLocalPhoto: Boolean(data.hasLocalPhoto) }
-          : {}),
-        ...(data.imageSynced !== undefined
-          ? { imageSynced: Boolean(data.imageSynced) }
-          : {}),
-        ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
-        ...(data.duplicatedFromInvoiceId
-          ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }
-          : {}),
-        creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
-        scannedByActor,
-        ...(staffCode ? { scannedByCode: staffCode } : {}),
-        ...(rawScannedByLabel ? { scannedByLabel: rawScannedByLabel } : {}),
-        ...(rawScannedByName ? { scannedByName: rawScannedByName } : {}),
-        scannedByRole,
-        scannedDate: scannedDate !== '—' ? scannedDate : '',
-        createdAtMs: sortMs,
-        postedToQuickBooks: Boolean(data.postedToQuickBooks),
-        paymentConfirmationNumber: normalizePaymentRef(
-          data.paymentConfirmationNumber ?? data.paymentRef,
-        ),
-        isDuplicate: Boolean(data.isDuplicate),
-        clientId: data.clientId ? String(data.clientId).trim() : null,
-        isDeleted: Boolean(data.isDeleted ?? data.deleted),
-        deletedAt: data.deletedAt ? String(data.deletedAt) : null,
-        creditNoteAmount,
-        creditAmount: creditNoteAmount,
-        isCreditNote,
-        hasCreditNote: isCreditNote,
-        markupPercent:
-          data.markupPercent !== undefined &&
-          data.markupPercent !== null &&
-          Number.isFinite(Number(data.markupPercent))
-            ? Math.max(0, Number(data.markupPercent))
-            : null,
-        priceHikeDismissed: Boolean(data.priceHikeDismissed),
-        priceCheckDismissed: Boolean(data.priceCheckDismissed),
-        duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
-        ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
-          ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
-          : {}),
-        dismissedAlertKeys: extractDismissedAlertKeys(data),
-        mergedFromSupplierId: data.mergedFromSupplierId
-          ? String(data.mergedFromSupplierId).trim()
-          : null,
-        mergedFromSupplierName: data.mergedFromSupplierName
-          ? String(data.mergedFromSupplierName).trim()
-          : null,
-        mergedFromSupplierKey: data.mergedFromSupplierKey
-          ? String(data.mergedFromSupplierKey).trim()
-          : null,
-        items,
-      },
-    });
-  });
-
-  const suppliers: SupplierProfileRecord[] = [];
-  const deletedSuppliersSet = new Set<string>();
-  const deletedSupplierMeta: Record<string, DeletedSupplierMeta> = {};
-  const addDeletedSupplierKeys = (raw: unknown) => {
-    if (!Array.isArray(raw)) return;
-    for (const entry of raw) {
-      const k = normalizeSupplierLookupKey(String(entry || ''));
-      if (k) deletedSuppliersSet.add(k);
-    }
-  };
-  addDeletedSupplierKeys(settingsData.deletedSuppliers);
-  addDeletedSupplierKeys(settingsData.hiddenSuppliers);
-  let pausedRestockItems: Record<string, number> = {};
-  let dismissedPriceHikes: Record<string, number> = {};
-  try {
-    const localDeletedRaw = localStorage.getItem('bim_deleted_suppliers_v1');
-    if (localDeletedRaw) {
-      addDeletedSupplierKeys(JSON.parse(localDeletedRaw));
-    }
-    const localRaw = localStorage.getItem('bim_paused_restock_items_v1');
-    if (localRaw) {
-      const parsed = JSON.parse(localRaw);
-      if (parsed && typeof parsed === 'object') {
-        pausedRestockItems = parsed as Record<string, number>;
-      }
-    }
-    const localHikesRaw = localStorage.getItem('bim_dismissed_price_hikes_v1');
-    if (localHikesRaw) {
-      const parsedHikes = JSON.parse(localHikesRaw);
-      if (parsedHikes && typeof parsedHikes === 'object') {
-        dismissedPriceHikes = parsedHikes as Record<string, number>;
-      }
-    }
-  } catch {
-    // Ignore localStorage read errors
-  }
-
-  suppliersSnap?.forEach((d) => {
-    const data = (d.data() || {}) as Record<string, unknown>;
-    if (d.id === 'paused_restock') {
-      const cloudMap = data.items;
-      if (cloudMap && typeof cloudMap === 'object') {
-        pausedRestockItems = cloudMap as Record<string, number>;
-        try {
-          localStorage.setItem(
-            'bim_paused_restock_items_v1',
-            JSON.stringify(pausedRestockItems),
+        const patch: Record<string, unknown> = {};
+        for (const key of Object.keys(heavyFields)) {
+          patch[key] = deleteField();
+        }
+        if (nextImageUrl) {
+          patch.imageUrl = nextImageUrl;
+        } else if (isEmbeddedBase64Value(raw.imageUrl)) {
+          patch.imageUrl = deleteField();
+        }
+        if (Array.isArray(raw.imageUrls)) {
+          const httpUrls = raw.imageUrls.filter(
+            (u): u is string => typeof u === 'string' && u.startsWith('http'),
           );
-        } catch {
-          // Ignore storage errors
+          patch.imageUrls = httpUrls.length > 0 ? httpUrls : deleteField();
         }
-      }
-      return;
-    }
-    if (d.id === '__dismissed_price_hikes__') {
-      const cloudHikes = data.items;
-      if (cloudHikes && typeof cloudHikes === 'object') {
-        dismissedPriceHikes = cloudHikes as Record<string, number>;
-        try {
-          localStorage.setItem(
-            'bim_dismissed_price_hikes_v1',
-            JSON.stringify(dismissedPriceHikes),
-          );
-        } catch {
-          // Ignore storage errors
+        if (nextStoragePath) {
+          patch.storagePath = nextStoragePath;
         }
+
+        await updateDoc(doc(db, 'receipts', docId), patch);
+      } catch (err) {
+        console.warn('[BIM Receipt Offload] failed for', docId, err);
       }
-      return;
     }
-    if (d.id === '__deleted_suppliers__') {
-      addDeletedSupplierKeys(data.keys);
-      addDeletedSupplierKeys(data.deletedSuppliers);
-      addDeletedSupplierKeys(data.hiddenSuppliers);
-      if (data.supplierMeta && typeof data.supplierMeta === 'object') {
-        for (const [rawKey, rawMeta] of Object.entries(
-          data.supplierMeta as Record<string, unknown>,
-        )) {
-          const cleanMetaKey = normalizeSupplierLookupKey(rawKey);
-          if (!cleanMetaKey || !rawMeta || typeof rawMeta !== 'object') continue;
-          const m = rawMeta as Record<string, unknown>;
-          const metaName = String(m.name || '').trim();
-          if (!metaName) continue;
-          deletedSupplierMeta[cleanMetaKey] = {
-            name: metaName,
-            originalId: String(m.originalId || '').trim() || undefined,
-            accountNumber: String(m.accountNumber || m.accountCode || '').trim() || undefined,
-            creditTerms: String(m.creditTerms || '').trim() || undefined,
-            category: String(m.category || '').trim() || undefined,
-          };
-        }
+
+    async function getDocsWithOrderedFallback(
+      orderedQuery: ReturnType<typeof query>,
+      fallbackQuery: ReturnType<typeof query>,
+    ) {
+      try {
+        return await getDocs(orderedQuery);
+      } catch {
+        return await getDocs(fallbackQuery).catch(() => null);
       }
-      return;
     }
-    const name = String(data.name || '').trim();
-    if (!name) return;
-    const rawAcctNum = String(data.accountNumber || '').trim();
-    const rawAcctCode = String(data.accountCode || data.code || '').trim();
-    const resolvedAcct =
-      rawAcctNum ||
-      (rawAcctCode && rawAcctCode.toUpperCase() !== 'AUTO' ? rawAcctCode : '');
-    const rawUpdated = data.updatedAt as
-      | { toMillis?: () => number; seconds?: number }
-      | number
-      | string
-      | undefined;
-    const updatedMs =
-      rawUpdated && typeof (rawUpdated as { toMillis?: () => number }).toMillis === 'function'
-        ? (rawUpdated as { toMillis: () => number }).toMillis()
-        : rawUpdated && typeof (rawUpdated as { seconds?: number }).seconds === 'number'
-          ? (rawUpdated as { seconds: number }).seconds * 1000
-          : Number(new Date((rawUpdated as string | number) || 0).getTime()) || 0;
-    suppliers.push({
-      id: d.id,
-      name,
-      category: String(data.category || ''),
-      phone: String(data.phone || ''),
-      whatsapp: String(data.whatsapp || ''),
-      accountCode: resolvedAcct,
-      ...(resolvedAcct ? { accountNumber: resolvedAcct } : {}),
-      creditTerms: String(data.creditTerms || ''),
-      notes: String(data.notes || ''),
-      logoUrl: String(data.logoUrl || data.avatarUrl || ''),
-      colorCode: String(data.colorCode || data.logoColor || ''),
-      aliases: Array.isArray(data.aliases)
-        ? Array.from(
-            new Set(
-              data.aliases
-                .map((a) => normalizeSupplierLookupKey(String(a || '')))
-                .filter(Boolean),
+
+    export async function fetchStoreDashboardData(
+      uid: string,
+      fallbackEmail = '',
+      options: { includeInvoices?: boolean } = {},
+    ): Promise<StoreDashboardData> {
+      const includeInvoices = options.includeInvoices !== false;
+      const tStart = performance.now();
+      const periodKey = getCurrentPeriodKey();
+
+      const [
+        userSnap,
+        settingsSnap,
+        usageSnap,
+        staffSnap,
+        suppliersSnap,
+        uidReceiptsSnap,
+        userIdReceiptsSnap,
+        adminUidReceiptsSnap,
+        ownerUidReceiptsSnap,
+      ] = await Promise.all([
+        getDoc(doc(db, 'users', uid)).catch(() => null),
+        getDoc(doc(db, 'userSettings', uid)).catch(() => null),
+        getDoc(doc(db, 'users', uid, 'usage', periodKey)).catch(() => null),
+        getDocs(collection(db, 'users', uid, 'staffCodes')).catch(() => null),
+        getDocs(collection(db, 'users', uid, 'suppliers')).catch(() => null),
+        includeInvoices
+          ? getDocsWithOrderedFallback(
+            query(
+              collection(db, 'receipts'),
+              where('uid', '==', uid),
+              orderBy('createdAt', 'desc'),
+              limit(INITIAL_INVOICE_QUERY_LIMIT),
+            ),
+            query(
+              collection(db, 'receipts'),
+              where('uid', '==', uid),
+              limit(INITIAL_INVOICE_QUERY_LIMIT),
             ),
           )
-        : [],
-      skuAliases:
-        data.skuAliases && typeof data.skuAliases === 'object'
-          ? (data.skuAliases as Record<string, string>)
-          : {},
-      _updatedMs: updatedMs,
-    } as SupplierProfileRecord & { _updatedMs: number });
-  });
+          : Promise.resolve(null),
+        includeInvoices
+          ? getDocsWithOrderedFallback(
+            query(
+              collection(db, 'receipts'),
+              where('userId', '==', uid),
+              orderBy('createdAt', 'desc'),
+              limit(INITIAL_INVOICE_QUERY_LIMIT),
+            ),
+            query(
+              collection(db, 'receipts'),
+              where('userId', '==', uid),
+              limit(INITIAL_INVOICE_QUERY_LIMIT),
+            ),
+          )
+          : Promise.resolve(null),
+        includeInvoices
+          ? getDocsWithOrderedFallback(
+            query(
+              collection(db, 'receipts'),
+              where('adminUid', '==', uid),
+              orderBy('createdAt', 'desc'),
+              limit(INITIAL_INVOICE_QUERY_LIMIT),
+            ),
+            query(
+              collection(db, 'receipts'),
+              where('adminUid', '==', uid),
+              limit(INITIAL_INVOICE_QUERY_LIMIT),
+            ),
+          )
+          : Promise.resolve(null),
+        includeInvoices
+          ? getDocsWithOrderedFallback(
+            query(
+              collection(db, 'receipts'),
+              where('ownerUid', '==', uid),
+              orderBy('createdAt', 'desc'),
+              limit(INITIAL_INVOICE_QUERY_LIMIT),
+            ),
+            query(
+              collection(db, 'receipts'),
+              where('ownerUid', '==', uid),
+              limit(INITIAL_INVOICE_QUERY_LIMIT),
+            ),
+          )
+          : Promise.resolve(null),
+      ]);
+      const tInitialMs = Math.round(performance.now() - tStart);
 
-  invoicesWithOrder.sort((a, b) => b.sortMs - a.sortMs);
-  const invoices: InvoiceRecord[] = invoicesWithOrder.map((entry) => entry.record);
-  const totalLineItems = invoices.reduce((sum, inv) => sum + inv.items.length, 0);
-
-  console.info('[Perf] fetchStoreDashboardData:firestore', {
-    totalMs: Number((performance.now() - tStart).toFixed(2)),
-    initialQueriesMs: tInitialMs,
-    staffExtraQueriesMs: tExtraMs,
-    invoiceCount: invoices.length,
-    lineItemCount: totalLineItems,
-    supplierCount: suppliers.length,
-  });
-
-  console.log('[BIM Portal] fetchStoreDashboardData:', {
-    uid,
-    queryCounts: {
-      uid: uidReceiptsSnap?.size ?? null,
-      adminUid: adminUidReceiptsSnap?.size ?? null,
-      ownerUid: ownerUidReceiptsSnap?.size ?? null,
-      extraQueries: extraSnaps.map((s) => s?.size ?? null),
-    },
-    totalFetchedBeforeFilter: mergedDocsById.size,
-    droppedByOwnershipCount: droppedByOwnership.length,
-    droppedByOwnership,
-    totalAfterFilter: invoices.length,
-  });
-
-  const filteredSuppliersMap = new Map<
-    string,
-    SupplierProfileRecord & { _updatedMs?: number }
-  >();
-  for (const rawSup of suppliers) {
-    const sup = rawSup as SupplierProfileRecord & { _updatedMs?: number };
-    const key = normalizeSupplierLookupKey(sup.name);
-    if (!key || deletedSuppliersSet.has(key)) continue;
-    const existing = filteredSuppliersMap.get(key);
-    if (!existing) {
-      filteredSuppliersMap.set(key, sup);
-    } else {
-      const preferNew =
-        (sup._updatedMs || 0) > (existing._updatedMs || 0) ||
-        (existing.id.startsWith('sup-auto-') && !sup.id.startsWith('sup-auto-'));
-      const primary = preferNew ? sup : existing;
-      const secondary = preferNew ? existing : sup;
-      const resolvedAccount =
-        primary.accountNumber ||
-        primary.accountCode ||
-        secondary.accountNumber ||
-        secondary.accountCode ||
-        '';
-      filteredSuppliersMap.set(key, {
-        ...secondary,
-        ...primary,
-        creditTerms: primary.creditTerms || secondary.creditTerms || '',
-        phone: primary.phone || secondary.phone || '',
-        whatsapp: primary.whatsapp || secondary.whatsapp || '',
-        category: primary.category || secondary.category || '',
-        accountCode: resolvedAccount,
-        ...(resolvedAccount ? { accountNumber: resolvedAccount } : {}),
-        notes: primary.notes || secondary.notes || '',
-        logoUrl: primary.logoUrl || secondary.logoUrl || '',
-        colorCode: primary.colorCode || secondary.colorCode || '',
-        aliases: Array.from(
-          new Set([...(secondary.aliases || []), ...(primary.aliases || [])]),
-        ),
-      });
-    }
-  }
-  const mergedSuppliers = Array.from(filteredSuppliersMap.values()).map(
-    ({ _updatedMs: _ignored, ...rest }) => rest,
-  );
-  const deletedSuppliers = Array.from(deletedSuppliersSet);
-  try {
-    localStorage.setItem(
-      'bim_deleted_suppliers_v1',
-      JSON.stringify(deletedSuppliers),
-    );
-  } catch {
-    // Ignore storage errors
-  }
-
-  return {
-    tier,
-    subscription: extractStoreSubscription(userData),
-    scanCount,
-    scanLimit: limits.scanLimit,
-    maxTotalDevices: limits.maxTotalDevices,
-    maxStaffCodes: limits.maxStaffCodes,
-    settings,
-    staffCodes: normalizeStaffCodesForTier(staffCodes, limits.maxStaffCodes),
-    invoices,
-    suppliers: mergedSuppliers,
-    deletedSuppliers,
-    deletedSupplierMeta,
-    pausedRestockItems,
-    dismissedPriceHikes,
-  };
-}
-
-function sanitizeTimestampMap(raw: unknown): Record<string, number> {
-  const clean: Record<string, number> = {};
-  if (!raw || typeof raw !== 'object') return clean;
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const cleanKey = String(k || '').trim();
-    if (!cleanKey || (cleanKey.startsWith('__') && cleanKey.endsWith('__'))) {
-      continue;
-    }
-    const num = Number(v);
-    if (Number.isFinite(num) && num > 0) {
-      clean[cleanKey] = num;
-    }
-  }
-  return clean;
-}
-
-export async function saveDismissedPriceHikes(
-  uid: string,
-  dismissedMap: Record<string, number>,
-): Promise<void> {
-  const safeUid = String(uid || auth.currentUser?.uid || '')
-    .trim()
-    .replace(/\//g, '_');
-  if (!safeUid) return;
-  const cleanMap = sanitizeTimestampMap(dismissedMap);
-  try {
-    localStorage.setItem('bim_dismissed_price_hikes_v1', JSON.stringify(cleanMap));
-  } catch {
-    // Ignore localStorage write errors
-  }
-  await setDoc(doc(db, 'users', safeUid, 'suppliers', '__dismissed_price_hikes__'), {
-    uid: safeUid,
-    ownerUid: safeUid,
-    storeId: safeUid,
-    items: cleanMap,
-    updatedAt: serverTimestamp(),
-    updatedBy: auth.currentUser?.uid || safeUid,
-  }).catch(() => { });
-}
-
-export interface RestockSyncErrorDetails {
-  code: string;
-  message: string;
-  docPath: string;
-  itemKey: string;
-  projectId: string | null;
-  authUid: string | null;
-  itemKeys: string[];
-}
-
-export class RestockSyncError extends Error {
-  code: string;
-  docPath: string;
-  itemKey: string;
-  projectId: string | null;
-  authUid: string | null;
-  itemKeys: string[];
-
-  constructor(details: RestockSyncErrorDetails) {
-    super(details.message);
-    this.name = 'RestockSyncError';
-    this.code = details.code;
-    this.docPath = details.docPath;
-    this.itemKey = details.itemKey;
-    this.projectId = details.projectId;
-    this.authUid = details.authUid;
-    this.itemKeys = details.itemKeys;
-  }
-}
-
-export async function savePausedRestockItems(
-  uid: string,
-  pausedItems: Record<string, number>,
-  itemKey?: string,
-): Promise<void> {
-  const safeUid = String(uid || auth.currentUser?.uid || '')
-    .trim()
-    .replace(/\//g, '_');
-  const cleanItems = sanitizeTimestampMap(pausedItems);
-  const resolvedItemKey = itemKey || Object.keys(cleanItems)[0] || '(none)';
-  const docPath = `users/${safeUid || '<missing-uid>'}/suppliers/paused_restock`;
-  const projectId = db.app?.options?.projectId || null;
-  const authUid = auth.currentUser?.uid || null;
-
-  if (!safeUid) {
-    const details: RestockSyncErrorDetails = {
-      code: 'auth/missing-uid',
-      message: 'Missing authenticated user UID for restocking sync.',
-      docPath,
-      itemKey: resolvedItemKey,
-      projectId,
-      authUid,
-      itemKeys: Object.keys(cleanItems),
-    };
-    console.error('[BIM Portal] Failed to sync restocking status:', details);
-    throw new RestockSyncError(details);
-  }
-  try {
-    localStorage.setItem('bim_paused_restock_items_v1', JSON.stringify(cleanItems));
-  } catch {
-    // Ignore localStorage write errors
-  }
-  const payload = {
-    uid: safeUid,
-    ownerUid: safeUid,
-    storeId: safeUid,
-    items: cleanItems,
-    updatedAt: serverTimestamp(),
-    updatedBy: auth.currentUser?.uid || safeUid,
-  };
-  try {
-    await setDoc(
-      doc(db, 'users', safeUid, 'suppliers', 'paused_restock'),
-      payload,
-    );
-    console.log('[BIM Portal] Restocking status synced to Firestore:', {
-      docPath,
-      projectId,
-      authUid,
-      itemKey: resolvedItemKey,
-      itemKeys: Object.keys(cleanItems),
-      status: 'success',
-    });
-  } catch (err: unknown) {
-    const firebaseErr = err as { code?: string; message?: string };
-    const details: RestockSyncErrorDetails = {
-      code: firebaseErr?.code || 'unknown',
-      message: firebaseErr?.message || String(err),
-      docPath,
-      itemKey: resolvedItemKey,
-      projectId,
-      authUid,
-      itemKeys: Object.keys(cleanItems),
-    };
-    console.error('[BIM Portal] Failed to sync restocking status:', {
-      ...details,
-      payloadKeys: Object.keys(payload),
-    });
-    throw new RestockSyncError(details);
-  }
-}
-
-function parseSubscriptionIsoDate(raw: unknown): string | null {
-  if (!raw) return null;
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    const ms = Date.parse(trimmed);
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
-  }
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-    return new Date(raw).toISOString();
-  }
-  if (typeof raw === 'object' && raw !== null) {
-    const maybeTs = raw as { toDate?: () => Date; seconds?: number };
-    if (typeof maybeTs.toDate === 'function') {
-      const d = maybeTs.toDate();
-      return d instanceof Date && Number.isFinite(d.getTime())
-        ? d.toISOString()
-        : null;
-    }
-    if (typeof maybeTs.seconds === 'number' && Number.isFinite(maybeTs.seconds)) {
-      return new Date(maybeTs.seconds * 1000).toISOString();
-    }
-  }
-  return null;
-}
-
-export function extractStoreSubscription(
-  userData: Record<string, unknown> | null | undefined,
-): StoreSubscription {
-  const root = userData && typeof userData === 'object' ? userData : {};
-  const sub =
-    root.subscription && typeof root.subscription === 'object'
-      ? (root.subscription as Record<string, unknown>)
-      : {};
-
-  const planTier = normalizeTier(
-    sub.tier ||
-      root.tier ||
-      root.plan ||
-      root.subscriptionTier ||
-      root.planTier,
-  );
-  const unifiedTier: SubscriptionTier =
-    planTier === 'pro' ? 'shop_pro' : planTier;
-
-  const status = String(
-    sub.status ||
-      root.subscriptionStatus ||
-      (unifiedTier === 'starter' ? 'free' : 'active'),
-  )
-    .trim()
-    .toLowerCase();
-
-  const rawProvider = String(
-    sub.billingProvider || root.billingProvider || '',
-  )
-    .trim()
-    .toLowerCase();
-  let billingProvider: BillingProvider = null;
-  if (rawProvider === 'paddle' || rawProvider === 'apple' || rawProvider === 'google') {
-    billingProvider = rawProvider;
-  } else if (
-    String(root.paddleCustomerId || '').trim() ||
-    String(root.paddleSubscriptionId || '').trim() ||
-    String(root.lastPaddleEventId || '').trim()
-  ) {
-    billingProvider = 'paddle';
-  }
-
-  const rawInterval = String(
-    sub.billingInterval || root.billingInterval || '',
-  )
-    .trim()
-    .toLowerCase();
-  let billingInterval: SubscriptionInterval = null;
-  if (rawInterval === 'year' || rawInterval === 'yearly' || rawInterval === 'annual') {
-    billingInterval = 'year';
-  } else if (rawInterval === 'month' || rawInterval === 'monthly') {
-    billingInterval = 'month';
-  } else if (unifiedTier !== 'starter') {
-    billingInterval = 'month';
-  }
-
-  const rawAmount = sub.planAmount ?? root.planAmount;
-  const planAmount =
-    typeof rawAmount === 'number' && Number.isFinite(rawAmount)
-      ? rawAmount
-      : null;
-
-  const currency = String(
-    sub.currency || root.billingCurrency || 'USD',
-  )
-    .trim()
-    .toUpperCase() || 'USD';
-
-  const nextBillingDate = parseSubscriptionIsoDate(
-    sub.nextBillingDate ||
-      root.nextBillingDate ||
-      root.currentPeriodEnd ||
-      root.renewsAt,
-  );
-
-  const cancelAtPeriodEnd = Boolean(
-    sub.cancelAtPeriodEnd ??
-      root.cancelAtPeriodEnd ??
-      (status === 'canceled' || status === 'cancelled'),
-  );
-
-  const providerCustomerId =
-    String(
-      sub.providerCustomerId ||
-        root.providerCustomerId ||
-        root.paddleCustomerId ||
-        '',
-    ).trim() || null;
-
-  const providerSubscriptionId =
-    String(
-      sub.providerSubscriptionId ||
-        root.providerSubscriptionId ||
-        root.paddleSubscriptionId ||
-        '',
-    ).trim() || null;
-
-  return {
-    tier: unifiedTier,
-    status,
-    billingProvider,
-    planAmount,
-    currency,
-    billingInterval,
-    nextBillingDate,
-    cancelAtPeriodEnd,
-    providerCustomerId,
-    providerSubscriptionId,
-  };
-}
-
-export interface UserBillingProfile {
-  tier: PlanTier;
-  limits: { scanLimit: number; maxTotalDevices: number; maxStaffCodes: number };
-  subscriptionStatus: string;
-  hasPaddleCustomer: boolean;
-  subscription: StoreSubscription;
-}
-
-export function subscribeToUserBillingProfile(
-  uid: string,
-  onUpdate: (profile: UserBillingProfile) => void,
-): () => void {
-  const safeUid = String(uid || auth.currentUser?.uid || '').trim();
-  if (!safeUid || isSigningOut) return () => {};
-  let disposed = false;
-  const unsub = onSnapshot(
-    doc(db, 'users', safeUid),
-    (snap) => {
-      if (disposed || isSigningOut) return;
-      if (!snap.exists()) {
-        onUpdate({
-          tier: 'starter',
-          limits: TIER_LIMITS.starter,
-          subscriptionStatus: '',
-          hasPaddleCustomer: false,
-          subscription: extractStoreSubscription(null),
-        });
-        return;
-      }
-      const userData = snap.data() || {};
-      const subscription = extractStoreSubscription(userData);
+      const userData = userSnap?.exists() ? userSnap.data() || {} : {};
       const tier = normalizeTier(
-        subscription.tier ||
-          userData.tier ||
-          userData.plan ||
-          userData.subscriptionTier ||
-          userData.planTier,
-      );
-      onUpdate({
-        tier,
-        limits: TIER_LIMITS[tier],
-        subscriptionStatus: subscription.status,
-        hasPaddleCustomer: Boolean(subscription.providerCustomerId),
-        subscription,
-      });
-    },
-    (err) => {
-      if (disposed || isSigningOut || err?.code === 'permission-denied') return;
-    },
-  );
-  return registerListener(() => {
-    disposed = true;
-    unsub();
-  });
-}
-
-export function subscribeToUserPlanTier(
-  uid: string,
-  onTierChange: (
-    tier: PlanTier,
-    limits: { scanLimit: number; maxTotalDevices: number; maxStaffCodes: number },
-    subscription: StoreSubscription,
-  ) => void,
-): () => void {
-  const safeUid = String(uid || auth.currentUser?.uid || '').trim();
-  if (!safeUid || isSigningOut) return () => { };
-  let disposed = false;
-  const unsub = onSnapshot(
-    doc(db, 'users', safeUid),
-    (snap) => {
-      if (disposed || isSigningOut || !snap.exists()) return;
-      const userData = snap.data() || {};
-      const subscription = extractStoreSubscription(userData);
-      const tier = normalizeTier(
-        subscription.tier ||
         userData.tier ||
         userData.plan ||
         userData.subscriptionTier ||
         userData.planTier,
       );
-      onTierChange(tier, TIER_LIMITS[tier], subscription);
-    },
-    (err) => {
-      if (disposed || isSigningOut || err?.code === 'permission-denied') return;
-    },
-  );
-  const trackedUnsub = registerListener(() => {
-    disposed = true;
-    unsub();
-  });
-  return trackedUnsub;
-}
+      const limits = TIER_LIMITS[tier];
 
-export function subscribeToPausedRestockItems(
-  uid: string,
-  onUpdate: (items: Record<string, number>) => void,
-): () => void {
-  const safeUid = String(uid || auth.currentUser?.uid || '').trim();
-  if (!safeUid || isSigningOut) return () => { };
-  let disposed = false;
-  const unsub = onSnapshot(
-    doc(db, 'users', safeUid, 'suppliers', 'paused_restock'),
-    (snap) => {
-      if (disposed || isSigningOut || !snap.exists()) return;
-      const cloudItems = snap.data()?.items;
-      if (cloudItems && typeof cloudItems === 'object') {
-        const cleanMap = cloudItems as Record<string, number>;
-        try {
-          localStorage.setItem('bim_paused_restock_items_v1', JSON.stringify(cleanMap));
-        } catch {
-          // Ignore storage errors
-        }
-        onUpdate(cleanMap);
+      if (auth.currentUser?.uid === uid && !auth.currentUser?.isAnonymous) {
+        setDoc(
+          doc(db, 'users', uid, 'public', 'limits'),
+          {
+            subscriptionTier: tier,
+            tier,
+            maxTotalDevices: limits.maxTotalDevices,
+            maxStaffCodes: limits.maxStaffCodes,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        ).catch(() => { });
       }
-    },
-    (err) => {
-      if (disposed || isSigningOut || err?.code === 'permission-denied') return;
-    },
-  );
-  const trackedUnsub = registerListener(() => {
-    disposed = true;
-    unsub();
-  });
-  return trackedUnsub;
-}
 
-export async function updateStaffCodeLabel(
-  uid: string,
-  codeId: string,
-  label: string,
-): Promise<void> {
-  const safeUid = String(uid || '').trim();
-  const safeCodeId = String(codeId || '').trim();
-  if (!safeUid || !safeCodeId) return;
-  await setDoc(
-    doc(db, 'users', safeUid, 'staffCodes', safeCodeId),
-    {
-      label: String(label || '').trim(),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  );
-}
+      const settingsData = settingsSnap?.exists() ? settingsSnap.data() || {} : {};
+      const resolvedBusinessName = resolveStoreNameFromProfile(
+        settingsData,
+        userData,
+        auth.currentUser?.displayName,
+      );
+      const settings: StoreSettings = {
+        businessName: resolvedBusinessName,
+        businessEmail: String(settingsData.businessEmail || fallbackEmail || ''),
+        currency: String(settingsData.currency || 'JMD'),
+        defaultTaxRate: String(settingsData.defaultTaxRate ?? '15'),
+        defaultMinMarkupPercent: String(
+          settingsData.defaultMinMarkupPercent ??
+          settingsData.defaultMinMarkup ??
+          settingsData.minMarkupPercent ??
+          DEFAULT_MIN_MARKUP_PCT,
+        ),
+        language: settingsData.language === 'zh' ? 'zh' : 'en',
+        reminderSettings:
+          settingsData.reminderSettings && typeof settingsData.reminderSettings === 'object'
+            ? normalizeReminderSettings(settingsData.reminderSettings)
+            : readCachedReminderSettings(uid) || normalizeReminderSettings(undefined),
+      };
 
-export function subscribeToStaffCodes(
-  uid: string,
-  onUpdate: (codes: StaffCodeRecord[]) => void,
-): () => void {
-  const safeUid = String(uid || auth.currentUser?.uid || '').trim();
-  if (!safeUid || isSigningOut) return () => { };
-  let disposed = false;
-  const unsub = onSnapshot(
-    collection(db, 'users', safeUid, 'staffCodes'),
-    (snap) => {
-      if (disposed || isSigningOut) return;
-      const seen = new Set<string>();
-      const codes: StaffCodeRecord[] = [];
-      snap.forEach((d) => {
+      const usageData = usageSnap?.exists() ? usageSnap.data() || {} : {};
+      const scanCount = Number(usageData.scanCount || 0);
+
+      const staffCodes: StaffCodeRecord[] = [];
+      const activeStaffUidSet = new Set<string>(
+        Array.isArray(userData.activeStaffUids)
+          ? userData.activeStaffUids
+            .map((u: unknown) => String(u || '').trim())
+            .filter(Boolean)
+          : [],
+      );
+      const staffCodeSet = new Set<string>();
+
+      staffSnap?.forEach((d) => {
         const data = d.data() || {};
-        const code = String(data.code || d.id || '')
-          .trim()
-          .toUpperCase();
-        if (!code || seen.has(code)) return;
-        seen.add(code);
-        codes.push({
+        const code = String(data.code || d.id).trim().toUpperCase();
+        if (!code || staffCodeSet.has(code)) return;
+        staffCodeSet.add(code);
+        const claimedByUid = data.claimedByUid ? String(data.claimedByUid).trim() : null;
+        if (claimedByUid) activeStaffUidSet.add(claimedByUid);
+        const boundStaffUid = data.boundStaffUid ? String(data.boundStaffUid).trim() : null;
+        if (boundStaffUid) activeStaffUidSet.add(boundStaffUid);
+        staffCodes.push({
           id: d.id,
           code,
           status:
@@ -3756,2504 +2710,3681 @@ export function subscribeToStaffCodes(
           claimedByDeviceId: data.claimedByDeviceId
             ? String(data.claimedByDeviceId)
             : null,
-          claimedByUid: data.claimedByUid ? String(data.claimedByUid) : null,
+          claimedByUid,
         });
       });
-      onUpdate(codes);
-    },
-    (err) => {
-      if (disposed || isSigningOut || err?.code === 'permission-denied') return;
-    },
-  );
-  const trackedUnsub = registerListener(() => {
-    disposed = true;
-    unsub();
-  });
-  return trackedUnsub;
-}
 
-export async function uploadSupplierLogo(
-  uid: string,
-  supplierId: string,
-  fileBlob: Blob,
-): Promise<string> {
-  const safeUid = String(uid || auth.currentUser?.uid || '')
-    .trim()
-    .replace(/\//g, '_');
-  const safeSupplierId = String(supplierId || `sup-${Date.now()}`)
-    .trim()
-    .replace(/\//g, '_');
-  if (!safeUid) {
-    throw new Error('Missing authenticated user UID for supplier logo upload.');
-  }
-  const ext = fileBlob.type === 'image/png' ? 'png' : fileBlob.type === 'image/jpeg' ? 'jpg' : 'webp';
-  const storageRef = ref(
-    storage,
-    `users/${safeUid}/suppliers/${safeSupplierId}/logo_${Date.now()}.${ext}`,
-  );
-  await uploadBytes(storageRef, fileBlob, {
-    contentType: fileBlob.type || 'image/webp',
-  });
-  return await getDownloadURL(storageRef);
-}
+      const staffLabelByCode = new Map<string, string>();
+      staffCodes.forEach((sc) => {
+        if (sc.code && sc.label) {
+          staffLabelByCode.set(sc.code.toUpperCase(), sc.label.trim());
+        }
+      });
 
-export async function deleteSupplierLogoFile(logoUrl?: string): Promise<void> {
-  const trimmed = String(logoUrl || '').trim();
-  if (!trimmed) return;
-  try {
-    await deleteObject(ref(storage, trimmed));
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code;
-    if (code === 'storage/object-not-found') return;
-  }
-}
+      // Reconcile active staff codes against the current plan tier quota (totalDevicesAllowed - 1)
+      const cappedLimit = Math.min(Math.max(0, limits.maxStaffCodes), MAX_STAFF_CODES_CAP);
+      const activeStaffCodes = staffCodes.filter((sc) => sc.status !== 'revoked');
+      if (activeStaffCodes.length > cappedLimit) {
+        const prioritized = [...activeStaffCodes].sort((a, b) => {
+          const aScore =
+            (a.status === 'claimed' || a.claimedByDeviceId ? 2 : 0) +
+            (a.label ? 1 : 0);
+          const bScore =
+            (b.status === 'claimed' || b.claimedByDeviceId ? 2 : 0) +
+            (b.label ? 1 : 0);
+          return bScore - aScore;
+        });
+        // Only deactivate excess blank/unassigned slots; preserve assigned or labeled codes across tier switches
+        const excess = prioritized
+          .slice(cappedLimit)
+          .filter((sc) => sc.status !== 'claimed' && !sc.claimedByDeviceId && !sc.label);
+        const excessSet = new Set(excess.map((sc) => sc.code));
+        const batch = writeBatch(db);
+        let batchWrites = 0;
+        for (const sc of excess) {
+          batch.set(
+            doc(db, 'users', uid, 'staffCodes', sc.code),
+            {
+              code: sc.code,
+              status: 'revoked',
+              active: false,
+              revoked: true,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+          batch.set(
+            doc(db, 'staffCodes', sc.code),
+            {
+              adminUid: uid,
+              codeId: sc.code,
+              active: false,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+          batch.set(
+            doc(db, 'staffCodeIndex', sc.code),
+            {
+              code: sc.code,
+              adminUid: uid,
+              status: 'revoked',
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+          batchWrites += 3;
+        }
+        if (batchWrites > 0) {
+          // Fire-and-forget excess code deactivation so initial dashboard render isn't blocked
+          void batch.commit().catch(() => { });
+        }
+        staffCodes.forEach((sc, idx) => {
+          if (excessSet.has(sc.code)) {
+            staffCodes[idx] = { ...sc, status: 'revoked' };
+          }
+        });
+      } else if (activeStaffCodes.length < cappedLimit) {
+        const missingCount = cappedLimit - activeStaffCodes.length;
+        const batch = writeBatch(db);
+        const createdCodes: StaffCodeRecord[] = [];
+        for (let i = 0; i < missingCount; i += 1) {
+          let newCode = generateStaffCode();
+          while (staffCodeSet.has(newCode)) {
+            newCode = generateStaffCode();
+          }
+          staffCodeSet.add(newCode);
+          batch.set(doc(db, 'users', uid, 'staffCodes', newCode), {
+            code: newCode,
+            status: 'active',
+            label: null,
+            claimedByDeviceId: null,
+            claimedByUid: null,
+            createdAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'staffCodes', newCode), {
+            adminUid: uid,
+            codeId: newCode,
+            active: true,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'staffCodeIndex', newCode), {
+            code: newCode,
+            adminUid: uid,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+          createdCodes.push({
+            id: newCode,
+            code: newCode,
+            status: 'active',
+            claimedByDeviceId: null,
+            claimedByUid: null,
+          });
+        }
+        if (createdCodes.length > 0) {
+          await batch.commit().catch(() => { });
+          staffCodes.push(...createdCodes);
+        }
+      }
 
-export async function saveSupplierProfile(
-  uid: string,
-  supplier: SupplierProfileRecord,
-): Promise<SupplierProfileRecord> {
-  const id = supplier.id || `sup-${Date.now()}`;
-  const clean: SupplierProfileRecord = {
-    id,
-    name: supplier.name.trim(),
-    category: supplier.category.trim(),
-    phone: supplier.phone.trim(),
-    whatsapp: supplier.whatsapp.trim(),
-    accountCode: supplier.accountCode.trim(),
-    creditTerms: supplier.creditTerms.trim(),
-    notes: supplier.notes.trim(),
-    logoUrl: String(supplier.logoUrl || '').trim(),
-    colorCode: String(supplier.colorCode || '').trim(),
-  };
-
-  await setDoc(
-    doc(db, 'users', uid, 'suppliers', id),
-    {
-      ...clean,
-      accountNumber: clean.accountCode,
-      ...(clean.logoUrl ? {} : { avatarUrl: '' }),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  );
-
-  const savedKey = normalizeSupplierLookupKey(clean.name);
-  if (savedKey) {
-    void setDoc(
-      doc(db, 'users', uid, 'suppliers', '__deleted_suppliers__'),
-      {
-        keys: arrayRemove(savedKey),
-        deletedSuppliers: arrayRemove(savedKey),
-        hiddenSuppliers: arrayRemove(savedKey),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ).catch(() => undefined);
-    void setDoc(
-      doc(db, 'userSettings', uid),
-      {
-        deletedSuppliers: arrayRemove(savedKey),
-        hiddenSuppliers: arrayRemove(savedKey),
-      },
-      { merge: true },
-    ).catch(() => undefined);
-    try {
-      const raw = localStorage.getItem('bim_deleted_suppliers_v1');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          localStorage.setItem(
-            'bim_deleted_suppliers_v1',
-            JSON.stringify(
-              parsed.filter(
-                (entry) => normalizeSupplierLookupKey(String(entry || '')) !== savedKey,
+      // Also fetch any receipts written under bound staff UIDs or staff codes
+      const extraQueries: Promise<Awaited<ReturnType<typeof getDocs>> | null>[] = [];
+      if (includeInvoices) {
+        const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== uid);
+        for (let i = 0; i < staffUidList.length; i += 10) {
+          const batch = staffUidList.slice(i, i + 10);
+          extraQueries.push(
+            getDocsWithOrderedFallback(
+              query(
+                collection(db, 'receipts'),
+                where('uid', 'in', batch),
+                orderBy('createdAt', 'desc'),
+                limit(INITIAL_INVOICE_QUERY_LIMIT),
+              ),
+              query(
+                collection(db, 'receipts'),
+                where('uid', 'in', batch),
+                limit(INITIAL_INVOICE_QUERY_LIMIT),
+              ),
+            ),
+          );
+        }
+        const staffCodeList = Array.from(staffCodeSet);
+        for (let i = 0; i < staffCodeList.length; i += 10) {
+          const batch = staffCodeList.slice(i, i + 10);
+          extraQueries.push(
+            getDocsWithOrderedFallback(
+              query(
+                collection(db, 'receipts'),
+                where('scannedByCode', 'in', batch),
+                orderBy('createdAt', 'desc'),
+                limit(INITIAL_INVOICE_QUERY_LIMIT),
+              ),
+              query(
+                collection(db, 'receipts'),
+                where('scannedByCode', 'in', batch),
+                limit(INITIAL_INVOICE_QUERY_LIMIT),
               ),
             ),
           );
         }
       }
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  return {
-    ...clean,
-    ...(clean.accountCode ? { accountNumber: clean.accountCode } : {}),
-  };
-}
-
-const pendingDeletedSupplierKeys = new Set<string>();
-const pendingDeletedSupplierMeta = new Map<string, DeletedSupplierMeta>();
-const activeDeletedSupplierEmitters = new Set<() => void>();
-
-export async function saveSupplierSkuAlias(
-  uid: string,
-  supplierId: string,
-  garbledSku: string,
-  canonicalSku: string,
-): Promise<void> {
-  const cleanUid = String(uid || '').trim();
-  const cleanSupplierId = String(supplierId || '').trim();
-  const cleanGarbled = String(garbledSku || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-  const cleanCanonical = String(canonicalSku || '').trim();
-  if (!cleanUid || !cleanSupplierId || !cleanGarbled || !cleanCanonical) return;
-  await setDoc(
-    doc(db, 'users', cleanUid, 'suppliers', cleanSupplierId),
-    {
-      skuAliases: {
-        [cleanGarbled]: cleanCanonical,
-      },
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  );
-}
-
-export async function deleteSupplierProfile(
-  uid: string,
-  supplierId: string,
-  supplierName?: string,
-  supplierMeta?: {
-    accountNumber?: string;
-    creditTerms?: string;
-    category?: string;
-    migratedReceipts?: MigratedReceiptSnapshot[];
-  },
-): Promise<void> {
-  const safeUid = String(uid || '').trim();
-  if (!safeUid) return;
-  const cleanName = String(supplierName || '').trim();
-  const deletedKey = normalizeSupplierLookupKey(cleanName);
-
-  const preservedMeta: DeletedSupplierMeta = {
-    name: cleanName,
-    originalId: supplierId || '',
-    accountNumber: String(supplierMeta?.accountNumber || '').trim(),
-    creditTerms: String(supplierMeta?.creditTerms || '').trim(),
-    category: String(supplierMeta?.category || '').trim(),
-    ...(Array.isArray(supplierMeta?.migratedReceipts) &&
-    supplierMeta.migratedReceipts.length > 0
-      ? { migratedReceipts: supplierMeta.migratedReceipts }
-      : {}),
-  };
-
-  if (deletedKey) {
-    pendingDeletedSupplierKeys.add(deletedKey);
-    if (cleanName) {
-      pendingDeletedSupplierMeta.set(deletedKey, preservedMeta);
-    }
-    try {
-      const raw = localStorage.getItem('bim_deleted_suppliers_v1');
-      const existing = raw ? JSON.parse(raw) : [];
-      const next = Array.isArray(existing)
-        ? Array.from(
-            new Set([
-              ...existing
-                .map((entry) => normalizeSupplierLookupKey(String(entry || '')))
-                .filter(Boolean),
-              deletedKey,
-            ]),
-          )
-        : [deletedKey];
-      localStorage.setItem('bim_deleted_suppliers_v1', JSON.stringify(next));
-    } catch {
-      // Ignore storage errors
-    }
-    activeDeletedSupplierEmitters.forEach((emit) => emit());
-  }
-
-  try {
-    if (supplierId && !String(supplierId).startsWith('sup-auto-')) {
-      try {
-        await deleteDoc(doc(db, 'users', safeUid, 'suppliers', supplierId));
-      } catch {
-        // Ignore if supplier doc does not exist
-      }
-    }
-    if (!deletedKey) return;
-
-  try {
-    const snap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
-    const matchingDeletes: Array<Promise<void>> = [];
-    snap.forEach((d) => {
-      if (
-        d.id === '__deleted_suppliers__' ||
-        d.id === 'paused_restock' ||
-        d.id === '__dismissed_price_hikes__' ||
-        d.id === supplierId
-      ) {
-        return;
-      }
-      const docData = (d.data() || {}) as Record<string, unknown>;
-      const docName = String(docData.name || '').trim();
-      const docKey = normalizeSupplierLookupKey(docName);
-      if (docKey && docKey === deletedKey) {
-        if (!preservedMeta.accountNumber) {
-          preservedMeta.accountNumber = String(
-            docData.accountNumber || docData.accountCode || '',
-          ).trim();
-        }
-        if (!preservedMeta.creditTerms) {
-          preservedMeta.creditTerms = String(docData.creditTerms || '').trim();
-        }
-        if (!preservedMeta.category) {
-          preservedMeta.category = String(docData.category || '').trim();
-        }
-        matchingDeletes.push(
-          deleteDoc(doc(db, 'users', safeUid, 'suppliers', d.id)).catch(
-            () => undefined,
-          ),
-        );
-      }
-    });
-    if (matchingDeletes.length > 0) {
-      await Promise.allSettled(matchingDeletes);
-    }
-  } catch {
-    // Ignore secondary cleanup errors
-  }
-
-  const deletedDocRef = doc(
-    db,
-    'users',
-    safeUid,
-    'suppliers',
-    '__deleted_suppliers__',
-  );
-  let nextMeta: Record<string, DeletedSupplierMeta> = {
-    [deletedKey]: preservedMeta,
-  };
-  try {
-    const existingDeletedSnap = await getDoc(deletedDocRef).catch(() => null);
-    if (existingDeletedSnap?.exists()) {
-      const existingData = (existingDeletedSnap.data() || {}) as Record<
-        string,
-        unknown
-      >;
-      if (
-        existingData.supplierMeta &&
-        typeof existingData.supplierMeta === 'object'
-      ) {
-        nextMeta = {
-          ...(existingData.supplierMeta as Record<string, DeletedSupplierMeta>),
-          [deletedKey]: preservedMeta,
-        };
-      }
-    }
-  } catch {
-    // Fallback to single-entry meta map
-  }
-
-  await Promise.allSettled([
-    setDoc(
-      deletedDocRef,
-      {
-        keys: arrayUnion(deletedKey),
-        deletedSuppliers: arrayUnion(deletedKey),
-        hiddenSuppliers: arrayUnion(deletedKey),
-        supplierMeta: nextMeta,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ),
-    setDoc(
-      doc(db, 'userSettings', safeUid),
-      {
-        deletedSuppliers: arrayUnion(deletedKey),
-        hiddenSuppliers: arrayUnion(deletedKey),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ),
-  ]);
-  } finally {
-    if (deletedKey) {
-      pendingDeletedSupplierKeys.delete(deletedKey);
-      pendingDeletedSupplierMeta.delete(deletedKey);
-    }
-  }
-}
-
-export async function restoreDeletedSupplier({
-  uid,
-  supplierKey,
-  displayName,
-  receipts,
-}: {
-  uid: string;
-  supplierKey: string;
-  displayName?: string;
-  receipts?: InvoiceRecord[];
-}): Promise<{
-  cleanKey: string;
-  revertedReceiptIds: string[];
-  revertedReceiptUpdates: Array<{
-    id: string;
-    supplier: string;
-    supplierId: string | null;
-  }>;
-  restoredSupplier?: SupplierProfileRecord;
-}> {
-  const safeUid = String(uid || '').trim();
-  const rawInput = String(supplierKey || '').trim();
-  const cleanKey = normalizeSupplierLookupKey(rawInput || displayName || '');
-  if (!safeUid || !cleanKey) {
-    return { cleanKey: '', revertedReceiptIds: [], revertedReceiptUpdates: [] };
-  }
-
-  pendingDeletedSupplierKeys.delete(cleanKey);
-  pendingDeletedSupplierMeta.delete(cleanKey);
-
-  try {
-    const raw = localStorage.getItem('bim_deleted_suppliers_v1');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        localStorage.setItem(
-          'bim_deleted_suppliers_v1',
-          JSON.stringify(
-            parsed.filter(
-              (entry) =>
-                normalizeSupplierLookupKey(String(entry || '')) !== cleanKey,
-            ),
-          ),
-        );
-      }
-    }
-  } catch {
-    // Ignore storage errors
-  }
-
-  const variantsToRemove = new Set<string>(
-    [
-      cleanKey,
-      rawInput,
-      rawInput.toLowerCase(),
-      rawInput.toUpperCase(),
-      displayName ? displayName.trim() : '',
-      displayName ? displayName.trim().toLowerCase() : '',
-    ].filter(Boolean),
-  );
-
-  const deletedDocRef = doc(
-    db,
-    'users',
-    safeUid,
-    'suppliers',
-    '__deleted_suppliers__',
-  );
-  const userSettingsRef = doc(db, 'userSettings', safeUid);
-
-  let meta: DeletedSupplierMeta | undefined;
-
-  try {
-    const [deletedSnap, settingsSnap] = await Promise.all([
-      getDoc(deletedDocRef).catch(() => null),
-      getDoc(userSettingsRef).catch(() => null),
-    ]);
-    const collectMatchingVariants = (docData: Record<string, unknown> | undefined) => {
-      if (!docData) return;
-      for (const field of ['keys', 'deletedSuppliers', 'hiddenSuppliers']) {
-        const arr = docData[field];
-        if (!Array.isArray(arr)) continue;
-        for (const entry of arr) {
-          const rawStr = String(entry ?? '').trim();
-          if (rawStr && normalizeSupplierLookupKey(rawStr) === cleanKey) {
-            variantsToRemove.add(rawStr);
-          }
-        }
-      }
-    };
-    if (deletedSnap?.exists()) {
-      const deletedData = deletedSnap.data() as Record<string, unknown>;
-      collectMatchingVariants(deletedData);
-      const rawMetaMap = deletedData.supplierMeta as
-        | Record<string, Record<string, unknown>>
-        | undefined;
-      if (rawMetaMap && typeof rawMetaMap === 'object') {
-        const entry =
-          rawMetaMap[cleanKey] ||
-          Object.entries(rawMetaMap).find(
-            ([k]) => normalizeSupplierLookupKey(k) === cleanKey,
-          )?.[1];
-        if (entry && typeof entry === 'object' && String(entry.name || '').trim()) {
-          const rawMigrated = Array.isArray(entry.migratedReceipts)
-            ? (entry.migratedReceipts as Array<Record<string, unknown>>)
-                .map((mr) => ({
-                  id: String(mr?.id || '').trim(),
-                  path: String(mr?.path || '').trim(),
-                  supplier: String(mr?.supplier || '').trim(),
-                  supplierId: String(mr?.supplierId || '').trim(),
-                }))
-                .filter((mr) => mr.id && mr.path)
-            : undefined;
-          meta = {
-            name: String(entry.name || '').trim(),
-            originalId: String(entry.originalId || '').trim() || undefined,
-            accountNumber:
-              String(entry.accountNumber || entry.accountCode || '').trim() ||
-              undefined,
-            creditTerms: String(entry.creditTerms || '').trim() || undefined,
-            category: String(entry.category || '').trim() || undefined,
-            migratedReceipts: rawMigrated,
-          };
-        }
-      }
-    }
-    if (settingsSnap?.exists()) {
-      collectMatchingVariants(settingsSnap.data() as Record<string, unknown>);
-    }
-  } catch {
-    // Fallback to base variants if reads fail
-  }
-
-  // Step 1: Remove restored key from any target supplier's aliases array FIRST
-  let existingSupplierDocId: string | undefined;
-  let existingSupplierDocName: string | undefined;
-  try {
-    const suppliersSnap = await getDocs(
-      collection(db, 'users', safeUid, 'suppliers'),
-    );
-    const aliasUpdates: Array<Promise<void>> = [];
-    suppliersSnap.forEach((d) => {
-      if (
-        d.id === '__deleted_suppliers__' ||
-        d.id === 'paused_restock' ||
-        d.id === '__dismissed_price_hikes__'
-      ) {
-        return;
-      }
-      const docData = (d.data() || {}) as Record<string, unknown>;
-      const docName = String(docData.name || '').trim();
-      if (normalizeSupplierLookupKey(docName) === cleanKey) {
-        existingSupplierDocId = d.id;
-        existingSupplierDocName = docName;
-      }
-      const rawAliases = docData.aliases;
-      if (!Array.isArray(rawAliases) || rawAliases.length === 0) return;
-      const filteredAliases = rawAliases
-        .map((a) => String(a ?? '').trim())
-        .filter((a) => a && normalizeSupplierLookupKey(a) !== cleanKey);
-      if (filteredAliases.length !== rawAliases.length) {
-        aliasUpdates.push(
-          updateDoc(doc(db, 'users', safeUid, 'suppliers', d.id), {
-            aliases: filteredAliases,
-            updatedAt: serverTimestamp(),
-          }),
-        );
-      }
-    });
-    if (aliasUpdates.length > 0) {
-      await Promise.allSettled(aliasUpdates);
-    }
-  } catch {
-    // Ignore transient alias cleanup errors
-  }
-
-  // Step 2: Find and batch-revert all migrated receipts in both `receipts` and `users/{uid}/receipts`
-  const revertedReceiptUpdates: Array<{
-    id: string;
-    supplier: string;
-    supplierId: string | null;
-  }> = [];
-  let discoveredMergedName = '';
-  let discoveredMergedId = '';
-
-  const passedMatchedById = new Map<string, InvoiceRecord>();
-  if (Array.isArray(receipts)) {
-    for (const inv of receipts) {
-      const mKey = normalizeSupplierLookupKey(
-        String(inv.mergedFromSupplierKey || inv.mergedFromSupplierName || ''),
-      );
-      const byOrigId =
-        meta?.originalId &&
-        !meta.originalId.startsWith('sup-auto-') &&
-        inv.supplierId === meta.originalId;
-      if ((mKey && mKey === cleanKey) || byOrigId) {
-        passedMatchedById.set(inv.id, inv);
-      }
-    }
-  }
-
-  const matchesMergedSource = (
-    docId: string,
-    raw: Record<string, unknown>,
-  ): boolean => {
-    if (passedMatchedById.has(docId)) return true;
-    const fromKey = normalizeSupplierLookupKey(
-      String(raw.mergedFromSupplierKey || raw.mergedFromSupplierName || ''),
-    );
-    if (fromKey && fromKey === cleanKey) return true;
-    if (
-      meta?.originalId &&
-      !meta.originalId.startsWith('sup-auto-') &&
-      String(raw.supplierId || '').trim() === meta.originalId
-    ) {
-      return true;
-    }
-    return false;
-  };
-
-  const resolvedFallbackName =
-    meta?.name ||
-    String(displayName || '').trim() ||
-    existingSupplierDocName ||
-    cleanKey.toUpperCase();
-
-  type RevertCandidate = {
-    path: string;
-    id: string;
-    isTopLevelReceipts: boolean;
-    supplier: string;
-    supplierId: string;
-  };
-  const revertCandidatesByPath = new Map<string, RevertCandidate>();
-
-  const registerCandidate = (
-    path: string,
-    id: string,
-    isTopLevelReceipts: boolean,
-    rawSupplier: string,
-    rawSupplierId: string,
-  ) => {
-    if (!path || !id) return;
-    const existing = revertCandidatesByPath.get(path);
-    if (!existing) {
-      revertCandidatesByPath.set(path, {
-        path,
-        id,
-        isTopLevelReceipts,
-        supplier: rawSupplier,
-        supplierId: rawSupplierId,
-      });
-    } else {
-      revertCandidatesByPath.set(path, {
-        ...existing,
-        supplier: existing.supplier || rawSupplier,
-        supplierId: existing.supplierId || rawSupplierId,
-      });
-    }
-  };
-
-  // 2a) Directly check all snapshots recorded in meta.migratedReceipts
-  const metaSnapshots = Array.isArray(meta?.migratedReceipts)
-    ? meta.migratedReceipts
-    : [];
-  if (metaSnapshots.length > 0) {
-    await Promise.all(
-      metaSnapshots.map(async (snapEntry) => {
-        const candidatePaths = Array.from(
-          new Set([
-            snapEntry.path,
-            `receipts/${snapEntry.id}`,
-            `users/${safeUid}/receipts/${snapEntry.id}`,
-          ]),
-        ).filter(Boolean);
-        await Promise.all(
-          candidatePaths.map(async (p) => {
-            try {
-              const segments = p.split('/').filter(Boolean);
-              if (segments.length % 2 !== 0) return;
-              const docRef = doc(db, segments[0], ...segments.slice(1));
-              const docSnap = await getDoc(docRef).catch(() => null);
-              if (!docSnap?.exists()) return;
-              const raw = (docSnap.data() || {}) as Record<string, unknown>;
-              const rawName =
-                String(raw.mergedFromSupplierName || '').trim() ||
-                snapEntry.supplier ||
-                resolvedFallbackName;
-              const rawId =
-                String(raw.mergedFromSupplierId || '').trim() ||
-                snapEntry.supplierId ||
-                '';
-              registerCandidate(
-                p,
-                snapEntry.id,
-                p.startsWith('receipts/'),
-                rawName,
-                rawId,
-              );
-            } catch {
-              // Ignore invalid/missing paths
-            }
-          }),
-        );
-      }),
-    );
-  }
-
-  // 2b) Also scan top-level `receipts` queries
-  try {
-    const [uidSnap, userIdSnap, mergedKeySnap, ownerSnap, adminSnap] =
-      await Promise.all([
-        getDocs(
-          query(collection(db, 'receipts'), where('uid', '==', safeUid)),
-        ).catch(() => null),
-        getDocs(
-          query(collection(db, 'receipts'), where('userId', '==', safeUid)),
-        ).catch(() => null),
-        getDocs(
-          query(
-            collection(db, 'receipts'),
-            where('mergedFromSupplierKey', '==', cleanKey),
-          ),
-        ).catch(() => null),
-        getDocs(
-          query(collection(db, 'receipts'), where('ownerUid', '==', safeUid)),
-        ).catch(() => null),
-        getDocs(
-          query(collection(db, 'receipts'), where('adminUid', '==', safeUid)),
-        ).catch(() => null),
-      ]);
-    for (const snap of [
-      uidSnap,
-      userIdSnap,
-      mergedKeySnap,
-      ownerSnap,
-      adminSnap,
-    ]) {
-      if (!snap) continue;
-      snap.docs.forEach((d) => {
-        const raw = (d.data() || {}) as Record<string, unknown>;
-        if (matchesMergedSource(d.id, raw)) {
-          registerCandidate(
-            `receipts/${d.id}`,
-            d.id,
-            true,
-            String(raw.mergedFromSupplierName || '').trim() ||
-              resolvedFallbackName,
-            String(raw.mergedFromSupplierId || '').trim(),
-          );
-        }
-      });
-    }
-  } catch {
-    // Ignore transient receipt revert errors
-  }
-
-  // 2c) Also scan `users/{uid}/receipts`
-  try {
-    const userReceiptsSnap = await getDocs(
-      collection(db, 'users', safeUid, 'receipts'),
-    ).catch(() => null);
-    if (userReceiptsSnap && !userReceiptsSnap.empty) {
-      userReceiptsSnap.docs.forEach((d) => {
-        const raw = (d.data() || {}) as Record<string, unknown>;
-        if (matchesMergedSource(d.id, raw)) {
-          registerCandidate(
-            `users/${safeUid}/receipts/${d.id}`,
-            d.id,
-            false,
-            String(raw.mergedFromSupplierName || '').trim() ||
-              resolvedFallbackName,
-            String(raw.mergedFromSupplierId || '').trim(),
-          );
-        }
-      });
-    }
-  } catch {
-    // Ignore if users/{uid}/receipts mirror collection is unused
-  }
-
-  // 2d) Batch-revert all verified receipt documents
-  const allCandidates = Array.from(revertCandidatesByPath.values());
-  for (let i = 0; i < allCandidates.length; i += 450) {
-    const chunk = allCandidates.slice(i, i + 450);
-    const batch = writeBatch(db);
-    chunk.forEach((cand) => {
-      if (cand.supplier && !discoveredMergedName) {
-        discoveredMergedName = cand.supplier;
-      }
-      if (cand.supplierId && !discoveredMergedId) {
-        discoveredMergedId = cand.supplierId;
-      }
-      const restoredName = cand.supplier || resolvedFallbackName;
-      const restoredId =
-        cand.supplierId ||
-        (meta?.originalId && !meta.originalId.startsWith('sup-auto-')
-          ? meta.originalId
-          : '');
-      const segments = cand.path.split('/').filter(Boolean);
-      const targetRef = doc(db, segments[0], ...segments.slice(1));
-      batch.set(
-        targetRef,
-        {
-          supplierId: restoredId ? restoredId : deleteField(),
-          supplier: restoredName,
-          supplierName: restoredName,
-          companyName: restoredName,
-          mergedFromSupplierId: deleteField(),
-          mergedFromSupplierName: deleteField(),
-          mergedFromSupplierKey: deleteField(),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
-      if (cand.isTopLevelReceipts) {
-        revertedReceiptUpdates.push({
-          id: cand.id,
-          supplier: restoredName,
-          supplierId: restoredId || null,
+      const tExtraStart = performance.now();
+      const extraSnaps = extraQueries.length > 0 ? await Promise.all(extraQueries) : [];
+      const tExtraMs = Math.round(performance.now() - tExtraStart);
+      if (import.meta.env.DEV) {
+        console.info('[BIM Portal Perf] fetchStoreDashboardData:', {
+          initialQueriesMs: tInitialMs,
+          staffExtraQueriesMs: tExtraMs,
+          staffExtraQueryCount: extraQueries.length,
+          totalBeforeMapMs: Math.round(performance.now() - tStart),
         });
       }
-    });
-    await batch.commit();
-  }
 
-  console.log('[BIM Restore]', {
-    canonicalKey: cleanKey,
-    revertedPaths: allCandidates.map((c) => c.path),
-    meta,
-    matchedCount: allCandidates.length,
-    revertedIds: revertedReceiptUpdates.map((u) => u.id),
-  });
-
-  // Step 3: Upsert the restored supplier doc with exact original name & metadata
-  const exactRestoredName =
-    discoveredMergedName ||
-    meta?.name ||
-    String(displayName || '').trim() ||
-    existingSupplierDocName ||
-    cleanKey.toUpperCase();
-  const targetSupplierDocId =
-    existingSupplierDocId ||
-    (meta?.originalId && !meta.originalId.startsWith('sup-auto-')
-      ? meta.originalId
-      : discoveredMergedId && !discoveredMergedId.startsWith('sup-auto-')
-        ? discoveredMergedId
-        : `sup-${Date.now()}`);
-
-  const restoredSupplier: SupplierProfileRecord = {
-    id: targetSupplierDocId,
-    name: exactRestoredName,
-    category: meta?.category || '',
-    phone: '',
-    whatsapp: '',
-    accountCode: meta?.accountNumber || '',
-    creditTerms: meta?.creditTerms || '',
-    notes: '',
-    logoUrl: '',
-    colorCode: '',
-    aliases: [],
-  };
-
-  await setDoc(
-    doc(db, 'users', safeUid, 'suppliers', targetSupplierDocId),
-    {
-      id: targetSupplierDocId,
-      name: exactRestoredName,
-      ...(meta?.category ? { category: meta.category } : {}),
-      ...(meta?.accountNumber
-        ? { accountCode: meta.accountNumber, accountNumber: meta.accountNumber }
-        : {}),
-      ...(meta?.creditTerms ? { creditTerms: meta.creditTerms } : {}),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  );
-
-  // Step 4: Remove key from __deleted_suppliers__ (plus supplierMeta.{cleanKey}) & userSettings/{uid}
-  const removeList = Array.from(variantsToRemove);
-  await Promise.allSettled([
-    setDoc(
-      deletedDocRef,
-      {
-        keys: arrayRemove(...removeList),
-        deletedSuppliers: arrayRemove(...removeList),
-        hiddenSuppliers: arrayRemove(...removeList),
-        supplierMeta: {
-          [cleanKey]: deleteField(),
-        },
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ),
-    setDoc(
-      userSettingsRef,
-      {
-        deletedSuppliers: arrayRemove(...removeList),
-        hiddenSuppliers: arrayRemove(...removeList),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ),
-  ]);
-
-  // Step 4b: Prune stale skuAliases on surviving suppliers and stale pausedRestockItems keys on unmerge
-  try {
-    const revertedSet = new Set(revertedReceiptUpdates.map((u) => u.id));
-    const remainingReceipts = (Array.isArray(receipts) ? receipts : []).filter(
-      (r) => r && !revertedSet.has(r.id),
-    );
-    const activeSkusBySupKey = new Map<string, Set<string>>();
-    for (const r of remainingReceipts) {
-      const sk = normalizeSupplierLookupKey(r.supplier);
-      if (!sk) continue;
-      let skuSet = activeSkusBySupKey.get(sk);
-      if (!skuSet) {
-        skuSet = new Set<string>();
-        activeSkusBySupKey.set(sk, skuSet);
+      if (Array.isArray(settingsData.deletedInvoiceIds)) {
+        settingsData.deletedInvoiceIds.forEach((id) => {
+          const clean = String(id || '').trim();
+          if (clean) markInvoiceDeletedLocally(clean);
+        });
       }
-      for (const it of Array.isArray(r.items) ? r.items : []) {
-        const rawCode = String(it.sku || it.itemCode || '').trim();
-        const cleanCode = rawCode.toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (cleanCode) skuSet.add(cleanCode);
-        if (rawCode) skuSet.add(rawCode.toLowerCase());
-      }
-    }
 
-    const supSnap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
-    const cleanupPromises: Promise<unknown>[] = [];
-    supSnap.forEach((d) => {
-      if (d.id === '__deleted_suppliers__' || d.id === '__dismissed_price_hikes__') {
-        return;
-      }
-      if (d.id === 'paused_restock') {
-        const rawItems = d.data()?.items;
-        if (rawItems && typeof rawItems === 'object') {
-          const nextPaused: Record<string, number> = {};
-          let changed = false;
-          for (const [k, v] of Object.entries(rawItems as Record<string, number>)) {
-            const sep = k.indexOf('::');
-            const supPart = sep > 0 ? k.slice(0, sep) : '';
-            if (supPart && normalizeSupplierLookupKey(supPart) === cleanKey) {
-              changed = true;
-              continue;
-            }
-            nextPaused[k] = v;
+      const mergedDocsById = new Map<string, Record<string, unknown>>();
+      const collectSnap = (snap: Awaited<ReturnType<typeof getDocs>> | null) => {
+        snap?.forEach((d) => {
+          const raw = (d.data() || {}) as Record<string, unknown>;
+          registerReceiptDocPath(d.id, raw, d.ref.path);
+          const rawFieldId = String(raw.id || '').trim();
+          if (
+            deletedInvoiceIdsSet.has(d.id) ||
+            (rawFieldId && deletedInvoiceIdsSet.has(rawFieldId)) ||
+            isExcludedReceiptRecord(raw)
+          ) {
+            return;
           }
-          if (changed) {
+          if (!mergedDocsById.has(d.id)) {
+            mergedDocsById.set(d.id, raw);
+          }
+        });
+      };
+      collectSnap(uidReceiptsSnap);
+      collectSnap(userIdReceiptsSnap);
+      collectSnap(adminUidReceiptsSnap);
+      collectSnap(ownerUidReceiptsSnap);
+      extraSnaps.forEach(collectSnap);
+
+      const toMillis = (val: unknown): number => {
+        if (!val) return 0;
+        if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
+        if (typeof (val as { toMillis?: () => number }).toMillis === 'function') {
+          return (val as { toMillis: () => number }).toMillis();
+        }
+        if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+          return (val as { toDate: () => Date }).toDate().getTime();
+        }
+        if (typeof (val as { seconds?: number }).seconds === 'number') {
+          return (val as { seconds: number }).seconds * 1000;
+        }
+        if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+        const parsed = Date.parse(String(val));
+        return Number.isNaN(parsed) ? 0 : parsed;
+      };
+
+      const invoicesWithOrder: Array<{ sortMs: number; record: InvoiceRecord }> = [];
+      const droppedByOwnership: Array<{
+        docId: string;
+        docUid: string;
+        docAdminUid: string;
+        docOwnerUid: string;
+        docStaffCode: string;
+      }> = [];
+
+      const seenClientIdsDashboard = new Set<string>();
+      mergedDocsById.forEach((data, docId) => {
+        if (isExcludedReceiptRecord(data)) return;
+        const rawClientId = data.clientId ? String(data.clientId).trim() : '';
+        if (rawClientId) {
+          if (seenClientIdsDashboard.has(rawClientId)) return;
+          seenClientIdsDashboard.add(rawClientId);
+        }
+        const docUid = String(data.uid || '').trim();
+        const docUserId = String(data.userId || '').trim();
+        const docAdminUid = String(data.adminUid || '').trim();
+        const docOwnerUid = String(data.ownerUid || '').trim();
+        const docStaffCode = String(
+          data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
+        ).trim();
+        const docScannedByUid = String(data.scannedByUid || '').trim();
+        if (import.meta.env.DEV && docScannedByUid) {
+          console.log('[BIM Portal] Receipt with scannedByUid:', {
+            docId,
+            uid: docUid || null,
+            userId: docUserId || null,
+            ownerUid: docOwnerUid || null,
+            adminUid: docAdminUid || null,
+            scannedByUid: docScannedByUid,
+            scannedByCode: docStaffCode || null,
+          });
+        }
+        const isWorkspaceDoc =
+          docUid === uid ||
+          docUserId === uid ||
+          docAdminUid === uid ||
+          docOwnerUid === uid ||
+          (docUid && activeStaffUidSet.has(docUid)) ||
+          (docStaffCode && staffCodeSet.has(docStaffCode));
+        if (!isWorkspaceDoc) {
+          droppedByOwnership.push({
+            docId,
+            docUid,
+            docAdminUid,
+            docOwnerUid,
+            docStaffCode,
+          });
+          return;
+        }
+
+        const totalNum = Number(
+          data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0,
+        );
+        const taxNum = Number(data.taxAmount ?? data.gctAmount ?? 0);
+        const subtotalNum = Number(
+          data.subtotal ?? Math.max(0, totalNum - taxNum),
+        );
+
+        const rawImageUrls = Array.isArray(data.imageUrls)
+          ? data.imageUrls.filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
+          : [];
+        const directUrl =
+          typeof data.imageUrl === 'string' && data.imageUrl.startsWith('http')
+            ? data.imageUrl
+            : rawImageUrls[0] || null;
+        const storagePath =
+          typeof data.storagePath === 'string' && data.storagePath.trim()
+            ? data.storagePath.trim()
+            : null;
+
+        const rawItems = Array.isArray(data.items)
+          ? data.items
+          : Array.isArray(data.lineItems)
+            ? data.lineItems
+            : [];
+        const items: InvoiceLineItem[] = rawItems.map(normalizeLineItem);
+
+        const isStaff =
+          data.scannedByRole === 'staff' || data.createdByRole === 'staff';
+        const staffCode = String(
+          data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
+        )
+          .trim()
+          .toUpperCase();
+        const rawScannedByLabel = normalizeOptionalActorText(
+          data.scannedByLabel ?? data.scannedBy,
+        );
+        const rawScannedByName = normalizeOptionalActorText(
+          data.scannedByName ?? data.staffName,
+        );
+        const scannedByRole: 'staff' | 'admin' = isStaff ? 'staff' : 'admin';
+        const scannedByActor = resolveInvoiceScannedByDisplay(
+          {
+            scannedByRole,
+            scannedByCode: staffCode,
+            scannedByLabel: rawScannedByLabel,
+            scannedByName: rawScannedByName,
+            scannedByActor: normalizeOptionalActorText(data.scannedByActor),
+          },
+          staffLabelByCode,
+        );
+        const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
+
+        const sortMs =
+          toMillis(data.createdAt) ||
+          toMillis(data.addedAt) ||
+          toMillis(data.uploadedAt) ||
+          toMillis(data.scannedAt) ||
+          toMillis(data.updatedAt);
+
+        const creditNoteAmount = Math.max(
+          0,
+          Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0) || 0,
+        );
+        const safeNetTotalForCredit = Number.isFinite(totalNum) ? totalNum : 0;
+        const creditDocType = String(data.documentType || data.type || '').trim().toLowerCase();
+        const isCreditNote =
+          creditDocType === 'credit_note' ||
+          (creditNoteAmount > 0 && safeNetTotalForCredit <= 0);
+        const hasCreditNote = Boolean(
+          data.hasCreditNote || creditNoteAmount > 0 || isCreditNote,
+        );
+
+        invoicesWithOrder.push({
+          sortMs,
+          record: {
+            id: docId,
+            supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
+            supplierId: data.supplierId ? String(data.supplierId).trim() : null,
+            ...(data.accountNumber
+              ? { accountNumber: String(data.accountNumber).trim() }
+              : {}),
+            invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
+            date: formatDocDate(data.invoiceDate || data.createdAt),
+            dueDate: formatDocDate(data.dueDate),
+            status: parseInvoiceStatus(data),
+            subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+            originalTotal: Number.isFinite(Number(data.originalTotal))
+              ? Number(data.originalTotal)
+              : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
+            total: Number.isFinite(totalNum) ? totalNum : 0,
+            taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+            ...(data.taxLabel ? { taxLabel: String(data.taxLabel).trim() } : {}),
+            ...(Number.isFinite(Number(data.taxRate)) && Number(data.taxRate) > 0
+              ? { taxRate: Number(data.taxRate) }
+              : {}),
+            invoiceTaxMode:
+              normalizeInvoiceTaxMode(data.invoiceTaxMode) ||
+              resolveInvoiceTaxMode({
+                items,
+                subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+                taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+                total: Number.isFinite(totalNum) ? totalNum : 0,
+              }),
+            currency: String(data.currency || settings.currency || 'JMD'),
+            ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
+            imageUrl: directUrl,
+            ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
+            storagePath,
+            ...(data.hasLocalPhoto !== undefined
+              ? { hasLocalPhoto: Boolean(data.hasLocalPhoto) }
+              : {}),
+            ...(data.imageSynced !== undefined
+              ? { imageSynced: Boolean(data.imageSynced) }
+              : {}),
+            ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
+            ...(data.duplicatedFromInvoiceId
+              ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }
+              : {}),
+            creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
+            scannedByActor,
+            ...(staffCode ? { scannedByCode: staffCode } : {}),
+            ...(rawScannedByLabel ? { scannedByLabel: rawScannedByLabel } : {}),
+            ...(rawScannedByName ? { scannedByName: rawScannedByName } : {}),
+            scannedByRole,
+            scannedDate: scannedDate !== '—' ? scannedDate : '',
+            createdAtMs: sortMs,
+            postedToQuickBooks: Boolean(data.postedToQuickBooks),
+            paymentConfirmationNumber: normalizePaymentRef(
+              data.paymentConfirmationNumber ?? data.paymentRef,
+            ),
+            isDuplicate: Boolean(data.isDuplicate),
+            clientId: data.clientId ? String(data.clientId).trim() : null,
+            isDeleted: Boolean(data.isDeleted ?? data.deleted),
+            deletedAt: data.deletedAt ? String(data.deletedAt) : null,
+            creditNoteAmount,
+            creditAmount: creditNoteAmount,
+            isCreditNote,
+            hasCreditNote,
+            markupPercent:
+              data.markupPercent !== undefined &&
+                data.markupPercent !== null &&
+                Number.isFinite(Number(data.markupPercent))
+                ? Math.max(0, Number(data.markupPercent))
+                : null,
+            priceHikeDismissed: Boolean(data.priceHikeDismissed),
+            priceCheckDismissed: Boolean(data.priceCheckDismissed),
+            duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
+            ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
+              ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
+              : {}),
+            dismissedAlertKeys: extractDismissedAlertKeys(data),
+            mergedFromSupplierId: data.mergedFromSupplierId
+              ? String(data.mergedFromSupplierId).trim()
+              : null,
+            mergedFromSupplierName: data.mergedFromSupplierName
+              ? String(data.mergedFromSupplierName).trim()
+              : null,
+            mergedFromSupplierKey: data.mergedFromSupplierKey
+              ? String(data.mergedFromSupplierKey).trim()
+              : null,
+            items,
+          },
+        });
+      });
+
+      const suppliers: SupplierProfileRecord[] = [];
+      const deletedSuppliersSet = new Set<string>();
+      const deletedSupplierMeta: Record<string, DeletedSupplierMeta> = {};
+      const addDeletedSupplierKeys = (raw: unknown) => {
+        if (!Array.isArray(raw)) return;
+        for (const entry of raw) {
+          const k = normalizeSupplierLookupKey(String(entry || ''));
+          if (k) deletedSuppliersSet.add(k);
+        }
+      };
+      addDeletedSupplierKeys(settingsData.deletedSuppliers);
+      addDeletedSupplierKeys(settingsData.hiddenSuppliers);
+      let pausedRestockItems: Record<string, number> = {};
+      let dismissedPriceHikes: Record<string, number> = {};
+      try {
+        const localDeletedRaw = localStorage.getItem('bim_deleted_suppliers_v1');
+        if (localDeletedRaw) {
+          addDeletedSupplierKeys(JSON.parse(localDeletedRaw));
+        }
+        const localRaw = localStorage.getItem('bim_paused_restock_items_v1');
+        if (localRaw) {
+          const parsed = JSON.parse(localRaw);
+          if (parsed && typeof parsed === 'object') {
+            pausedRestockItems = parsed as Record<string, number>;
+          }
+        }
+        const localHikesRaw = localStorage.getItem('bim_dismissed_price_hikes_v1');
+        if (localHikesRaw) {
+          const parsedHikes = JSON.parse(localHikesRaw);
+          if (parsedHikes && typeof parsedHikes === 'object') {
+            dismissedPriceHikes = parsedHikes as Record<string, number>;
+          }
+        }
+      } catch {
+        // Ignore localStorage read errors
+      }
+
+      suppliersSnap?.forEach((d) => {
+        const data = (d.data() || {}) as Record<string, unknown>;
+        if (d.id === 'paused_restock') {
+          const cloudMap = data.items;
+          if (cloudMap && typeof cloudMap === 'object') {
+            pausedRestockItems = cloudMap as Record<string, number>;
             try {
               localStorage.setItem(
                 'bim_paused_restock_items_v1',
-                JSON.stringify(nextPaused),
+                JSON.stringify(pausedRestockItems),
               );
             } catch {
-              // ignore
-            }
-            cleanupPromises.push(
-              setDoc(
-                doc(db, 'users', safeUid, 'suppliers', 'paused_restock'),
-                { items: nextPaused, updatedAt: serverTimestamp() },
-                { merge: true },
-              ),
-            );
-          }
-        }
-        return;
-      }
-      const data = d.data() || {};
-      const supNameKey = normalizeSupplierLookupKey(String(data.name || ''));
-      if (!supNameKey || supNameKey === cleanKey) return;
-      const rawSkuAliases = data.skuAliases;
-      if (rawSkuAliases && typeof rawSkuAliases === 'object') {
-        const activeSkus = activeSkusBySupKey.get(supNameKey);
-        if (activeSkus && activeSkus.size > 0) {
-          const nextSkuAliases: Record<string, string> = {};
-          let aliasChanged = false;
-          for (const [srcSku, tgtSku] of Object.entries(
-            rawSkuAliases as Record<string, string>,
-          )) {
-            const srcClean = String(srcSku).toLowerCase().replace(/[^a-z0-9]/g, '');
-            if (
-              activeSkus.has(srcClean) ||
-              activeSkus.has(String(srcSku).toLowerCase())
-            ) {
-              nextSkuAliases[srcSku] = tgtSku;
-            } else {
-              aliasChanged = true;
+              // Ignore storage errors
             }
           }
-          if (aliasChanged) {
-            cleanupPromises.push(
-              setDoc(
-                doc(db, 'users', safeUid, 'suppliers', d.id),
-                { skuAliases: nextSkuAliases, updatedAt: serverTimestamp() },
-                { merge: true },
-              ),
-            );
+          return;
+        }
+        if (d.id === '__dismissed_price_hikes__') {
+          const cloudHikes = data.items;
+          if (cloudHikes && typeof cloudHikes === 'object') {
+            dismissedPriceHikes = cloudHikes as Record<string, number>;
+            try {
+              localStorage.setItem(
+                'bim_dismissed_price_hikes_v1',
+                JSON.stringify(dismissedPriceHikes),
+              );
+            } catch {
+              // Ignore storage errors
+            }
           }
+          return;
+        }
+        if (d.id === '__deleted_suppliers__') {
+          addDeletedSupplierKeys(data.keys);
+          addDeletedSupplierKeys(data.deletedSuppliers);
+          addDeletedSupplierKeys(data.hiddenSuppliers);
+          if (data.supplierMeta && typeof data.supplierMeta === 'object') {
+            for (const [rawKey, rawMeta] of Object.entries(
+              data.supplierMeta as Record<string, unknown>,
+            )) {
+              const cleanMetaKey = normalizeSupplierLookupKey(rawKey);
+              if (!cleanMetaKey || !rawMeta || typeof rawMeta !== 'object') continue;
+              const m = rawMeta as Record<string, unknown>;
+              const metaName = String(m.name || '').trim();
+              if (!metaName) continue;
+              deletedSupplierMeta[cleanMetaKey] = {
+                name: metaName,
+                originalId: String(m.originalId || '').trim() || undefined,
+                accountNumber: String(m.accountNumber || m.accountCode || '').trim() || undefined,
+                creditTerms: String(m.creditTerms || '').trim() || undefined,
+                category: String(m.category || '').trim() || undefined,
+              };
+            }
+          }
+          return;
+        }
+        const name = String(data.name || '').trim();
+        if (!name) return;
+        const rawAcctNum = String(data.accountNumber || '').trim();
+        const rawAcctCode = String(data.accountCode || data.code || '').trim();
+        const resolvedAcct =
+          rawAcctNum ||
+          (rawAcctCode && rawAcctCode.toUpperCase() !== 'AUTO' ? rawAcctCode : '');
+        const rawUpdated = data.updatedAt as
+          | { toMillis?: () => number; seconds?: number }
+          | number
+          | string
+          | undefined;
+        const updatedMs =
+          rawUpdated && typeof (rawUpdated as { toMillis?: () => number }).toMillis === 'function'
+            ? (rawUpdated as { toMillis: () => number }).toMillis()
+            : rawUpdated && typeof (rawUpdated as { seconds?: number }).seconds === 'number'
+              ? (rawUpdated as { seconds: number }).seconds * 1000
+              : Number(new Date((rawUpdated as string | number) || 0).getTime()) || 0;
+        suppliers.push({
+          id: d.id,
+          name,
+          category: String(data.category || ''),
+          phone: String(data.phone || ''),
+          whatsapp: String(data.whatsapp || ''),
+          accountCode: resolvedAcct,
+          ...(resolvedAcct ? { accountNumber: resolvedAcct } : {}),
+          creditTerms: String(data.creditTerms || ''),
+          notes: String(data.notes || ''),
+          logoUrl: String(data.logoUrl || data.avatarUrl || ''),
+          colorCode: String(data.colorCode || data.logoColor || ''),
+          aliases: Array.isArray(data.aliases)
+            ? Array.from(
+              new Set(
+                data.aliases
+                  .map((a) => normalizeSupplierLookupKey(String(a || '')))
+                  .filter(Boolean),
+              ),
+            )
+            : [],
+          skuAliases:
+            data.skuAliases && typeof data.skuAliases === 'object'
+              ? (data.skuAliases as Record<string, string>)
+              : {},
+          _updatedMs: updatedMs,
+        } as SupplierProfileRecord & { _updatedMs: number });
+      });
+
+      invoicesWithOrder.sort((a, b) => b.sortMs - a.sortMs);
+      const invoices: InvoiceRecord[] = invoicesWithOrder.map((entry) => entry.record);
+      const totalLineItems = invoices.reduce((sum, inv) => sum + inv.items.length, 0);
+
+      console.info('[Perf] fetchStoreDashboardData:firestore', {
+        totalMs: Number((performance.now() - tStart).toFixed(2)),
+        initialQueriesMs: tInitialMs,
+        staffExtraQueriesMs: tExtraMs,
+        invoiceCount: invoices.length,
+        lineItemCount: totalLineItems,
+        supplierCount: suppliers.length,
+      });
+
+      console.log('[BIM Portal] fetchStoreDashboardData:', {
+        uid,
+        queryCounts: {
+          uid: uidReceiptsSnap?.size ?? null,
+          adminUid: adminUidReceiptsSnap?.size ?? null,
+          ownerUid: ownerUidReceiptsSnap?.size ?? null,
+          extraQueries: extraSnaps.map((s) => s?.size ?? null),
+        },
+        totalFetchedBeforeFilter: mergedDocsById.size,
+        droppedByOwnershipCount: droppedByOwnership.length,
+        droppedByOwnership,
+        totalAfterFilter: invoices.length,
+      });
+
+      const filteredSuppliersMap = new Map<
+        string,
+        SupplierProfileRecord & { _updatedMs?: number }
+      >();
+      for (const rawSup of suppliers) {
+        const sup = rawSup as SupplierProfileRecord & { _updatedMs?: number };
+        const key = normalizeSupplierLookupKey(sup.name);
+        if (!key || deletedSuppliersSet.has(key)) continue;
+        const existing = filteredSuppliersMap.get(key);
+        if (!existing) {
+          filteredSuppliersMap.set(key, sup);
+        } else {
+          const preferNew =
+            (sup._updatedMs || 0) > (existing._updatedMs || 0) ||
+            (existing.id.startsWith('sup-auto-') && !sup.id.startsWith('sup-auto-'));
+          const primary = preferNew ? sup : existing;
+          const secondary = preferNew ? existing : sup;
+          const resolvedAccount =
+            primary.accountNumber ||
+            primary.accountCode ||
+            secondary.accountNumber ||
+            secondary.accountCode ||
+            '';
+          filteredSuppliersMap.set(key, {
+            ...secondary,
+            ...primary,
+            creditTerms: primary.creditTerms || secondary.creditTerms || '',
+            phone: primary.phone || secondary.phone || '',
+            whatsapp: primary.whatsapp || secondary.whatsapp || '',
+            category: primary.category || secondary.category || '',
+            accountCode: resolvedAccount,
+            ...(resolvedAccount ? { accountNumber: resolvedAccount } : {}),
+            notes: primary.notes || secondary.notes || '',
+            logoUrl: primary.logoUrl || secondary.logoUrl || '',
+            colorCode: primary.colorCode || secondary.colorCode || '',
+            aliases: Array.from(
+              new Set([...(secondary.aliases || []), ...(primary.aliases || [])]),
+            ),
+          });
         }
       }
-    });
-    if (cleanupPromises.length > 0) {
-      await Promise.allSettled(cleanupPromises);
-    }
-  } catch {
-    // Non-fatal cleanup
-  }
-
-  return {
-    cleanKey,
-    revertedReceiptIds: revertedReceiptUpdates.map((u) => u.id),
-    revertedReceiptUpdates,
-    restoredSupplier,
-  };
-}
-
-export async function mergeSupplierProfiles({
-  uid,
-  sourceSupplier,
-  targetSupplier,
-  receipts,
-}: {
-  uid: string;
-  sourceSupplier: SupplierProfileRecord;
-  targetSupplier: SupplierProfileRecord;
-  receipts: InvoiceRecord[];
-}): Promise<{
-  targetSupplier: SupplierProfileRecord;
-  updatedReceiptIds: string[];
-  deletedKey: string;
-}> {
-  const safeUid = String(uid || '').trim();
-  if (!safeUid) {
-    throw new Error('Missing user ID.');
-  }
-  const sourceKey = normalizeSupplierLookupKey(sourceSupplier.name);
-  const targetName = targetSupplier.name.trim();
-  const targetKey = normalizeSupplierLookupKey(targetName);
-  if (!targetName || !targetKey) {
-    throw new Error('Target supplier name is required.');
-  }
-
-  const targetId =
-    targetSupplier.id && !String(targetSupplier.id).startsWith('sup-auto-')
-      ? targetSupplier.id
-      : `sup-${Date.now()}`;
-
-  const aliasKeys = Array.from(
-    new Set(
-      [
-        sourceKey,
-        ...(Array.isArray(sourceSupplier.aliases)
-          ? sourceSupplier.aliases.map((a) => normalizeSupplierLookupKey(a))
-          : []),
-        ...(Array.isArray(targetSupplier.aliases)
-          ? targetSupplier.aliases.map((a) => normalizeSupplierLookupKey(a))
-          : []),
-      ].filter((k) => k && k !== targetKey),
-    ),
-  );
-
-  const filterSafeSkuAliases = (
-    srcAliases: Record<string, string> | undefined,
-    tgtAliases: Record<string, string> | undefined,
-  ): Record<string, string> | undefined => {
-    const skuNameMap = new Map<string, string>();
-    for (const r of receipts) {
-      for (const it of Array.isArray(r.items) ? r.items : []) {
-        const rawCode = String(it.sku || it.itemCode || '').trim();
-        const cleanCode = rawCode.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const itemName = String(it.nameEn || it.nameZh || '').trim();
-        if (cleanCode && itemName && !skuNameMap.has(cleanCode)) {
-          skuNameMap.set(cleanCode, itemName);
-        }
-      }
-    }
-    const coreScore = (nameA: string, nameB: string): number => {
-      const packA = extractPackSizeToken(nameA);
-      const packB = extractPackSizeToken(nameB);
-      if (packA && packB && packA !== packB) return 0;
-      const stripPack = (toks: string[]) =>
-        toks.filter(
-          (t) =>
-            !/^\d+[X×]\d+/.test(t) &&
-            !/^\d+(?:\.\d+)?(?:ML|L|G|KG|OZ|LB|PK|CT|PCS)$/.test(t),
+      const mergedSuppliers = Array.from(filteredSuppliersMap.values()).map(
+        ({ _updatedMs: _ignored, ...rest }) => rest,
+      );
+      const deletedSuppliers = Array.from(deletedSuppliersSet);
+      try {
+        localStorage.setItem(
+          'bim_deleted_suppliers_v1',
+          JSON.stringify(deletedSuppliers),
         );
-      const coreA = stripPack(tokenizeProductName(nameA));
-      const coreB = stripPack(tokenizeProductName(nameB));
-      if (coreA.length === 0 || coreB.length === 0) return 0;
-      const setB = new Set(coreB);
-      let overlap = 0;
-      for (const t of coreA) {
-        if (setB.has(t)) overlap += 1;
+      } catch {
+        // Ignore storage errors
       }
-      return (2 * overlap) / (coreA.length + coreB.length);
-    };
 
-    const merged: Record<string, string> = { ...(tgtAliases || {}) };
-    if (srcAliases && typeof srcAliases === 'object') {
-      for (const [srcSku, tgtSku] of Object.entries(srcAliases)) {
-        const srcClean = String(srcSku).toLowerCase().replace(/[^a-z0-9]/g, '');
-        const tgtClean = String(tgtSku).toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (!srcClean || !tgtClean) continue;
-        const srcName = skuNameMap.get(srcClean) || srcSku;
-        const tgtName = skuNameMap.get(tgtClean) || tgtSku;
-        if (coreScore(srcName, tgtName) >= 0.75) {
-          merged[srcSku] = tgtSku;
+      return {
+        tier,
+        subscription: extractStoreSubscription(userData),
+        scanCount,
+        scanLimit: limits.scanLimit,
+        maxTotalDevices: limits.maxTotalDevices,
+        maxStaffCodes: limits.maxStaffCodes,
+        settings,
+        staffCodes: normalizeStaffCodesForTier(staffCodes, limits.maxStaffCodes),
+        invoices,
+        suppliers: mergedSuppliers,
+        deletedSuppliers,
+        deletedSupplierMeta,
+        pausedRestockItems,
+        dismissedPriceHikes,
+      };
+    }
+
+    function sanitizeTimestampMap(raw: unknown): Record<string, number> {
+      const clean: Record<string, number> = {};
+      if (!raw || typeof raw !== 'object') return clean;
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        const cleanKey = String(k || '').trim();
+        if (!cleanKey || (cleanKey.startsWith('__') && cleanKey.endsWith('__'))) {
+          continue;
+        }
+        const num = Number(v);
+        if (Number.isFinite(num) && num > 0) {
+          clean[cleanKey] = num;
         }
       }
+      return clean;
     }
-    return Object.keys(merged).length > 0 ? merged : undefined;
-  };
 
-  const mergedSkuAliases = filterSafeSkuAliases(
-    sourceSupplier.skuAliases,
-    targetSupplier.skuAliases,
-  );
-
-  await setDoc(
-    doc(db, 'users', safeUid, 'suppliers', targetId),
-    {
-      id: targetId,
-      name: targetName,
-      category: String(targetSupplier.category || '').trim(),
-      phone: String(targetSupplier.phone || '').trim(),
-      whatsapp: String(targetSupplier.whatsapp || '').trim(),
-      accountCode: String(targetSupplier.accountCode || '').trim(),
-      accountNumber: String(targetSupplier.accountCode || '').trim(),
-      creditTerms: String(targetSupplier.creditTerms || '').trim(),
-      notes: String(targetSupplier.notes || '').trim(),
-      logoUrl: String(targetSupplier.logoUrl || '').trim(),
-      colorCode: String(targetSupplier.colorCode || '').trim(),
-      ...(aliasKeys.length > 0 ? { aliases: arrayUnion(...aliasKeys) } : {}),
-      ...(mergedSkuAliases ? { skuAliases: mergedSkuAliases } : {}),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  );
-
-  const sourceNameClean = sourceSupplier.name.trim();
-  const matchedSnapshotsByPath = new Map<string, MigratedReceiptSnapshot>();
-  const topLevelIds = new Set<string>();
-  const userLevelIds = new Set<string>();
-
-  const matchesSourceReceipt = (
-    rawSupplierId: string,
-    rawSupplierName: string,
-  ): boolean => {
-    if (
-      sourceSupplier.id &&
-      !String(sourceSupplier.id).startsWith('sup-auto-') &&
-      rawSupplierId === sourceSupplier.id
-    ) {
-      return true;
+    export async function saveDismissedPriceHikes(
+      uid: string,
+      dismissedMap: Record<string, number>,
+    ): Promise<void> {
+      const safeUid = String(uid || auth.currentUser?.uid || '')
+        .trim()
+        .replace(/\//g, '_');
+      if (!safeUid) return;
+      const cleanMap = sanitizeTimestampMap(dismissedMap);
+      try {
+        localStorage.setItem('bim_dismissed_price_hikes_v1', JSON.stringify(cleanMap));
+      } catch {
+        // Ignore localStorage write errors
+      }
+      await setDoc(doc(db, 'users', safeUid, 'suppliers', '__dismissed_price_hikes__'), {
+        uid: safeUid,
+        ownerUid: safeUid,
+        storeId: safeUid,
+        items: cleanMap,
+        updatedAt: serverTimestamp(),
+        updatedBy: auth.currentUser?.uid || safeUid,
+      }).catch(() => { });
     }
-    return Boolean(
-      sourceKey && normalizeSupplierLookupKey(rawSupplierName) === sourceKey,
-    );
-  };
 
-  receipts.forEach((inv) => {
-    if (matchesSourceReceipt(String(inv.supplierId || '').trim(), inv.supplier)) {
-      topLevelIds.add(inv.id);
-      matchedSnapshotsByPath.set(`receipts/${inv.id}`, {
-        id: inv.id,
-        path: `receipts/${inv.id}`,
-        supplier: inv.supplier || sourceNameClean,
-        supplierId: inv.supplierId || '',
+    export interface RestockSyncErrorDetails {
+      code: string;
+      message: string;
+      docPath: string;
+      itemKey: string;
+      projectId: string | null;
+      authUid: string | null;
+      itemKeys: string[];
+    }
+
+    export class RestockSyncError extends Error {
+      code: string;
+      docPath: string;
+      itemKey: string;
+      projectId: string | null;
+      authUid: string | null;
+      itemKeys: string[];
+
+      constructor(details: RestockSyncErrorDetails) {
+        super(details.message);
+        this.name = 'RestockSyncError';
+        this.code = details.code;
+        this.docPath = details.docPath;
+        this.itemKey = details.itemKey;
+        this.projectId = details.projectId;
+        this.authUid = details.authUid;
+        this.itemKeys = details.itemKeys;
+      }
+    }
+
+    export async function savePausedRestockItems(
+      uid: string,
+      pausedItems: Record<string, number>,
+      itemKey?: string,
+    ): Promise<void> {
+      const safeUid = String(uid || auth.currentUser?.uid || '')
+        .trim()
+        .replace(/\//g, '_');
+      const cleanItems = sanitizeTimestampMap(pausedItems);
+      const resolvedItemKey = itemKey || Object.keys(cleanItems)[0] || '(none)';
+      const docPath = `users/${safeUid || '<missing-uid>'}/suppliers/paused_restock`;
+      const projectId = db.app?.options?.projectId || null;
+      const authUid = auth.currentUser?.uid || null;
+
+      if (!safeUid) {
+        const details: RestockSyncErrorDetails = {
+          code: 'auth/missing-uid',
+          message: 'Missing authenticated user UID for restocking sync.',
+          docPath,
+          itemKey: resolvedItemKey,
+          projectId,
+          authUid,
+          itemKeys: Object.keys(cleanItems),
+        };
+        console.error('[BIM Portal] Failed to sync restocking status:', details);
+        throw new RestockSyncError(details);
+      }
+      try {
+        localStorage.setItem('bim_paused_restock_items_v1', JSON.stringify(cleanItems));
+      } catch {
+        // Ignore localStorage write errors
+      }
+      const payload = {
+        uid: safeUid,
+        ownerUid: safeUid,
+        storeId: safeUid,
+        items: cleanItems,
+        updatedAt: serverTimestamp(),
+        updatedBy: auth.currentUser?.uid || safeUid,
+      };
+      try {
+        await setDoc(
+          doc(db, 'users', safeUid, 'suppliers', 'paused_restock'),
+          payload,
+        );
+        console.log('[BIM Portal] Restocking status synced to Firestore:', {
+          docPath,
+          projectId,
+          authUid,
+          itemKey: resolvedItemKey,
+          itemKeys: Object.keys(cleanItems),
+          status: 'success',
+        });
+      } catch (err: unknown) {
+        const firebaseErr = err as { code?: string; message?: string };
+        const details: RestockSyncErrorDetails = {
+          code: firebaseErr?.code || 'unknown',
+          message: firebaseErr?.message || String(err),
+          docPath,
+          itemKey: resolvedItemKey,
+          projectId,
+          authUid,
+          itemKeys: Object.keys(cleanItems),
+        };
+        console.error('[BIM Portal] Failed to sync restocking status:', {
+          ...details,
+          payloadKeys: Object.keys(payload),
+        });
+        throw new RestockSyncError(details);
+      }
+    }
+
+    function parseSubscriptionIsoDate(raw: unknown): string | null {
+      if (!raw) return null;
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed) return null;
+        const ms = Date.parse(trimmed);
+        return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+      }
+      if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+        return new Date(raw).toISOString();
+      }
+      if (typeof raw === 'object' && raw !== null) {
+        const maybeTs = raw as { toDate?: () => Date; seconds?: number };
+        if (typeof maybeTs.toDate === 'function') {
+          const d = maybeTs.toDate();
+          return d instanceof Date && Number.isFinite(d.getTime())
+            ? d.toISOString()
+            : null;
+        }
+        if (typeof maybeTs.seconds === 'number' && Number.isFinite(maybeTs.seconds)) {
+          return new Date(maybeTs.seconds * 1000).toISOString();
+        }
+      }
+      return null;
+    }
+
+    export function extractStoreSubscription(
+      userData: Record<string, unknown> | null | undefined,
+    ): StoreSubscription {
+      const root = userData && typeof userData === 'object' ? userData : {};
+      const sub =
+        root.subscription && typeof root.subscription === 'object'
+          ? (root.subscription as Record<string, unknown>)
+          : {};
+
+      const planTier = normalizeTier(
+        sub.tier ||
+        root.tier ||
+        root.plan ||
+        root.subscriptionTier ||
+        root.planTier,
+      );
+      const unifiedTier: SubscriptionTier =
+        planTier === 'pro' ? 'shop_pro' : planTier;
+
+      const status = String(
+        sub.status ||
+        root.subscriptionStatus ||
+        (unifiedTier === 'starter' ? 'free' : 'active'),
+      )
+        .trim()
+        .toLowerCase();
+
+      const rawProvider = String(
+        sub.billingProvider || root.billingProvider || '',
+      )
+        .trim()
+        .toLowerCase();
+      let billingProvider: BillingProvider = null;
+      if (rawProvider === 'paddle' || rawProvider === 'apple' || rawProvider === 'google') {
+        billingProvider = rawProvider;
+      } else if (
+        String(root.paddleCustomerId || '').trim() ||
+        String(root.paddleSubscriptionId || '').trim() ||
+        String(root.lastPaddleEventId || '').trim()
+      ) {
+        billingProvider = 'paddle';
+      }
+
+      const rawInterval = String(
+        sub.billingInterval || root.billingInterval || '',
+      )
+        .trim()
+        .toLowerCase();
+      let billingInterval: SubscriptionInterval = null;
+      if (rawInterval === 'year' || rawInterval === 'yearly' || rawInterval === 'annual') {
+        billingInterval = 'year';
+      } else if (rawInterval === 'month' || rawInterval === 'monthly') {
+        billingInterval = 'month';
+      } else if (unifiedTier !== 'starter') {
+        billingInterval = 'month';
+      }
+
+      const rawAmount = sub.planAmount ?? root.planAmount;
+      const planAmount =
+        typeof rawAmount === 'number' && Number.isFinite(rawAmount)
+          ? rawAmount
+          : null;
+
+      const currency = String(
+        sub.currency || root.billingCurrency || 'USD',
+      )
+        .trim()
+        .toUpperCase() || 'USD';
+
+      const nextBillingDate = parseSubscriptionIsoDate(
+        sub.nextBillingDate ||
+        root.nextBillingDate ||
+        root.currentPeriodEnd ||
+        root.renewsAt,
+      );
+
+      const cancelAtPeriodEnd = Boolean(
+        sub.cancelAtPeriodEnd ??
+        root.cancelAtPeriodEnd ??
+        (status === 'canceled' || status === 'cancelled'),
+      );
+
+      const providerCustomerId =
+        String(
+          sub.providerCustomerId ||
+          root.providerCustomerId ||
+          root.paddleCustomerId ||
+          '',
+        ).trim() || null;
+
+      const providerSubscriptionId =
+        String(
+          sub.providerSubscriptionId ||
+          root.providerSubscriptionId ||
+          root.paddleSubscriptionId ||
+          '',
+        ).trim() || null;
+
+      return {
+        tier: unifiedTier,
+        status,
+        billingProvider,
+        planAmount,
+        currency,
+        billingInterval,
+        nextBillingDate,
+        cancelAtPeriodEnd,
+        providerCustomerId,
+        providerSubscriptionId,
+      };
+    }
+
+    export interface UserBillingProfile {
+      tier: PlanTier;
+      limits: { scanLimit: number; maxTotalDevices: number; maxStaffCodes: number };
+      subscriptionStatus: string;
+      hasPaddleCustomer: boolean;
+      subscription: StoreSubscription;
+    }
+
+    export function subscribeToUserBillingProfile(
+      uid: string,
+      onUpdate: (profile: UserBillingProfile) => void,
+    ): () => void {
+      const safeUid = String(uid || auth.currentUser?.uid || '').trim();
+      if (!safeUid || isSigningOut) return () => { };
+      let disposed = false;
+      const unsub = onSnapshot(
+        doc(db, 'users', safeUid),
+        (snap) => {
+          if (disposed || isSigningOut) return;
+          if (!snap.exists()) {
+            onUpdate({
+              tier: 'starter',
+              limits: TIER_LIMITS.starter,
+              subscriptionStatus: '',
+              hasPaddleCustomer: false,
+              subscription: extractStoreSubscription(null),
+            });
+            return;
+          }
+          const userData = snap.data() || {};
+          const subscription = extractStoreSubscription(userData);
+          const tier = normalizeTier(
+            subscription.tier ||
+            userData.tier ||
+            userData.plan ||
+            userData.subscriptionTier ||
+            userData.planTier,
+          );
+          onUpdate({
+            tier,
+            limits: TIER_LIMITS[tier],
+            subscriptionStatus: subscription.status,
+            hasPaddleCustomer: Boolean(subscription.providerCustomerId),
+            subscription,
+          });
+        },
+        (err) => {
+          if (disposed || isSigningOut || err?.code === 'permission-denied') return;
+        },
+      );
+      return registerListener(() => {
+        disposed = true;
+        unsub();
       });
     }
-  });
 
-  try {
-    const [uidSnap, userIdSnap, ownerSnap, supIdSnap] = await Promise.all([
-      getDocs(
-        query(collection(db, 'receipts'), where('uid', '==', safeUid)),
-      ).catch(() => null),
-      getDocs(
-        query(collection(db, 'receipts'), where('userId', '==', safeUid)),
-      ).catch(() => null),
-      getDocs(
-        query(collection(db, 'receipts'), where('ownerUid', '==', safeUid)),
-      ).catch(() => null),
-      sourceSupplier.id && !String(sourceSupplier.id).startsWith('sup-auto-')
-        ? getDocs(
-            query(
-              collection(db, 'receipts'),
-              where('supplierId', '==', sourceSupplier.id),
-            ),
-          ).catch(() => null)
-        : Promise.resolve(null),
-    ]);
-    for (const snap of [uidSnap, userIdSnap, ownerSnap, supIdSnap]) {
-      if (!snap) continue;
-      snap.docs.forEach((d) => {
-        const raw = (d.data() || {}) as Record<string, unknown>;
-        const rawSupId = String(raw.supplierId || '').trim();
-        const rawSupName = String(
-          raw.companyName || raw.supplier || raw.supplierName || '',
-        ).trim();
-        if (matchesSourceReceipt(rawSupId, rawSupName)) {
-          topLevelIds.add(d.id);
-          matchedSnapshotsByPath.set(`receipts/${d.id}`, {
-            id: d.id,
-            path: `receipts/${d.id}`,
-            supplier: rawSupName || sourceNameClean,
-            supplierId: rawSupId,
+    export function subscribeToUserPlanTier(
+      uid: string,
+      onTierChange: (
+        tier: PlanTier,
+        limits: { scanLimit: number; maxTotalDevices: number; maxStaffCodes: number },
+        subscription: StoreSubscription,
+      ) => void,
+    ): () => void {
+      const safeUid = String(uid || auth.currentUser?.uid || '').trim();
+      if (!safeUid || isSigningOut) return () => { };
+      let disposed = false;
+      const unsub = onSnapshot(
+        doc(db, 'users', safeUid),
+        (snap) => {
+          if (disposed || isSigningOut || !snap.exists()) return;
+          const userData = snap.data() || {};
+          const subscription = extractStoreSubscription(userData);
+          const tier = normalizeTier(
+            subscription.tier ||
+            userData.tier ||
+            userData.plan ||
+            userData.subscriptionTier ||
+            userData.planTier,
+          );
+          onTierChange(tier, TIER_LIMITS[tier], subscription);
+        },
+        (err) => {
+          if (disposed || isSigningOut || err?.code === 'permission-denied') return;
+        },
+      );
+      const trackedUnsub = registerListener(() => {
+        disposed = true;
+        unsub();
+      });
+      return trackedUnsub;
+    }
+
+    export function subscribeToPausedRestockItems(
+      uid: string,
+      onUpdate: (items: Record<string, number>) => void,
+    ): () => void {
+      const safeUid = String(uid || auth.currentUser?.uid || '').trim();
+      if (!safeUid || isSigningOut) return () => { };
+      let disposed = false;
+      const unsub = onSnapshot(
+        doc(db, 'users', safeUid, 'suppliers', 'paused_restock'),
+        (snap) => {
+          if (disposed || isSigningOut || !snap.exists()) return;
+          const cloudItems = snap.data()?.items;
+          if (cloudItems && typeof cloudItems === 'object') {
+            const cleanMap = cloudItems as Record<string, number>;
+            try {
+              localStorage.setItem('bim_paused_restock_items_v1', JSON.stringify(cleanMap));
+            } catch {
+              // Ignore storage errors
+            }
+            onUpdate(cleanMap);
+          }
+        },
+        (err) => {
+          if (disposed || isSigningOut || err?.code === 'permission-denied') return;
+        },
+      );
+      const trackedUnsub = registerListener(() => {
+        disposed = true;
+        unsub();
+      });
+      return trackedUnsub;
+    }
+
+    export async function updateStaffCodeLabel(
+      uid: string,
+      codeId: string,
+      label: string,
+    ): Promise<void> {
+      const safeUid = String(uid || '').trim();
+      const safeCodeId = String(codeId || '').trim();
+      if (!safeUid || !safeCodeId) return;
+      await setDoc(
+        doc(db, 'users', safeUid, 'staffCodes', safeCodeId),
+        {
+          label: String(label || '').trim(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
+
+    export function subscribeToStaffCodes(
+      uid: string,
+      onUpdate: (codes: StaffCodeRecord[]) => void,
+    ): () => void {
+      const safeUid = String(uid || auth.currentUser?.uid || '').trim();
+      if (!safeUid || isSigningOut) return () => { };
+      let disposed = false;
+      const unsub = onSnapshot(
+        collection(db, 'users', safeUid, 'staffCodes'),
+        (snap) => {
+          if (disposed || isSigningOut) return;
+          const seen = new Set<string>();
+          const codes: StaffCodeRecord[] = [];
+          snap.forEach((d) => {
+            const data = d.data() || {};
+            const code = String(data.code || d.id || '')
+              .trim()
+              .toUpperCase();
+            if (!code || seen.has(code)) return;
+            seen.add(code);
+            codes.push({
+              id: d.id,
+              code,
+              status:
+                data.status === 'revoked'
+                  ? 'revoked'
+                  : data.status === 'claimed'
+                    ? 'claimed'
+                    : 'active',
+              label: data.label ? String(data.label).trim() : undefined,
+              deviceName: data.deviceName ? String(data.deviceName).trim() : undefined,
+              claimedByDeviceId: data.claimedByDeviceId
+                ? String(data.claimedByDeviceId)
+                : null,
+              claimedByUid: data.claimedByUid ? String(data.claimedByUid) : null,
+            });
+          });
+          onUpdate(codes);
+        },
+        (err) => {
+          if (disposed || isSigningOut || err?.code === 'permission-denied') return;
+        },
+      );
+      const trackedUnsub = registerListener(() => {
+        disposed = true;
+        unsub();
+      });
+      return trackedUnsub;
+    }
+
+    export async function uploadSupplierLogo(
+      uid: string,
+      supplierId: string,
+      fileBlob: Blob,
+    ): Promise<string> {
+      const safeUid = String(uid || auth.currentUser?.uid || '')
+        .trim()
+        .replace(/\//g, '_');
+      const safeSupplierId = String(supplierId || `sup-${Date.now()}`)
+        .trim()
+        .replace(/\//g, '_');
+      if (!safeUid) {
+        throw new Error('Missing authenticated user UID for supplier logo upload.');
+      }
+      const ext = fileBlob.type === 'image/png' ? 'png' : fileBlob.type === 'image/jpeg' ? 'jpg' : 'webp';
+      const storageRef = ref(
+        storage,
+        `users/${safeUid}/suppliers/${safeSupplierId}/logo_${Date.now()}.${ext}`,
+      );
+      await uploadBytes(storageRef, fileBlob, {
+        contentType: fileBlob.type || 'image/webp',
+      });
+      return await getDownloadURL(storageRef);
+    }
+
+    export async function deleteSupplierLogoFile(logoUrl?: string): Promise<void> {
+      const trimmed = String(logoUrl || '').trim();
+      if (!trimmed) return;
+      try {
+        await deleteObject(ref(storage, trimmed));
+      } catch (err: unknown) {
+        const code = (err as { code?: string })?.code;
+        if (code === 'storage/object-not-found') return;
+      }
+    }
+
+    export async function saveSupplierProfile(
+      uid: string,
+      supplier: SupplierProfileRecord,
+    ): Promise<SupplierProfileRecord> {
+      const id = supplier.id || `sup-${Date.now()}`;
+      const clean: SupplierProfileRecord = {
+        id,
+        name: supplier.name.trim(),
+        category: supplier.category.trim(),
+        phone: supplier.phone.trim(),
+        whatsapp: supplier.whatsapp.trim(),
+        accountCode: supplier.accountCode.trim(),
+        creditTerms: supplier.creditTerms.trim(),
+        notes: supplier.notes.trim(),
+        logoUrl: String(supplier.logoUrl || '').trim(),
+        colorCode: String(supplier.colorCode || '').trim(),
+      };
+
+      await setDoc(
+        doc(db, 'users', uid, 'suppliers', id),
+        {
+          ...clean,
+          accountNumber: clean.accountCode,
+          ...(clean.logoUrl ? {} : { avatarUrl: '' }),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+
+      const savedKey = normalizeSupplierLookupKey(clean.name);
+      if (savedKey) {
+        void setDoc(
+          doc(db, 'users', uid, 'suppliers', '__deleted_suppliers__'),
+          {
+            keys: arrayRemove(savedKey),
+            deletedSuppliers: arrayRemove(savedKey),
+            hiddenSuppliers: arrayRemove(savedKey),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        ).catch(() => undefined);
+        void setDoc(
+          doc(db, 'userSettings', uid),
+          {
+            deletedSuppliers: arrayRemove(savedKey),
+            hiddenSuppliers: arrayRemove(savedKey),
+          },
+          { merge: true },
+        ).catch(() => undefined);
+        try {
+          const raw = localStorage.getItem('bim_deleted_suppliers_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              localStorage.setItem(
+                'bim_deleted_suppliers_v1',
+                JSON.stringify(
+                  parsed.filter(
+                    (entry) => normalizeSupplierLookupKey(String(entry || '')) !== savedKey,
+                  ),
+                ),
+              );
+            }
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
+      return {
+        ...clean,
+        ...(clean.accountCode ? { accountNumber: clean.accountCode } : {}),
+      };
+    }
+
+    const pendingDeletedSupplierKeys = new Set<string>();
+    const pendingDeletedSupplierMeta = new Map<string, DeletedSupplierMeta>();
+    const activeDeletedSupplierEmitters = new Set<() => void>();
+
+    export async function saveSupplierSkuAlias(
+      uid: string,
+      supplierId: string,
+      garbledSku: string,
+      canonicalSku: string,
+    ): Promise<void> {
+      const cleanUid = String(uid || '').trim();
+      const cleanSupplierId = String(supplierId || '').trim();
+      const cleanGarbled = String(garbledSku || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+      const cleanCanonical = String(canonicalSku || '').trim();
+      if (!cleanUid || !cleanSupplierId || !cleanGarbled || !cleanCanonical) return;
+      await setDoc(
+        doc(db, 'users', cleanUid, 'suppliers', cleanSupplierId),
+        {
+          skuAliases: {
+            [cleanGarbled]: cleanCanonical,
+          },
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
+
+    export async function deleteSupplierProfile(
+      uid: string,
+      supplierId: string,
+      supplierName?: string,
+      supplierMeta?: {
+        accountNumber?: string;
+        creditTerms?: string;
+        category?: string;
+        migratedReceipts?: MigratedReceiptSnapshot[];
+      },
+    ): Promise<void> {
+      const safeUid = String(uid || '').trim();
+      if (!safeUid) return;
+      const cleanName = String(supplierName || '').trim();
+      const deletedKey = normalizeSupplierLookupKey(cleanName);
+
+      const preservedMeta: DeletedSupplierMeta = {
+        name: cleanName,
+        originalId: supplierId || '',
+        accountNumber: String(supplierMeta?.accountNumber || '').trim(),
+        creditTerms: String(supplierMeta?.creditTerms || '').trim(),
+        category: String(supplierMeta?.category || '').trim(),
+        ...(Array.isArray(supplierMeta?.migratedReceipts) &&
+          supplierMeta.migratedReceipts.length > 0
+          ? { migratedReceipts: supplierMeta.migratedReceipts }
+          : {}),
+      };
+
+      if (deletedKey) {
+        pendingDeletedSupplierKeys.add(deletedKey);
+        if (cleanName) {
+          pendingDeletedSupplierMeta.set(deletedKey, preservedMeta);
+        }
+        try {
+          const raw = localStorage.getItem('bim_deleted_suppliers_v1');
+          const existing = raw ? JSON.parse(raw) : [];
+          const next = Array.isArray(existing)
+            ? Array.from(
+              new Set([
+                ...existing
+                  .map((entry) => normalizeSupplierLookupKey(String(entry || '')))
+                  .filter(Boolean),
+                deletedKey,
+              ]),
+            )
+            : [deletedKey];
+          localStorage.setItem('bim_deleted_suppliers_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage errors
+        }
+        activeDeletedSupplierEmitters.forEach((emit) => emit());
+      }
+
+      try {
+        if (supplierId && !String(supplierId).startsWith('sup-auto-')) {
+          try {
+            await deleteDoc(doc(db, 'users', safeUid, 'suppliers', supplierId));
+          } catch {
+            // Ignore if supplier doc does not exist
+          }
+        }
+        if (!deletedKey) return;
+
+        try {
+          const snap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
+          const matchingDeletes: Array<Promise<void>> = [];
+          snap.forEach((d) => {
+            if (
+              d.id === '__deleted_suppliers__' ||
+              d.id === 'paused_restock' ||
+              d.id === '__dismissed_price_hikes__' ||
+              d.id === supplierId
+            ) {
+              return;
+            }
+            const docData = (d.data() || {}) as Record<string, unknown>;
+            const docName = String(docData.name || '').trim();
+            const docKey = normalizeSupplierLookupKey(docName);
+            if (docKey && docKey === deletedKey) {
+              if (!preservedMeta.accountNumber) {
+                preservedMeta.accountNumber = String(
+                  docData.accountNumber || docData.accountCode || '',
+                ).trim();
+              }
+              if (!preservedMeta.creditTerms) {
+                preservedMeta.creditTerms = String(docData.creditTerms || '').trim();
+              }
+              if (!preservedMeta.category) {
+                preservedMeta.category = String(docData.category || '').trim();
+              }
+              matchingDeletes.push(
+                deleteDoc(doc(db, 'users', safeUid, 'suppliers', d.id)).catch(
+                  () => undefined,
+                ),
+              );
+            }
+          });
+          if (matchingDeletes.length > 0) {
+            await Promise.allSettled(matchingDeletes);
+          }
+        } catch {
+          // Ignore secondary cleanup errors
+        }
+
+        const deletedDocRef = doc(
+          db,
+          'users',
+          safeUid,
+          'suppliers',
+          '__deleted_suppliers__',
+        );
+        let nextMeta: Record<string, DeletedSupplierMeta> = {
+          [deletedKey]: preservedMeta,
+        };
+        try {
+          const existingDeletedSnap = await getDoc(deletedDocRef).catch(() => null);
+          if (existingDeletedSnap?.exists()) {
+            const existingData = (existingDeletedSnap.data() || {}) as Record<
+              string,
+              unknown
+            >;
+            if (
+              existingData.supplierMeta &&
+              typeof existingData.supplierMeta === 'object'
+            ) {
+              nextMeta = {
+                ...(existingData.supplierMeta as Record<string, DeletedSupplierMeta>),
+                [deletedKey]: preservedMeta,
+              };
+            }
+          }
+        } catch {
+          // Fallback to single-entry meta map
+        }
+
+        await Promise.allSettled([
+          setDoc(
+            deletedDocRef,
+            {
+              keys: arrayUnion(deletedKey),
+              deletedSuppliers: arrayUnion(deletedKey),
+              hiddenSuppliers: arrayUnion(deletedKey),
+              supplierMeta: nextMeta,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          ),
+          setDoc(
+            doc(db, 'userSettings', safeUid),
+            {
+              deletedSuppliers: arrayUnion(deletedKey),
+              hiddenSuppliers: arrayUnion(deletedKey),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          ),
+        ]);
+      } finally {
+        if (deletedKey) {
+          pendingDeletedSupplierKeys.delete(deletedKey);
+          pendingDeletedSupplierMeta.delete(deletedKey);
+        }
+      }
+    }
+
+    export async function restoreDeletedSupplier({
+      uid,
+      supplierKey,
+      displayName,
+      receipts,
+    }: {
+      uid: string;
+      supplierKey: string;
+      displayName?: string;
+      receipts?: InvoiceRecord[];
+    }): Promise<{
+      cleanKey: string;
+      revertedReceiptIds: string[];
+      revertedReceiptUpdates: Array<{
+        id: string;
+        supplier: string;
+        supplierId: string | null;
+      }>;
+      restoredSupplier?: SupplierProfileRecord;
+    }> {
+      const safeUid = String(uid || '').trim();
+      const rawInput = String(supplierKey || '').trim();
+      const cleanKey = normalizeSupplierLookupKey(rawInput || displayName || '');
+      if (!safeUid || !cleanKey) {
+        return { cleanKey: '', revertedReceiptIds: [], revertedReceiptUpdates: [] };
+      }
+
+      pendingDeletedSupplierKeys.delete(cleanKey);
+      pendingDeletedSupplierMeta.delete(cleanKey);
+
+      try {
+        const raw = localStorage.getItem('bim_deleted_suppliers_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            localStorage.setItem(
+              'bim_deleted_suppliers_v1',
+              JSON.stringify(
+                parsed.filter(
+                  (entry) =>
+                    normalizeSupplierLookupKey(String(entry || '')) !== cleanKey,
+                ),
+              ),
+            );
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      const variantsToRemove = new Set<string>(
+        [
+          cleanKey,
+          rawInput,
+          rawInput.toLowerCase(),
+          rawInput.toUpperCase(),
+          displayName ? displayName.trim() : '',
+          displayName ? displayName.trim().toLowerCase() : '',
+        ].filter(Boolean),
+      );
+
+      const deletedDocRef = doc(
+        db,
+        'users',
+        safeUid,
+        'suppliers',
+        '__deleted_suppliers__',
+      );
+      const userSettingsRef = doc(db, 'userSettings', safeUid);
+
+      let meta: DeletedSupplierMeta | undefined;
+
+      try {
+        const [deletedSnap, settingsSnap] = await Promise.all([
+          getDoc(deletedDocRef).catch(() => null),
+          getDoc(userSettingsRef).catch(() => null),
+        ]);
+        const collectMatchingVariants = (docData: Record<string, unknown> | undefined) => {
+          if (!docData) return;
+          for (const field of ['keys', 'deletedSuppliers', 'hiddenSuppliers']) {
+            const arr = docData[field];
+            if (!Array.isArray(arr)) continue;
+            for (const entry of arr) {
+              const rawStr = String(entry ?? '').trim();
+              if (rawStr && normalizeSupplierLookupKey(rawStr) === cleanKey) {
+                variantsToRemove.add(rawStr);
+              }
+            }
+          }
+        };
+        if (deletedSnap?.exists()) {
+          const deletedData = deletedSnap.data() as Record<string, unknown>;
+          collectMatchingVariants(deletedData);
+          const rawMetaMap = deletedData.supplierMeta as
+            | Record<string, Record<string, unknown>>
+            | undefined;
+          if (rawMetaMap && typeof rawMetaMap === 'object') {
+            const entry =
+              rawMetaMap[cleanKey] ||
+              Object.entries(rawMetaMap).find(
+                ([k]) => normalizeSupplierLookupKey(k) === cleanKey,
+              )?.[1];
+            if (entry && typeof entry === 'object' && String(entry.name || '').trim()) {
+              const rawMigrated = Array.isArray(entry.migratedReceipts)
+                ? (entry.migratedReceipts as Array<Record<string, unknown>>)
+                  .map((mr) => ({
+                    id: String(mr?.id || '').trim(),
+                    path: String(mr?.path || '').trim(),
+                    supplier: String(mr?.supplier || '').trim(),
+                    supplierId: String(mr?.supplierId || '').trim(),
+                  }))
+                  .filter((mr) => mr.id && mr.path)
+                : undefined;
+              meta = {
+                name: String(entry.name || '').trim(),
+                originalId: String(entry.originalId || '').trim() || undefined,
+                accountNumber:
+                  String(entry.accountNumber || entry.accountCode || '').trim() ||
+                  undefined,
+                creditTerms: String(entry.creditTerms || '').trim() || undefined,
+                category: String(entry.category || '').trim() || undefined,
+                migratedReceipts: rawMigrated,
+              };
+            }
+          }
+        }
+        if (settingsSnap?.exists()) {
+          collectMatchingVariants(settingsSnap.data() as Record<string, unknown>);
+        }
+      } catch {
+        // Fallback to base variants if reads fail
+      }
+
+      // Step 1: Remove restored key from any target supplier's aliases array FIRST
+      let existingSupplierDocId: string | undefined;
+      let existingSupplierDocName: string | undefined;
+      try {
+        const suppliersSnap = await getDocs(
+          collection(db, 'users', safeUid, 'suppliers'),
+        );
+        const aliasUpdates: Array<Promise<void>> = [];
+        suppliersSnap.forEach((d) => {
+          if (
+            d.id === '__deleted_suppliers__' ||
+            d.id === 'paused_restock' ||
+            d.id === '__dismissed_price_hikes__'
+          ) {
+            return;
+          }
+          const docData = (d.data() || {}) as Record<string, unknown>;
+          const docName = String(docData.name || '').trim();
+          if (normalizeSupplierLookupKey(docName) === cleanKey) {
+            existingSupplierDocId = d.id;
+            existingSupplierDocName = docName;
+          }
+          const rawAliases = docData.aliases;
+          if (!Array.isArray(rawAliases) || rawAliases.length === 0) return;
+          const filteredAliases = rawAliases
+            .map((a) => String(a ?? '').trim())
+            .filter((a) => a && normalizeSupplierLookupKey(a) !== cleanKey);
+          if (filteredAliases.length !== rawAliases.length) {
+            aliasUpdates.push(
+              updateDoc(doc(db, 'users', safeUid, 'suppliers', d.id), {
+                aliases: filteredAliases,
+                updatedAt: serverTimestamp(),
+              }),
+            );
+          }
+        });
+        if (aliasUpdates.length > 0) {
+          await Promise.allSettled(aliasUpdates);
+        }
+      } catch {
+        // Ignore transient alias cleanup errors
+      }
+
+      // Step 2: Find and batch-revert all migrated receipts in both `receipts` and `users/{uid}/receipts`
+      const revertedReceiptUpdates: Array<{
+        id: string;
+        supplier: string;
+        supplierId: string | null;
+      }> = [];
+      let discoveredMergedName = '';
+      let discoveredMergedId = '';
+
+      const passedMatchedById = new Map<string, InvoiceRecord>();
+      if (Array.isArray(receipts)) {
+        for (const inv of receipts) {
+          const mKey = normalizeSupplierLookupKey(
+            String(inv.mergedFromSupplierKey || inv.mergedFromSupplierName || ''),
+          );
+          const byOrigId =
+            meta?.originalId &&
+            !meta.originalId.startsWith('sup-auto-') &&
+            inv.supplierId === meta.originalId;
+          if ((mKey && mKey === cleanKey) || byOrigId) {
+            passedMatchedById.set(inv.id, inv);
+          }
+        }
+      }
+
+      const matchesMergedSource = (
+        docId: string,
+        raw: Record<string, unknown>,
+      ): boolean => {
+        if (passedMatchedById.has(docId)) return true;
+        const fromKey = normalizeSupplierLookupKey(
+          String(raw.mergedFromSupplierKey || raw.mergedFromSupplierName || ''),
+        );
+        if (fromKey && fromKey === cleanKey) return true;
+        if (
+          meta?.originalId &&
+          !meta.originalId.startsWith('sup-auto-') &&
+          String(raw.supplierId || '').trim() === meta.originalId
+        ) {
+          return true;
+        }
+        return false;
+      };
+
+      const resolvedFallbackName =
+        meta?.name ||
+        String(displayName || '').trim() ||
+        existingSupplierDocName ||
+        cleanKey.toUpperCase();
+
+      type RevertCandidate = {
+        path: string;
+        id: string;
+        isTopLevelReceipts: boolean;
+        supplier: string;
+        supplierId: string;
+      };
+      const revertCandidatesByPath = new Map<string, RevertCandidate>();
+
+      const registerCandidate = (
+        path: string,
+        id: string,
+        isTopLevelReceipts: boolean,
+        rawSupplier: string,
+        rawSupplierId: string,
+      ) => {
+        if (!path || !id) return;
+        const existing = revertCandidatesByPath.get(path);
+        if (!existing) {
+          revertCandidatesByPath.set(path, {
+            path,
+            id,
+            isTopLevelReceipts,
+            supplier: rawSupplier,
+            supplierId: rawSupplierId,
+          });
+        } else {
+          revertCandidatesByPath.set(path, {
+            ...existing,
+            supplier: existing.supplier || rawSupplier,
+            supplierId: existing.supplierId || rawSupplierId,
+          });
+        }
+      };
+
+      // 2a) Directly check all snapshots recorded in meta.migratedReceipts
+      const metaSnapshots = Array.isArray(meta?.migratedReceipts)
+        ? meta.migratedReceipts
+        : [];
+      if (metaSnapshots.length > 0) {
+        await Promise.all(
+          metaSnapshots.map(async (snapEntry) => {
+            const candidatePaths = Array.from(
+              new Set([
+                snapEntry.path,
+                `receipts/${snapEntry.id}`,
+                `users/${safeUid}/receipts/${snapEntry.id}`,
+              ]),
+            ).filter(Boolean);
+            await Promise.all(
+              candidatePaths.map(async (p) => {
+                try {
+                  const segments = p.split('/').filter(Boolean);
+                  if (segments.length % 2 !== 0) return;
+                  const docRef = doc(db, segments[0], ...segments.slice(1));
+                  const docSnap = await getDoc(docRef).catch(() => null);
+                  if (!docSnap?.exists()) return;
+                  const raw = (docSnap.data() || {}) as Record<string, unknown>;
+                  const rawName =
+                    String(raw.mergedFromSupplierName || '').trim() ||
+                    snapEntry.supplier ||
+                    resolvedFallbackName;
+                  const rawId =
+                    String(raw.mergedFromSupplierId || '').trim() ||
+                    snapEntry.supplierId ||
+                    '';
+                  registerCandidate(
+                    p,
+                    snapEntry.id,
+                    p.startsWith('receipts/'),
+                    rawName,
+                    rawId,
+                  );
+                } catch {
+                  // Ignore invalid/missing paths
+                }
+              }),
+            );
+          }),
+        );
+      }
+
+      // 2b) Also scan top-level `receipts` queries
+      try {
+        const [uidSnap, userIdSnap, mergedKeySnap, ownerSnap, adminSnap] =
+          await Promise.all([
+            getDocs(
+              query(collection(db, 'receipts'), where('uid', '==', safeUid)),
+            ).catch(() => null),
+            getDocs(
+              query(collection(db, 'receipts'), where('userId', '==', safeUid)),
+            ).catch(() => null),
+            getDocs(
+              query(
+                collection(db, 'receipts'),
+                where('mergedFromSupplierKey', '==', cleanKey),
+              ),
+            ).catch(() => null),
+            getDocs(
+              query(collection(db, 'receipts'), where('ownerUid', '==', safeUid)),
+            ).catch(() => null),
+            getDocs(
+              query(collection(db, 'receipts'), where('adminUid', '==', safeUid)),
+            ).catch(() => null),
+          ]);
+        for (const snap of [
+          uidSnap,
+          userIdSnap,
+          mergedKeySnap,
+          ownerSnap,
+          adminSnap,
+        ]) {
+          if (!snap) continue;
+          snap.docs.forEach((d) => {
+            const raw = (d.data() || {}) as Record<string, unknown>;
+            if (matchesMergedSource(d.id, raw)) {
+              registerCandidate(
+                `receipts/${d.id}`,
+                d.id,
+                true,
+                String(raw.mergedFromSupplierName || '').trim() ||
+                resolvedFallbackName,
+                String(raw.mergedFromSupplierId || '').trim(),
+              );
+            }
+          });
+        }
+      } catch {
+        // Ignore transient receipt revert errors
+      }
+
+      // 2c) Also scan `users/{uid}/receipts`
+      try {
+        const userReceiptsSnap = await getDocs(
+          collection(db, 'users', safeUid, 'receipts'),
+        ).catch(() => null);
+        if (userReceiptsSnap && !userReceiptsSnap.empty) {
+          userReceiptsSnap.docs.forEach((d) => {
+            const raw = (d.data() || {}) as Record<string, unknown>;
+            if (matchesMergedSource(d.id, raw)) {
+              registerCandidate(
+                `users/${safeUid}/receipts/${d.id}`,
+                d.id,
+                false,
+                String(raw.mergedFromSupplierName || '').trim() ||
+                resolvedFallbackName,
+                String(raw.mergedFromSupplierId || '').trim(),
+              );
+            }
+          });
+        }
+      } catch {
+        // Ignore if users/{uid}/receipts mirror collection is unused
+      }
+
+      // 2d) Batch-revert all verified receipt documents
+      const allCandidates = Array.from(revertCandidatesByPath.values());
+      for (let i = 0; i < allCandidates.length; i += 450) {
+        const chunk = allCandidates.slice(i, i + 450);
+        const batch = writeBatch(db);
+        chunk.forEach((cand) => {
+          if (cand.supplier && !discoveredMergedName) {
+            discoveredMergedName = cand.supplier;
+          }
+          if (cand.supplierId && !discoveredMergedId) {
+            discoveredMergedId = cand.supplierId;
+          }
+          const restoredName = cand.supplier || resolvedFallbackName;
+          const restoredId =
+            cand.supplierId ||
+            (meta?.originalId && !meta.originalId.startsWith('sup-auto-')
+              ? meta.originalId
+              : '');
+          const segments = cand.path.split('/').filter(Boolean);
+          const targetRef = doc(db, segments[0], ...segments.slice(1));
+          batch.set(
+            targetRef,
+            {
+              supplierId: restoredId ? restoredId : deleteField(),
+              supplier: restoredName,
+              supplierName: restoredName,
+              companyName: restoredName,
+              mergedFromSupplierId: deleteField(),
+              mergedFromSupplierName: deleteField(),
+              mergedFromSupplierKey: deleteField(),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+          if (cand.isTopLevelReceipts) {
+            revertedReceiptUpdates.push({
+              id: cand.id,
+              supplier: restoredName,
+              supplierId: restoredId || null,
+            });
+          }
+        });
+        await batch.commit();
+      }
+
+      console.log('[BIM Restore]', {
+        canonicalKey: cleanKey,
+        revertedPaths: allCandidates.map((c) => c.path),
+        meta,
+        matchedCount: allCandidates.length,
+        revertedIds: revertedReceiptUpdates.map((u) => u.id),
+      });
+
+      // Step 3: Upsert the restored supplier doc with exact original name & metadata
+      const exactRestoredName =
+        discoveredMergedName ||
+        meta?.name ||
+        String(displayName || '').trim() ||
+        existingSupplierDocName ||
+        cleanKey.toUpperCase();
+      const targetSupplierDocId =
+        existingSupplierDocId ||
+        (meta?.originalId && !meta.originalId.startsWith('sup-auto-')
+          ? meta.originalId
+          : discoveredMergedId && !discoveredMergedId.startsWith('sup-auto-')
+            ? discoveredMergedId
+            : `sup-${Date.now()}`);
+
+      const restoredSupplier: SupplierProfileRecord = {
+        id: targetSupplierDocId,
+        name: exactRestoredName,
+        category: meta?.category || '',
+        phone: '',
+        whatsapp: '',
+        accountCode: meta?.accountNumber || '',
+        creditTerms: meta?.creditTerms || '',
+        notes: '',
+        logoUrl: '',
+        colorCode: '',
+        aliases: [],
+      };
+
+      await setDoc(
+        doc(db, 'users', safeUid, 'suppliers', targetSupplierDocId),
+        {
+          id: targetSupplierDocId,
+          name: exactRestoredName,
+          ...(meta?.category ? { category: meta.category } : {}),
+          ...(meta?.accountNumber
+            ? { accountCode: meta.accountNumber, accountNumber: meta.accountNumber }
+            : {}),
+          ...(meta?.creditTerms ? { creditTerms: meta.creditTerms } : {}),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+
+      // Step 4: Remove key from __deleted_suppliers__ (plus supplierMeta.{cleanKey}) & userSettings/{uid}
+      const removeList = Array.from(variantsToRemove);
+      await Promise.allSettled([
+        setDoc(
+          deletedDocRef,
+          {
+            keys: arrayRemove(...removeList),
+            deletedSuppliers: arrayRemove(...removeList),
+            hiddenSuppliers: arrayRemove(...removeList),
+            supplierMeta: {
+              [cleanKey]: deleteField(),
+            },
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        ),
+        setDoc(
+          userSettingsRef,
+          {
+            deletedSuppliers: arrayRemove(...removeList),
+            hiddenSuppliers: arrayRemove(...removeList),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        ),
+      ]);
+
+      // Step 4b: Prune stale skuAliases on surviving suppliers and stale pausedRestockItems keys on unmerge
+      try {
+        const revertedSet = new Set(revertedReceiptUpdates.map((u) => u.id));
+        const remainingReceipts = (Array.isArray(receipts) ? receipts : []).filter(
+          (r) => r && !revertedSet.has(r.id),
+        );
+        const activeSkusBySupKey = new Map<string, Set<string>>();
+        for (const r of remainingReceipts) {
+          const sk = normalizeSupplierLookupKey(r.supplier);
+          if (!sk) continue;
+          let skuSet = activeSkusBySupKey.get(sk);
+          if (!skuSet) {
+            skuSet = new Set<string>();
+            activeSkusBySupKey.set(sk, skuSet);
+          }
+          for (const it of Array.isArray(r.items) ? r.items : []) {
+            const rawCode = String(it.sku || it.itemCode || '').trim();
+            const cleanCode = rawCode.toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (cleanCode) skuSet.add(cleanCode);
+            if (rawCode) skuSet.add(rawCode.toLowerCase());
+          }
+        }
+
+        const supSnap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
+        const cleanupPromises: Promise<unknown>[] = [];
+        supSnap.forEach((d) => {
+          if (d.id === '__deleted_suppliers__' || d.id === '__dismissed_price_hikes__') {
+            return;
+          }
+          if (d.id === 'paused_restock') {
+            const rawItems = d.data()?.items;
+            if (rawItems && typeof rawItems === 'object') {
+              const nextPaused: Record<string, number> = {};
+              let changed = false;
+              for (const [k, v] of Object.entries(rawItems as Record<string, number>)) {
+                const sep = k.indexOf('::');
+                const supPart = sep > 0 ? k.slice(0, sep) : '';
+                if (supPart && normalizeSupplierLookupKey(supPart) === cleanKey) {
+                  changed = true;
+                  continue;
+                }
+                nextPaused[k] = v;
+              }
+              if (changed) {
+                try {
+                  localStorage.setItem(
+                    'bim_paused_restock_items_v1',
+                    JSON.stringify(nextPaused),
+                  );
+                } catch {
+                  // ignore
+                }
+                cleanupPromises.push(
+                  setDoc(
+                    doc(db, 'users', safeUid, 'suppliers', 'paused_restock'),
+                    { items: nextPaused, updatedAt: serverTimestamp() },
+                    { merge: true },
+                  ),
+                );
+              }
+            }
+            return;
+          }
+          const data = d.data() || {};
+          const supNameKey = normalizeSupplierLookupKey(String(data.name || ''));
+          if (!supNameKey || supNameKey === cleanKey) return;
+          const rawSkuAliases = data.skuAliases;
+          if (rawSkuAliases && typeof rawSkuAliases === 'object') {
+            const activeSkus = activeSkusBySupKey.get(supNameKey);
+            if (activeSkus && activeSkus.size > 0) {
+              const nextSkuAliases: Record<string, string> = {};
+              let aliasChanged = false;
+              for (const [srcSku, tgtSku] of Object.entries(
+                rawSkuAliases as Record<string, string>,
+              )) {
+                const srcClean = String(srcSku).toLowerCase().replace(/[^a-z0-9]/g, '');
+                if (
+                  activeSkus.has(srcClean) ||
+                  activeSkus.has(String(srcSku).toLowerCase())
+                ) {
+                  nextSkuAliases[srcSku] = tgtSku;
+                } else {
+                  aliasChanged = true;
+                }
+              }
+              if (aliasChanged) {
+                cleanupPromises.push(
+                  setDoc(
+                    doc(db, 'users', safeUid, 'suppliers', d.id),
+                    { skuAliases: nextSkuAliases, updatedAt: serverTimestamp() },
+                    { merge: true },
+                  ),
+                );
+              }
+            }
+          }
+        });
+        if (cleanupPromises.length > 0) {
+          await Promise.allSettled(cleanupPromises);
+        }
+      } catch {
+        // Non-fatal cleanup
+      }
+
+      return {
+        cleanKey,
+        revertedReceiptIds: revertedReceiptUpdates.map((u) => u.id),
+        revertedReceiptUpdates,
+        restoredSupplier,
+      };
+    }
+
+    export async function mergeSupplierProfiles({
+      uid,
+      sourceSupplier,
+      targetSupplier,
+      receipts,
+    }: {
+      uid: string;
+      sourceSupplier: SupplierProfileRecord;
+      targetSupplier: SupplierProfileRecord;
+      receipts: InvoiceRecord[];
+    }): Promise<{
+      targetSupplier: SupplierProfileRecord;
+      updatedReceiptIds: string[];
+      deletedKey: string;
+    }> {
+      const safeUid = String(uid || '').trim();
+      if (!safeUid) {
+        throw new Error('Missing user ID.');
+      }
+      const sourceKey = normalizeSupplierLookupKey(sourceSupplier.name);
+      const targetName = targetSupplier.name.trim();
+      const targetKey = normalizeSupplierLookupKey(targetName);
+      if (!targetName || !targetKey) {
+        throw new Error('Target supplier name is required.');
+      }
+
+      const targetId =
+        targetSupplier.id && !String(targetSupplier.id).startsWith('sup-auto-')
+          ? targetSupplier.id
+          : `sup-${Date.now()}`;
+
+      const aliasKeys = Array.from(
+        new Set(
+          [
+            sourceKey,
+            ...(Array.isArray(sourceSupplier.aliases)
+              ? sourceSupplier.aliases.map((a) => normalizeSupplierLookupKey(a))
+              : []),
+            ...(Array.isArray(targetSupplier.aliases)
+              ? targetSupplier.aliases.map((a) => normalizeSupplierLookupKey(a))
+              : []),
+          ].filter((k) => k && k !== targetKey),
+        ),
+      );
+
+      const filterSafeSkuAliases = (
+        srcAliases: Record<string, string> | undefined,
+        tgtAliases: Record<string, string> | undefined,
+      ): Record<string, string> | undefined => {
+        const skuNameMap = new Map<string, string>();
+        for (const r of receipts) {
+          for (const it of Array.isArray(r.items) ? r.items : []) {
+            const rawCode = String(it.sku || it.itemCode || '').trim();
+            const cleanCode = rawCode.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const itemName = String(it.nameEn || it.nameZh || '').trim();
+            if (cleanCode && itemName && !skuNameMap.has(cleanCode)) {
+              skuNameMap.set(cleanCode, itemName);
+            }
+          }
+        }
+        const coreScore = (nameA: string, nameB: string): number => {
+          const packA = extractPackSizeToken(nameA);
+          const packB = extractPackSizeToken(nameB);
+          if (packA && packB && packA !== packB) return 0;
+          const stripPack = (toks: string[]) =>
+            toks.filter(
+              (t) =>
+                !/^\d+[X×]\d+/.test(t) &&
+                !/^\d+(?:\.\d+)?(?:ML|L|G|KG|OZ|LB|PK|CT|PCS)$/.test(t),
+            );
+          const coreA = stripPack(tokenizeProductName(nameA));
+          const coreB = stripPack(tokenizeProductName(nameB));
+          if (coreA.length === 0 || coreB.length === 0) return 0;
+          const setB = new Set(coreB);
+          let overlap = 0;
+          for (const t of coreA) {
+            if (setB.has(t)) overlap += 1;
+          }
+          return (2 * overlap) / (coreA.length + coreB.length);
+        };
+
+        const merged: Record<string, string> = { ...(tgtAliases || {}) };
+        if (srcAliases && typeof srcAliases === 'object') {
+          for (const [srcSku, tgtSku] of Object.entries(srcAliases)) {
+            const srcClean = String(srcSku).toLowerCase().replace(/[^a-z0-9]/g, '');
+            const tgtClean = String(tgtSku).toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (!srcClean || !tgtClean) continue;
+            const srcName = skuNameMap.get(srcClean) || srcSku;
+            const tgtName = skuNameMap.get(tgtClean) || tgtSku;
+            if (coreScore(srcName, tgtName) >= 0.75) {
+              merged[srcSku] = tgtSku;
+            }
+          }
+        }
+        return Object.keys(merged).length > 0 ? merged : undefined;
+      };
+
+      const mergedSkuAliases = filterSafeSkuAliases(
+        sourceSupplier.skuAliases,
+        targetSupplier.skuAliases,
+      );
+
+      await setDoc(
+        doc(db, 'users', safeUid, 'suppliers', targetId),
+        {
+          id: targetId,
+          name: targetName,
+          category: String(targetSupplier.category || '').trim(),
+          phone: String(targetSupplier.phone || '').trim(),
+          whatsapp: String(targetSupplier.whatsapp || '').trim(),
+          accountCode: String(targetSupplier.accountCode || '').trim(),
+          accountNumber: String(targetSupplier.accountCode || '').trim(),
+          creditTerms: String(targetSupplier.creditTerms || '').trim(),
+          notes: String(targetSupplier.notes || '').trim(),
+          logoUrl: String(targetSupplier.logoUrl || '').trim(),
+          colorCode: String(targetSupplier.colorCode || '').trim(),
+          ...(aliasKeys.length > 0 ? { aliases: arrayUnion(...aliasKeys) } : {}),
+          ...(mergedSkuAliases ? { skuAliases: mergedSkuAliases } : {}),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+
+      const sourceNameClean = sourceSupplier.name.trim();
+      const matchedSnapshotsByPath = new Map<string, MigratedReceiptSnapshot>();
+      const topLevelIds = new Set<string>();
+      const userLevelIds = new Set<string>();
+
+      const matchesSourceReceipt = (
+        rawSupplierId: string,
+        rawSupplierName: string,
+      ): boolean => {
+        if (
+          sourceSupplier.id &&
+          !String(sourceSupplier.id).startsWith('sup-auto-') &&
+          rawSupplierId === sourceSupplier.id
+        ) {
+          return true;
+        }
+        return Boolean(
+          sourceKey && normalizeSupplierLookupKey(rawSupplierName) === sourceKey,
+        );
+      };
+
+      receipts.forEach((inv) => {
+        if (matchesSourceReceipt(String(inv.supplierId || '').trim(), inv.supplier)) {
+          topLevelIds.add(inv.id);
+          matchedSnapshotsByPath.set(`receipts/${inv.id}`, {
+            id: inv.id,
+            path: `receipts/${inv.id}`,
+            supplier: inv.supplier || sourceNameClean,
+            supplierId: inv.supplierId || '',
           });
         }
       });
-    }
-  } catch {
-    // Fallback to passed receipts
-  }
 
-  try {
-    const userReceiptsSnap = await getDocs(
-      collection(db, 'users', safeUid, 'receipts'),
-    );
-    userReceiptsSnap.docs.forEach((d) => {
-      const raw = (d.data() || {}) as Record<string, unknown>;
-      const rawSupId = String(raw.supplierId || '').trim();
-      const rawSupName = String(
-        raw.companyName || raw.supplier || raw.supplierName || '',
-      ).trim();
-      if (matchesSourceReceipt(rawSupId, rawSupName)) {
-        userLevelIds.add(d.id);
-        matchedSnapshotsByPath.set(`users/${safeUid}/receipts/${d.id}`, {
-          id: d.id,
-          path: `users/${safeUid}/receipts/${d.id}`,
-          supplier: rawSupName || sourceNameClean,
-          supplierId: rawSupId,
-        });
-      }
-    });
-  } catch {
-    // Ignore if users/{uid}/receipts mirror collection is unused
-  }
-
-  const updatedReceiptIds = Array.from(
-    new Set([...Array.from(topLevelIds), ...Array.from(userLevelIds)]),
-  );
-
-  const topLevelIdList = Array.from(topLevelIds);
-  for (let i = 0; i < topLevelIdList.length; i += 450) {
-    const chunk = topLevelIdList.slice(i, i + 450);
-    const batch = writeBatch(db);
-    chunk.forEach((id) => {
-      batch.set(
-        doc(db, 'receipts', id),
-        {
-          supplierId: targetId,
-          supplier: targetName,
-          supplierName: targetName,
-          companyName: targetName,
-          mergedFromSupplierId: sourceSupplier.id || '',
-          mergedFromSupplierName: sourceNameClean,
-          mergedFromSupplierKey: sourceKey,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
-    });
-    await batch.commit();
-  }
-
-  const userLevelIdList = Array.from(userLevelIds);
-  for (let i = 0; i < userLevelIdList.length; i += 450) {
-    const chunk = userLevelIdList.slice(i, i + 450);
-    const batch = writeBatch(db);
-    chunk.forEach((id) => {
-      batch.set(
-        doc(db, 'users', safeUid, 'receipts', id),
-        {
-          supplierId: targetId,
-          supplier: targetName,
-          supplierName: targetName,
-          companyName: targetName,
-          mergedFromSupplierId: sourceSupplier.id || '',
-          mergedFromSupplierName: sourceNameClean,
-          mergedFromSupplierKey: sourceKey,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
-    });
-    await batch.commit();
-  }
-
-  console.log('[BIM Merge]', {
-    sourceNormalizedKey: sourceKey,
-    updatedPaths: Array.from(matchedSnapshotsByPath.keys()),
-  });
-
-  await deleteSupplierProfile(
-    safeUid,
-    sourceSupplier.id,
-    sourceSupplier.name,
-    {
-      accountNumber: sourceSupplier.accountCode || '',
-      creditTerms: sourceSupplier.creditTerms || '',
-      category: sourceSupplier.category || '',
-      migratedReceipts: Array.from(matchedSnapshotsByPath.values()),
-    },
-  );
-
-  return {
-    targetSupplier: {
-      ...targetSupplier,
-      id: targetId,
-      name: targetName,
-      aliases: aliasKeys,
-    },
-    updatedReceiptIds,
-    deletedKey: sourceKey,
-  };
-}
-
-function appendCacheBust(url: string, cacheBust?: number): string {
-  if (!cacheBust) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}_r=${cacheBust}`;
-}
-
-function isRemoteOrStorageUrl(raw: unknown): raw is string {
-  if (typeof raw !== 'string') return false;
-  const trimmed = raw.trim();
-  return /^https?:\/\//i.test(trimmed) || /^gs:\/\//i.test(trimmed);
-}
-
-async function resolveAndBackfillDuplicateImage(
-  invoice: InvoiceRecord,
-  cacheBust?: number,
-): Promise<string | null> {
-  const ownerUid = String(invoice.ownerUid || '').trim();
-  const dupFromId = String(invoice.duplicatedFromInvoiceId || '').trim();
-  const normSup = String(invoice.supplier || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
-  const normInvNo = String(invoice.invoiceNumber || '').trim();
-
-  let sourceDocId = '';
-  let sourceData: Record<string, unknown> | null = null;
-
-  if (dupFromId) {
-    const candidateRefs = [
-      doc(db, 'receipts', dupFromId),
-      ...(ownerUid ? [doc(db, 'users', ownerUid, 'invoices', dupFromId)] : []),
-    ];
-    for (const cRef of candidateRefs) {
-      const snap = await getDoc(cRef).catch(() => null);
-      if (snap && snap.exists()) {
-        const d = snap.data() as Record<string, unknown>;
-        if (d.deleted || d.isDeleted) continue;
-        const hasCloud =
-          isRemoteOrStorageUrl(d.imageUrl) ||
-          (Array.isArray(d.imageUrls) && d.imageUrls.some((u) => isRemoteOrStorageUrl(u))) ||
-          (typeof d.storagePath === 'string' && d.storagePath.trim().length > 0);
-        if (hasCloud) {
-          sourceDocId = snap.id;
-          sourceData = d;
-          break;
+      try {
+        const [uidSnap, userIdSnap, ownerSnap, supIdSnap] = await Promise.all([
+          getDocs(
+            query(collection(db, 'receipts'), where('uid', '==', safeUid)),
+          ).catch(() => null),
+          getDocs(
+            query(collection(db, 'receipts'), where('userId', '==', safeUid)),
+          ).catch(() => null),
+          getDocs(
+            query(collection(db, 'receipts'), where('ownerUid', '==', safeUid)),
+          ).catch(() => null),
+          sourceSupplier.id && !String(sourceSupplier.id).startsWith('sup-auto-')
+            ? getDocs(
+              query(
+                collection(db, 'receipts'),
+                where('supplierId', '==', sourceSupplier.id),
+              ),
+            ).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        for (const snap of [uidSnap, userIdSnap, ownerSnap, supIdSnap]) {
+          if (!snap) continue;
+          snap.docs.forEach((d) => {
+            const raw = (d.data() || {}) as Record<string, unknown>;
+            const rawSupId = String(raw.supplierId || '').trim();
+            const rawSupName = String(
+              raw.companyName || raw.supplier || raw.supplierName || '',
+            ).trim();
+            if (matchesSourceReceipt(rawSupId, rawSupName)) {
+              topLevelIds.add(d.id);
+              matchedSnapshotsByPath.set(`receipts/${d.id}`, {
+                id: d.id,
+                path: `receipts/${d.id}`,
+                supplier: rawSupName || sourceNameClean,
+                supplierId: rawSupId,
+              });
+            }
+          });
         }
+      } catch {
+        // Fallback to passed receipts
       }
-    }
-  }
 
-  if (!sourceData && ownerUid && normInvNo && normInvNo !== '—') {
-    const normInvLower = normInvNo.toLowerCase();
-    const queryVariants = Array.from(
-      new Set([normInvNo, normInvNo.toUpperCase(), normInvLower]),
-    );
-    const [scopedSnaps, rootSnaps] = await Promise.all([
-      Promise.all(
-        queryVariants.map((invVal) =>
-          getDocs(
-            query(
-              collection(db, 'users', ownerUid, 'invoices'),
-              where('invoiceNumber', '==', invVal),
-              limit(10),
-            ),
-          ).catch(() => null),
-        ),
-      ),
-      Promise.all(
-        queryVariants.map((invVal) =>
-          getDocs(
-            query(
-              collection(db, 'receipts'),
-              where('uid', '==', ownerUid),
-              where('invoiceNumber', '==', invVal),
-              limit(10),
-            ),
-          ).catch(() => null),
-        ),
-      ),
-    ]);
-    const candidates = [
-      ...scopedSnaps.flatMap((s) => s?.docs || []),
-      ...rootSnaps.flatMap((s) => s?.docs || []),
-    ];
-    let fallbackNoSupplierMatch: { id: string; data: Record<string, unknown> } | null = null;
-    for (const d of candidates) {
-      if (d.id === invoice.id) continue;
-      const raw = (d.data() || {}) as Record<string, unknown>;
-      if (raw.deleted || raw.isDeleted) continue;
-      const candInvLower = String(raw.invoiceNumber || '').trim().toLowerCase();
-      if (candInvLower !== normInvLower) continue;
-      const hasCloud =
-        isRemoteOrStorageUrl(raw.imageUrl) ||
-        (Array.isArray(raw.imageUrls) && raw.imageUrls.some((u) => isRemoteOrStorageUrl(u))) ||
-        (typeof raw.storagePath === 'string' && raw.storagePath.trim().length > 0);
-      if (!hasCloud) continue;
-      const candSup = String(
-        raw.companyName || raw.supplier || raw.supplierName || raw.storeName || '',
-      )
+      try {
+        const userReceiptsSnap = await getDocs(
+          collection(db, 'users', safeUid, 'receipts'),
+        );
+        userReceiptsSnap.docs.forEach((d) => {
+          const raw = (d.data() || {}) as Record<string, unknown>;
+          const rawSupId = String(raw.supplierId || '').trim();
+          const rawSupName = String(
+            raw.companyName || raw.supplier || raw.supplierName || '',
+          ).trim();
+          if (matchesSourceReceipt(rawSupId, rawSupName)) {
+            userLevelIds.add(d.id);
+            matchedSnapshotsByPath.set(`users/${safeUid}/receipts/${d.id}`, {
+              id: d.id,
+              path: `users/${safeUid}/receipts/${d.id}`,
+              supplier: rawSupName || sourceNameClean,
+              supplierId: rawSupId,
+            });
+          }
+        });
+      } catch {
+        // Ignore if users/{uid}/receipts mirror collection is unused
+      }
+
+      const updatedReceiptIds = Array.from(
+        new Set([...Array.from(topLevelIds), ...Array.from(userLevelIds)]),
+      );
+
+      const topLevelIdList = Array.from(topLevelIds);
+      for (let i = 0; i < topLevelIdList.length; i += 450) {
+        const chunk = topLevelIdList.slice(i, i + 450);
+        const batch = writeBatch(db);
+        chunk.forEach((id) => {
+          batch.set(
+            doc(db, 'receipts', id),
+            {
+              supplierId: targetId,
+              supplier: targetName,
+              supplierName: targetName,
+              companyName: targetName,
+              mergedFromSupplierId: sourceSupplier.id || '',
+              mergedFromSupplierName: sourceNameClean,
+              mergedFromSupplierKey: sourceKey,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+        });
+        await batch.commit();
+      }
+
+      const userLevelIdList = Array.from(userLevelIds);
+      for (let i = 0; i < userLevelIdList.length; i += 450) {
+        const chunk = userLevelIdList.slice(i, i + 450);
+        const batch = writeBatch(db);
+        chunk.forEach((id) => {
+          batch.set(
+            doc(db, 'users', safeUid, 'receipts', id),
+            {
+              supplierId: targetId,
+              supplier: targetName,
+              supplierName: targetName,
+              companyName: targetName,
+              mergedFromSupplierId: sourceSupplier.id || '',
+              mergedFromSupplierName: sourceNameClean,
+              mergedFromSupplierKey: sourceKey,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+        });
+        await batch.commit();
+      }
+
+      console.log('[BIM Merge]', {
+        sourceNormalizedKey: sourceKey,
+        updatedPaths: Array.from(matchedSnapshotsByPath.keys()),
+      });
+
+      await deleteSupplierProfile(
+        safeUid,
+        sourceSupplier.id,
+        sourceSupplier.name,
+        {
+          accountNumber: sourceSupplier.accountCode || '',
+          creditTerms: sourceSupplier.creditTerms || '',
+          category: sourceSupplier.category || '',
+          migratedReceipts: Array.from(matchedSnapshotsByPath.values()),
+        },
+      );
+
+      return {
+        targetSupplier: {
+          ...targetSupplier,
+          id: targetId,
+          name: targetName,
+          aliases: aliasKeys,
+        },
+        updatedReceiptIds,
+        deletedKey: sourceKey,
+      };
+    }
+
+    function appendCacheBust(url: string, cacheBust?: number): string {
+      if (!cacheBust) return url;
+      const sep = url.includes('?') ? '&' : '?';
+      return `${url}${sep}_r=${cacheBust}`;
+    }
+
+    function isRemoteOrStorageUrl(raw: unknown): raw is string {
+      if (typeof raw !== 'string') return false;
+      const trimmed = raw.trim();
+      return /^https?:\/\//i.test(trimmed) || /^gs:\/\//i.test(trimmed);
+    }
+
+    async function resolveAndBackfillDuplicateImage(
+      invoice: InvoiceRecord,
+      cacheBust?: number,
+    ): Promise<string | null> {
+      const ownerUid = String(invoice.ownerUid || '').trim();
+      const dupFromId = String(invoice.duplicatedFromInvoiceId || '').trim();
+      const normSup = String(invoice.supplier || '')
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
-      if (normSup && candSup === normSup) {
-        sourceDocId = d.id;
-        sourceData = raw;
-        break;
-      }
-      if (!fallbackNoSupplierMatch) {
-        fallbackNoSupplierMatch = { id: d.id, data: raw };
-      }
-    }
-    if (!sourceData && fallbackNoSupplierMatch) {
-      sourceDocId = fallbackNoSupplierMatch.id;
-      sourceData = fallbackNoSupplierMatch.data;
-    }
-  }
+      const normInvNo = String(invoice.invoiceNumber || '').trim();
 
-  if (!sourceData) return null;
+      let sourceDocId = '';
+      let sourceData: Record<string, unknown> | null = null;
 
-  const srcImageUrls = Array.isArray(sourceData.imageUrls)
-    ? sourceData.imageUrls.filter((u): u is string => isRemoteOrStorageUrl(u))
-    : [];
-  const srcImageUrl = isRemoteOrStorageUrl(sourceData.imageUrl)
-    ? sourceData.imageUrl.trim()
-    : srcImageUrls[0] || '';
-  const srcStoragePath =
-    typeof sourceData.storagePath === 'string' && sourceData.storagePath.trim()
-      ? sourceData.storagePath.trim()
-      : '';
-
-  let resolvedUrl: string | null = null;
-  if (srcImageUrl && /^https?:\/\//i.test(srcImageUrl)) {
-    resolvedUrl = srcImageUrl;
-  } else if (srcStoragePath) {
-    try {
-      resolvedUrl = await getDownloadURL(ref(storage, srcStoragePath));
-    } catch {
-      resolvedUrl = null;
-    }
-  } else if (srcImageUrl && /^gs:\/\//i.test(srcImageUrl)) {
-    try {
-      resolvedUrl = await getDownloadURL(ref(storage, srcImageUrl));
-    } catch {
-      resolvedUrl = null;
-    }
-  }
-
-  if (!resolvedUrl) return null;
-
-  const effectiveUrls =
-    srcImageUrls.length > 0 ? srcImageUrls : [resolvedUrl];
-  const backfillPatch: Record<string, unknown> = {
-    imageUrl: resolvedUrl,
-    imageUrls: effectiveUrls,
-    ...(srcStoragePath ? { storagePath: srcStoragePath } : {}),
-    imageSynced: true,
-    isDuplicatedImageRef: true,
-    ...(sourceDocId ? { duplicatedFromInvoiceId: sourceDocId } : {}),
-  };
-
-  if (invoice.id) {
-    void updateDoc(doc(db, 'receipts', invoice.id), backfillPatch).catch(() => {});
-    if (ownerUid) {
-      void updateDoc(
-        doc(db, 'users', ownerUid, 'invoices', invoice.id),
-        backfillPatch,
-      ).catch(() => {});
-    }
-  }
-
-  return appendCacheBust(resolvedUrl, cacheBust);
-}
-
-export async function resolveInvoiceImageUrl(
-  invoice: InvoiceRecord,
-  options?: { preferStoragePath?: boolean; cacheBust?: number },
-): Promise<string | null> {
-  const preferStoragePath = Boolean(options?.preferStoragePath);
-  const cacheBust = options?.cacheBust;
-
-  if (preferStoragePath && invoice.storagePath) {
-    try {
-      const freshUrl = await getDownloadURL(ref(storage, invoice.storagePath));
-      return appendCacheBust(freshUrl, cacheBust);
-    } catch {
-      // Fall through to imageUrl if storagePath lookup fails
-    }
-  }
-
-  if (invoice.imageUrl && isRemoteOrStorageUrl(invoice.imageUrl)) {
-    const rawUrl = invoice.imageUrl.trim();
-    if (/^https?:\/\//i.test(rawUrl)) {
-      return appendCacheBust(rawUrl, cacheBust);
-    }
-    if (/^gs:\/\//i.test(rawUrl)) {
-      try {
-        const resolved = await getDownloadURL(ref(storage, rawUrl));
-        return appendCacheBust(resolved, cacheBust);
-      } catch {
-        // Fall through to imageUrls / storagePath
-      }
-    }
-  }
-
-  if (Array.isArray(invoice.imageUrls) && invoice.imageUrls.length > 0) {
-    const firstUrl = String(invoice.imageUrls[0] || '').trim();
-    if (/^https?:\/\//i.test(firstUrl)) {
-      return appendCacheBust(firstUrl, cacheBust);
-    }
-    if (/^gs:\/\//i.test(firstUrl)) {
-      try {
-        const resolved = await getDownloadURL(ref(storage, firstUrl));
-        return appendCacheBust(resolved, cacheBust);
-      } catch {
-        // Fall through to storagePath
-      }
-    }
-  }
-
-  if (invoice.storagePath) {
-    try {
-      const resolved = await getDownloadURL(ref(storage, invoice.storagePath));
-      return appendCacheBust(resolved, cacheBust);
-    } catch {
-      // Fall through to sibling/source lookup
-    }
-  }
-
-  if (
-    invoice.duplicatedFromInvoiceId ||
-    invoice.isDuplicatedImageRef ||
-    invoice.isDuplicate
-  ) {
-    return resolveAndBackfillDuplicateImage(invoice, cacheBust);
-  }
-
-  return null;
-}
-
-export interface UpdateInvoicePayload {
-  supplier: string;
-  accountNumber?: string;
-  invoiceNumber: string;
-  date: string;
-  status: 'paid' | 'due' | 'overdue';
-  paymentConfirmationNumber?: string | null;
-  items: InvoiceLineItem[];
-  subtotal: number;
-  taxAmount: number;
-  taxLabel?: string;
-  taxRate?: number;
-  invoiceTaxMode?: InvoiceTaxMode;
-  originalTotal?: number;
-  creditNoteAmount?: number;
-  total: number;
-  creditTerms?: string;
-  dueDate?: string | null;
-  markupPercent?: number | null;
-  defaultMinMarkupPercent?: number;
-  extractionValidation?: ExtractionValidation;
-}
-
-export interface CreateInvoicePayload extends UpdateInvoicePayload {
-  dueDate?: string | null;
-  currency?: string;
-  imageUrl?: string | null;
-  imageUrls?: string[];
-  storagePath?: string | null;
-  hasLocalPhoto?: boolean;
-  imageSynced?: boolean;
-  imageRotation?: number;
-  isDuplicatedImageRef?: boolean;
-  duplicatedFromInvoiceId?: string | null;
-  creditTerms?: string;
-  scannedByActor?: string;
-  scannedByCode?: string;
-  scannedByLabel?: string;
-  scannedByName?: string;
-  scannedByRole?: 'staff' | 'admin';
-  isDuplicate?: boolean;
-  hasPriceSpike?: boolean;
-  priceSpikePercent?: number;
-  hasDiscrepancy?: boolean;
-  returnsTotal?: number;
-}
-
-export async function createInvoiceRecord(
-  uid: string,
-  payload: CreateInvoicePayload,
-): Promise<InvoiceRecord> {
-  const cleanUid = String(uid || '').trim();
-  if (!cleanUid) {
-    throw new Error('User ID is required to create an invoice.');
-  }
-  const isImmediateTerms = isImmediatePaymentTerms(payload.creditTerms);
-  const isPaid = payload.status === 'paid' || isImmediateTerms;
-  const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
-  if (isPaid && !isImmediateTerms && !cleanConfirmation) {
-    throw new Error('Payment confirmation number is required.');
-  }
-  const serializedItems = payload.items.map((item) => ({
-    nameEn: item.nameEn.trim(),
-    nameZh: (item.nameZh || item.nameEn).trim(),
-    quantity: Number(item.quantity) || 1,
-    unitPrice: Number(item.unitPrice) || 0,
-    totalPrice: Number(item.totalPrice) || 0,
-    ...(item.itemCode ? { itemCode: item.itemCode } : {}),
-  }));
-  const cleanSupplier = payload.supplier.trim() || 'Unknown Supplier';
-  const cleanAccountNumber = String(payload.accountNumber || '').trim();
-  const cleanInvoiceNumber = payload.invoiceNumber.trim() || '—';
-  const cleanDate = payload.date.trim() || new Date().toISOString().slice(0, 10);
-  const cleanCurrency = String(payload.currency || 'JMD').trim() || 'JMD';
-  const subtotal = Number(payload.subtotal) || 0;
-  const taxAmount = Number(payload.taxAmount) || 0;
-  const total = Number(payload.total) || 0;
-  const nowIso = new Date().toISOString();
-  const explicitDue = String(payload.dueDate || '').trim();
-  const effectiveDueDate =
-    explicitDue && explicitDue !== '—'
-      ? explicitDue
-      : isImmediatePaymentTerms(payload.creditTerms)
-        ? ''
-        : cleanDate;
-
-  const cleanImageUrls = Array.isArray(payload.imageUrls)
-    ? payload.imageUrls.filter((u): u is string => isRemoteOrStorageUrl(u))
-    : [];
-  const rawPrimaryUrl = String(payload.imageUrl || '').trim();
-  const cleanImageUrl = isRemoteOrStorageUrl(rawPrimaryUrl)
-    ? rawPrimaryUrl
-    : cleanImageUrls[0] || '';
-  const effectiveImageUrls =
-    cleanImageUrls.length > 0
-      ? cleanImageUrls
-      : cleanImageUrl
-        ? [cleanImageUrl]
-        : [];
-  const cleanStoragePath = String(payload.storagePath || '').trim();
-  const hasImageRef = Boolean(
-    cleanImageUrl || effectiveImageUrls.length > 0 || cleanStoragePath,
-  );
-  const hasLocalPhoto = Boolean(payload.hasLocalPhoto);
-  const imageSynced = hasImageRef;
-  const isDuplicatedImageRef = Boolean(payload.isDuplicatedImageRef && hasImageRef);
-  const duplicatedFromInvoiceId =
-    isDuplicatedImageRef || hasLocalPhoto || payload.imageSynced === false
-      ? String(payload.duplicatedFromInvoiceId || '').trim() || null
-      : null;
-
-  const sanitizedValidation = sanitizeExtractionValidation(
-    payload.extractionValidation,
-  );
-  const shouldPersistValidation = Boolean(
-    sanitizedValidation &&
-      (sanitizedValidation.needsReview ||
-        sanitizedValidation.reasons.length > 0 ||
-        sanitizedValidation.reviewedAt),
-  );
-
-  const newReceiptDoc = {
-    uid: cleanUid,
-    userId: cleanUid,
-    ownerUid: cleanUid,
-    adminUid: cleanUid,
-    companyName: cleanSupplier,
-    supplierName: cleanSupplier,
-    ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
-    invoiceNumber: cleanInvoiceNumber,
-    invoiceDate: cleanDate,
-    dueDate: effectiveDueDate,
-    creditTerms: payload.creditTerms || '',
-    currency: cleanCurrency,
-    isPaid,
-    paid: isPaid,
-    status: isPaid ? 'paid' : 'VERIFIED',
-    paidAt: isPaid ? serverTimestamp() : null,
-    paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
-    paymentRef: isPaid ? cleanConfirmation : null,
-    items: serializedItems,
-    subtotal,
-    ...(Number(payload.returnsTotal) > 0
-      ? { returnsTotal: Number(Math.abs(Number(payload.returnsTotal)).toFixed(2)) }
-      : {}),
-    taxAmount,
-    ...(payload.taxLabel ? { taxLabel: String(payload.taxLabel).trim() } : {}),
-    ...(typeof payload.taxRate === 'number' && payload.taxRate > 0
-      ? { taxRate: payload.taxRate }
-      : {}),
-    invoiceTaxMode:
-      normalizeInvoiceTaxMode(payload.invoiceTaxMode) ||
-      resolveInvoiceTaxMode({
-        items: serializedItems,
-        subtotal,
-        taxAmount,
-        total,
-        returnsTotal: Number(payload.returnsTotal) || 0,
-      }),
-    originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
-    creditNoteAmount: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0),
-    creditAmount: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0),
-    creditNote: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0),
-    isCreditNote: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0) > 0,
-    hasCreditNote: Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0) > 0,
-    total,
-    adjustedTotal: total,
-    ...(payload.markupPercent !== undefined &&
-    payload.markupPercent !== null &&
-    Number.isFinite(Number(payload.markupPercent))
-      ? { markupPercent: Math.max(0, Number(payload.markupPercent)) }
-      : {}),
-    imageUrl: cleanImageUrl,
-    imageUrls: effectiveImageUrls,
-    storagePath: cleanStoragePath,
-    imageSynced,
-    ...(hasLocalPhoto ? { hasLocalPhoto: true } : {}),
-    ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
-    ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
-    isDuplicate: Boolean(payload.isDuplicate),
-    ...(shouldPersistValidation && sanitizedValidation
-      ? { extractionValidation: sanitizedValidation }
-      : {}),
-    scannedByRole: 'admin',
-    scannedByLabel: payload.scannedByActor || 'Admin',
-    scannedAt: nowIso,
-    entrySource: 'manual',
-    source: 'BIMWebPortal',
-    pendingSync: false,
-    cloudSynced: true,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-
-  const docRef = await addDoc(collection(db, 'receipts'), newReceiptDoc);
-
-  void applyStoreStatsDelta(
-    cleanUid,
-    null,
-    newReceiptDoc,
-    payload.defaultMinMarkupPercent,
-  ).catch(() => {});
-
-  return {
-    id: docRef.id,
-    supplier: cleanSupplier,
-    invoiceNumber: cleanInvoiceNumber,
-    date: cleanDate,
-    dueDate: effectiveDueDate || '—',
-    status: payload.status,
-    subtotal,
-    total,
-    taxAmount,
-    currency: cleanCurrency,
-    imageUrl: cleanImageUrl || null,
-    ...(effectiveImageUrls.length > 0 ? { imageUrls: effectiveImageUrls } : {}),
-    storagePath: cleanStoragePath || null,
-    imageSynced,
-    ...(hasLocalPhoto ? { hasLocalPhoto: true } : {}),
-    ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
-    ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
-    ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
-    creditTerms: payload.creditTerms,
-    scannedByActor: payload.scannedByActor || 'Admin',
-    scannedDate: cleanDate,
-    createdAtMs: Date.now(),
-    postedToQuickBooks: false,
-    paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
-    isDuplicate: Boolean(payload.isDuplicate),
-    ...(shouldPersistValidation && sanitizedValidation
-      ? { extractionValidation: sanitizedValidation }
-      : {}),
-    items: serializedItems,
-  };
-}
-
-export async function markInvoiceExtractionReviewed(
-  invoice: InvoiceRecord,
-): Promise<ExtractionValidation> {
-  const reviewedAt = new Date().toISOString();
-  const nextValidation: ExtractionValidation =
-    sanitizeExtractionValidation({
-      ...(invoice.extractionValidation || {}),
-      needsReview: false,
-      reasons: invoice.extractionValidation?.reasons || [],
-      flaggedFields: invoice.extractionValidation?.flaggedFields || [],
-      reviewedAt,
-    }) || {
-      needsReview: false,
-      reasons: [],
-      flaggedFields: [],
-      reviewedAt,
-    };
-
-  const receiptRef = doc(db, 'receipts', invoice.id);
-  await updateDoc(receiptRef, {
-    extractionValidation: nextValidation,
-    updatedAt: serverTimestamp(),
-  });
-  return nextValidation;
-}
-
-export async function uploadInvoiceImageToStorage(
-  uid: string,
-  invoiceId: string,
-  blob: Blob,
-): Promise<{ imageUrl: string; storagePath: string }> {
-  const cleanUid = String(uid || '').trim();
-  const cleanId = String(invoiceId || '').trim();
-  if (!cleanUid || !cleanId) {
-    throw new Error('Missing UID or invoice ID for image upload.');
-  }
-  const storagePath = `users/${cleanUid}/invoices/${cleanId}.jpg`;
-  const storageRef = ref(storage, storagePath);
-  await uploadBytes(storageRef, blob, { contentType: 'image/jpeg' });
-  const imageUrl = await getDownloadURL(storageRef);
-  return { imageUrl, storagePath };
-}
-
-export async function incrementScanUsage(ownerUid: string): Promise<void> {
-  const cleanUid = String(ownerUid || '').trim();
-  if (!cleanUid) return;
-  await setDoc(
-    doc(db, 'users', cleanUid, 'usage', getCurrentPeriodKey()),
-    {
-      scanCount: increment(1),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  );
-}
-
-export async function saveScannedInvoiceWithImage(
-  uid: string,
-  payload: CreateInvoicePayload,
-  imageBlob?: Blob | null,
-  existingSuppliers: SupplierProfileRecord[] = [],
-): Promise<{
-  invoice: InvoiceRecord;
-  createdSupplier?: SupplierProfileRecord;
-}> {
-  const cleanUid = String(uid || '').trim();
-  if (!cleanUid) {
-    throw new Error('User ID is required to save a scanned invoice.');
-  }
-  const isImmediateTerms = isImmediatePaymentTerms(payload.creditTerms);
-  const isPaid = payload.status === 'paid' || isImmediateTerms;
-  const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
-  if (isPaid && !isImmediateTerms && !cleanConfirmation) {
-    throw new Error('Payment confirmation number is required.');
-  }
-
-  const invoiceId = doc(collection(db, 'receipts')).id;
-  let uploadedImageUrl = payload.imageUrl || '';
-  let uploadedStoragePath = payload.storagePath || '';
-  if (imageBlob) {
-    const uploaded = await uploadInvoiceImageToStorage(cleanUid, invoiceId, imageBlob);
-    uploadedImageUrl = uploaded.imageUrl;
-    uploadedStoragePath = uploaded.storagePath;
-  }
-
-  const serializedItems = payload.items.map((item) => {
-    const cleanSku = String(item.itemCode ?? item.sku ?? '').trim();
-    return {
-      name: item.nameEn.trim(),
-      nameEn: item.nameEn.trim(),
-      nameZh: (item.nameZh || item.nameEn).trim(),
-      quantity: Number(item.quantity) || 1,
-      unitPrice: Number(item.unitPrice) || 0,
-      totalPrice: Number(item.totalPrice) || 0,
-      price: Number(item.totalPrice) || 0,
-      ...(cleanSku ? { itemCode: cleanSku, sku: cleanSku } : {}),
-      ...(item.uom ? { uom: item.uom } : {}),
-      ...(item.gctAmount !== undefined && item.gctAmount !== null
-        ? { gctAmount: Number(item.gctAmount) || 0 }
-        : {}),
-      ...(normalizeLineItemTaxMode(item.taxMode)
-        ? { taxMode: normalizeLineItemTaxMode(item.taxMode) }
-        : {}),
-      ...(item.isPromotional ? { isPromotional: true } : {}),
-      ...(item.isSample ? { isSample: true } : {}),
-      ...(item.isCasePackPricing
-        ? {
-            isCasePackPricing: true,
-            casePackMultiplier: item.casePackMultiplier ?? null,
+      if (dupFromId) {
+        const candidateRefs = [
+          doc(db, 'receipts', dupFromId),
+          ...(ownerUid ? [doc(db, 'users', ownerUid, 'invoices', dupFromId)] : []),
+        ];
+        for (const cRef of candidateRefs) {
+          const snap = await getDoc(cRef).catch(() => null);
+          if (snap && snap.exists()) {
+            const d = snap.data() as Record<string, unknown>;
+            if (d.deleted || d.isDeleted) continue;
+            const hasCloud =
+              isRemoteOrStorageUrl(d.imageUrl) ||
+              (Array.isArray(d.imageUrls) && d.imageUrls.some((u) => isRemoteOrStorageUrl(u))) ||
+              (typeof d.storagePath === 'string' && d.storagePath.trim().length > 0);
+            if (hasCloud) {
+              sourceDocId = snap.id;
+              sourceData = d;
+              break;
+            }
           }
-        : {}),
-    };
-  });
-
-  const cleanSupplier = payload.supplier.trim() || 'Unknown Supplier';
-  const cleanAccountNumber = String(payload.accountNumber || '').trim();
-  const cleanInvoiceNumber = payload.invoiceNumber.trim() || '—';
-  const cleanDate = payload.date.trim() || new Date().toISOString().slice(0, 10);
-  const cleanCurrency = String(payload.currency || 'JMD').trim().toUpperCase() || 'JMD';
-  const subtotal = Number(payload.subtotal) || 0;
-  const taxAmount = Number(payload.taxAmount) || 0;
-  const total = Number(payload.total) || 0;
-  const creditNoteAmount = Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0);
-  const nowIso = new Date().toISOString();
-  const explicitDue = String(payload.dueDate || '').trim();
-  const effectiveDueDate =
-    explicitDue && explicitDue !== '—'
-      ? explicitDue
-      : isImmediatePaymentTerms(payload.creditTerms)
-        ? ''
-        : '';
-
-  const activeStaffSession = getStoredStaffSession();
-  const isStaffUpload =
-    payload.scannedByRole === 'staff' || Boolean(activeStaffSession?.code);
-  const uploadStaffCode = isStaffUpload
-    ? String(payload.scannedByCode || activeStaffSession?.code || '')
-        .trim()
-        .toUpperCase()
-    : '';
-  const uploadStaffName = isStaffUpload
-    ? String(payload.scannedByName || activeStaffSession?.label || '').trim()
-    : '';
-  const uploadActorRole: 'staff' | 'admin' = isStaffUpload ? 'staff' : 'admin';
-  const uploadActorDisplay = isStaffUpload
-    ? uploadStaffName || uploadStaffCode || 'Staff'
-    : 'Admin';
-
-  const firestoreDoc = {
-    uid: cleanUid,
-    userId: cleanUid,
-    ownerUid: cleanUid,
-    adminUid: cleanUid,
-    firestoreId: invoiceId,
-    companyName: cleanSupplier,
-    supplier: cleanSupplier,
-    supplierName: cleanSupplier,
-    ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
-    invoiceNumber: cleanInvoiceNumber,
-    invoiceDate: cleanDate,
-    dueDate: effectiveDueDate,
-    creditTerms: payload.creditTerms || '',
-    currency: cleanCurrency,
-    isPaid,
-    paid: isPaid,
-    status: isPaid ? 'paid' : 'VERIFIED',
-    paidAt: isPaid ? serverTimestamp() : null,
-    paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
-    paymentRef: isPaid ? cleanConfirmation : null,
-    items: serializedItems,
-    subtotal,
-    ...(Number(payload.returnsTotal) > 0
-      ? { returnsTotal: Number(Math.abs(Number(payload.returnsTotal)).toFixed(2)) }
-      : {}),
-    taxAmount,
-    ...(payload.taxLabel ? { taxLabel: String(payload.taxLabel).trim() } : {}),
-    ...(typeof payload.taxRate === 'number' && payload.taxRate > 0
-      ? { taxRate: payload.taxRate }
-      : {}),
-    invoiceTaxMode:
-      normalizeInvoiceTaxMode(payload.invoiceTaxMode) ||
-      resolveInvoiceTaxMode({
-        items: serializedItems,
-        subtotal,
-        taxAmount,
-        total,
-        returnsTotal: Number(payload.returnsTotal) || 0,
-      }),
-    originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
-    creditNoteAmount,
-    creditAmount: creditNoteAmount,
-    creditNote: creditNoteAmount,
-    isCreditNote: creditNoteAmount > 0,
-    hasCreditNote: creditNoteAmount > 0,
-    total,
-    adjustedTotal: total,
-    ...(payload.markupPercent !== undefined &&
-    payload.markupPercent !== null &&
-    Number.isFinite(Number(payload.markupPercent))
-      ? { markupPercent: Math.max(0, Number(payload.markupPercent)) }
-      : {}),
-    imageUrl: uploadedImageUrl,
-    storagePath: uploadedStoragePath,
-    hasPriceSpike: Boolean(payload.hasPriceSpike),
-    priceSpikePercent: Number(payload.priceSpikePercent) || 0,
-    hasDiscrepancy: Boolean(payload.hasDiscrepancy),
-    imageSynced: Boolean(uploadedImageUrl && uploadedImageUrl.startsWith('http')),
-    isDuplicate: Boolean(payload.isDuplicate),
-    scannedByRole: uploadActorRole,
-    actorRole: uploadActorRole,
-    createdByUid: auth.currentUser?.uid || cleanUid,
-    updatedByUid: auth.currentUser?.uid || cleanUid,
-    scannedByActor: uploadActorDisplay,
-    scannedByLabel: uploadActorDisplay,
-    ...(uploadStaffCode
-      ? { scannedByCode: uploadStaffCode, staffCode: uploadStaffCode }
-      : {}),
-    ...(uploadStaffName
-      ? { scannedByName: uploadStaffName, staffName: uploadStaffName }
-      : {}),
-    scannedAt: nowIso,
-    entrySource: 'web_upload',
-    source: 'BIMWebPortal',
-    pendingSync: false,
-    cloudSynced: true,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-
-  await setDoc(doc(db, 'receipts', invoiceId), firestoreDoc, { merge: true });
-
-  void applyStoreStatsDelta(
-    cleanUid,
-    null,
-    firestoreDoc,
-    payload.defaultMinMarkupPercent,
-  ).catch(() => {});
-
-  // Mirror to user-scoped invoices in background
-  void setDoc(doc(db, 'users', cleanUid, 'invoices', invoiceId), firestoreDoc, {
-    merge: true,
-  }).catch(() => { });
-
-  // Ensure supplier profile exists for new suppliers, or safely backfill blank accountNumber on existing supplier
-  let createdSupplier: SupplierProfileRecord | undefined;
-  const supNorm = normalizeSupplierLookupKey(cleanSupplier);
-  const matchedExistingSupplier =
-    cleanSupplier !== 'Unknown Supplier'
-      ? matchSupplierProfileByName(cleanSupplier, existingSuppliers)
-      : null;
-  if (supNorm && cleanSupplier !== 'Unknown Supplier' && !matchedExistingSupplier) {
-    createdSupplier = await saveSupplierProfile(cleanUid, {
-      id: `sup-${Date.now()}`,
-      name: cleanSupplier,
-      category: '',
-      phone: '',
-      whatsapp: '',
-      accountCode: cleanAccountNumber,
-      creditTerms: String(payload.creditTerms || '').trim(),
-      notes: '',
-      logoUrl: '',
-      colorCode: '',
-    }).catch(() => undefined);
-  } else if (
-    matchedExistingSupplier &&
-    cleanAccountNumber &&
-    !getSavedSupplierAccountNumber(matchedExistingSupplier)
-  ) {
-    await setDoc(
-      doc(db, 'users', cleanUid, 'suppliers', matchedExistingSupplier.id),
-      {
-        accountNumber: cleanAccountNumber,
-        accountCode: cleanAccountNumber,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    ).catch(() => {});
-    createdSupplier = {
-      ...matchedExistingSupplier,
-      accountCode: cleanAccountNumber,
-      accountNumber: cleanAccountNumber,
-    };
-  }
-
-  const record: InvoiceRecord = {
-    id: invoiceId,
-    supplier: cleanSupplier,
-    ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
-    invoiceNumber: cleanInvoiceNumber,
-    date: cleanDate,
-    dueDate: effectiveDueDate || '—',
-    status: resolveEffectiveInvoiceStatus({
-      status: isPaid ? 'paid' : 'due',
-      date: cleanDate,
-      dueDate: effectiveDueDate || '—',
-      creditTerms: payload.creditTerms || '',
-      supplier: cleanSupplier,
-    }),
-    subtotal,
-    originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
-    total,
-    taxAmount,
-    currency: cleanCurrency,
-    imageUrl: uploadedImageUrl || null,
-    storagePath: uploadedStoragePath || null,
-    creditTerms: payload.creditTerms || undefined,
-    scannedByActor: uploadActorDisplay,
-    ...(uploadStaffCode ? { scannedByCode: uploadStaffCode } : {}),
-    scannedByLabel: uploadActorDisplay,
-    ...(uploadStaffName ? { scannedByName: uploadStaffName } : {}),
-    scannedByRole: uploadActorRole,
-    scannedDate: nowIso.slice(0, 10),
-    createdAtMs: Date.now(),
-    postedToQuickBooks: false,
-    paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
-    isDuplicate: Boolean(payload.isDuplicate),
-    creditNoteAmount,
-    creditAmount: creditNoteAmount,
-    isCreditNote: creditNoteAmount > 0,
-    hasCreditNote: creditNoteAmount > 0,
-    items: serializedItems,
-  };
-
-  return { invoice: record, createdSupplier };
-}
-
-export function subscribeToStoreReceipts(
-  uid: string,
-  options: {
-    currency?: string;
-    staffCodes?: StaffCodeRecord[];
-    activeStaffUids?: string[];
-  },
-  onInvoices: (
-    invoices: InvoiceRecord[],
-    lastVisibleDoc?: QueryDocumentSnapshot | null,
-  ) => void,
-  onError?: (err: unknown) => void,
-): () => void {
-  const cleanUid = String(uid || '').trim();
-  if (!cleanUid) {
-    return () => { };
-  }
-
-  const staffCodes = Array.isArray(options.staffCodes) ? options.staffCodes : [];
-  const defaultCurrency = String(options.currency || 'JMD');
-  const staffLabelByCode = new Map<string, string>();
-  const staffCodeSet = new Set<string>();
-  const activeStaffUidSet = new Set<string>(
-    Array.isArray(options.activeStaffUids)
-      ? options.activeStaffUids.map((u) => String(u || '').trim()).filter(Boolean)
-      : [],
-  );
-
-  for (const sc of staffCodes) {
-    const code = String(sc.code || '').trim().toUpperCase();
-    if (!code) continue;
-    staffCodeSet.add(code);
-    if (sc.label) staffLabelByCode.set(code, String(sc.label).trim());
-    if (sc.claimedByUid) activeStaffUidSet.add(String(sc.claimedByUid).trim());
-  }
-
-  const docsBySource = new Map<string, Map<string, Record<string, unknown>>>();
-  let lastPrimaryDoc: QueryDocumentSnapshot | null = null;
-  let disposed = false;
-
-  const toMillis = (val: unknown): number => {
-    if (!val) return 0;
-    if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
-    if (typeof (val as { toMillis?: () => number }).toMillis === 'function') {
-      return (val as { toMillis: () => number }).toMillis();
-    }
-    if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
-      return (val as { toDate: () => Date }).toDate().getTime();
-    }
-    if (typeof (val as { seconds?: number }).seconds === 'number') {
-      return (val as { seconds: number }).seconds * 1000;
-    }
-    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
-    const parsed = Date.parse(String(val));
-    return Number.isNaN(parsed) ? 0 : parsed;
-  };
-
-  let snapshotEmitCount = 0;
-  const emitMerged = () => {
-    if (disposed) return;
-    const tEmitStart = performance.now();
-    snapshotEmitCount += 1;
-    const mergedDocsById = new Map<string, Record<string, unknown>>();
-    const docPathsById = new Map<string, Set<string>>();
-    docsBySource.forEach((sourceMap) => {
-      sourceMap.forEach((docData, docId) => {
-        const refPath = String(docData.__refPath || `receipts/${docId}`);
-        const pathSet = docPathsById.get(docId) || new Set<string>();
-        pathSet.add(refPath);
-        docPathsById.set(docId, pathSet);
-        if (!mergedDocsById.has(docId)) {
-          mergedDocsById.set(docId, docData);
         }
-      });
-    });
-
-    const invoicesWithOrder: Array<{ sortMs: number; record: InvoiceRecord }> = [];
-    const seenClientIdsLive = new Set<string>();
-    mergedDocsById.forEach((data, docId) => {
-      const docPaths = Array.from(
-        docPathsById.get(docId) || [`receipts/${docId}`],
-      );
-      const rawFieldId = String(data.id || '').trim();
-      const isLocallyDeleted =
-        deletedInvoiceIdsSet.has(docId) ||
-        (rawFieldId && deletedInvoiceIdsSet.has(rawFieldId)) ||
-        docPaths.some((p) => {
-          const segId = p.split('/').pop();
-          return Boolean(segId && deletedInvoiceIdsSet.has(segId));
-        });
-      if (isLocallyDeleted || isExcludedReceiptRecord(data)) return;
-      const rawClientId = data.clientId ? String(data.clientId).trim() : '';
-      if (rawClientId) {
-        if (seenClientIdsLive.has(rawClientId)) return;
-        seenClientIdsLive.add(rawClientId);
       }
-      const docUid = String(data.uid || '').trim();
-      const docUserId = String(data.userId || '').trim();
-      const docAdminUid = String(data.adminUid || '').trim();
-      const docOwnerUid = String(data.ownerUid || '').trim();
-      const docStaffCode = String(
-        data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
-      )
-        .trim()
-        .toUpperCase();
-      const isWorkspaceDoc =
-        docUid === cleanUid ||
-        docUserId === cleanUid ||
-        docAdminUid === cleanUid ||
-        docOwnerUid === cleanUid ||
-        (docUid && activeStaffUidSet.has(docUid)) ||
-        (docStaffCode && staffCodeSet.has(docStaffCode));
-      if (!isWorkspaceDoc) return;
 
-      const totalNum = Number(
-        data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0,
-      );
-      const taxNum = Number(data.taxAmount ?? data.gctAmount ?? 0);
-      const subtotalNum = Number(
-        data.subtotal ?? Math.max(0, totalNum - taxNum),
-      );
-      const creditNoteAmount = Math.max(
-        0,
-        Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0) || 0,
-      );
-      const isCreditNote = Boolean(
-        data.isCreditNote || data.hasCreditNote || creditNoteAmount > 0,
-      );
+      if (!sourceData && ownerUid && normInvNo && normInvNo !== '—') {
+        const normInvLower = normInvNo.toLowerCase();
+        const queryVariants = Array.from(
+          new Set([normInvNo, normInvNo.toUpperCase(), normInvLower]),
+        );
+        const [scopedSnaps, rootSnaps] = await Promise.all([
+          Promise.all(
+            queryVariants.map((invVal) =>
+              getDocs(
+                query(
+                  collection(db, 'users', ownerUid, 'invoices'),
+                  where('invoiceNumber', '==', invVal),
+                  limit(10),
+                ),
+              ).catch(() => null),
+            ),
+          ),
+          Promise.all(
+            queryVariants.map((invVal) =>
+              getDocs(
+                query(
+                  collection(db, 'receipts'),
+                  where('uid', '==', ownerUid),
+                  where('invoiceNumber', '==', invVal),
+                  limit(10),
+                ),
+              ).catch(() => null),
+            ),
+          ),
+        ]);
+        const candidates = [
+          ...scopedSnaps.flatMap((s) => s?.docs || []),
+          ...rootSnaps.flatMap((s) => s?.docs || []),
+        ];
+        let fallbackNoSupplierMatch: { id: string; data: Record<string, unknown> } | null = null;
+        for (const d of candidates) {
+          if (d.id === invoice.id) continue;
+          const raw = (d.data() || {}) as Record<string, unknown>;
+          if (raw.deleted || raw.isDeleted) continue;
+          const candInvLower = String(raw.invoiceNumber || '').trim().toLowerCase();
+          if (candInvLower !== normInvLower) continue;
+          const hasCloud =
+            isRemoteOrStorageUrl(raw.imageUrl) ||
+            (Array.isArray(raw.imageUrls) && raw.imageUrls.some((u) => isRemoteOrStorageUrl(u))) ||
+            (typeof raw.storagePath === 'string' && raw.storagePath.trim().length > 0);
+          if (!hasCloud) continue;
+          const candSup = String(
+            raw.companyName || raw.supplier || raw.supplierName || raw.storeName || '',
+          )
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+          if (normSup && candSup === normSup) {
+            sourceDocId = d.id;
+            sourceData = raw;
+            break;
+          }
+          if (!fallbackNoSupplierMatch) {
+            fallbackNoSupplierMatch = { id: d.id, data: raw };
+          }
+        }
+        if (!sourceData && fallbackNoSupplierMatch) {
+          sourceDocId = fallbackNoSupplierMatch.id;
+          sourceData = fallbackNoSupplierMatch.data;
+        }
+      }
 
-      const rawImageUrls = Array.isArray(data.imageUrls)
-        ? data.imageUrls.filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
+      if (!sourceData) return null;
+
+      const srcImageUrls = Array.isArray(sourceData.imageUrls)
+        ? sourceData.imageUrls.filter((u): u is string => isRemoteOrStorageUrl(u))
         : [];
-      const directUrl =
-        typeof data.imageUrl === 'string' && data.imageUrl.startsWith('http')
-          ? data.imageUrl
-          : rawImageUrls[0] || null;
-      const storagePath =
-        typeof data.storagePath === 'string' && data.storagePath.trim()
-          ? data.storagePath.trim()
+      const srcImageUrl = isRemoteOrStorageUrl(sourceData.imageUrl)
+        ? sourceData.imageUrl.trim()
+        : srcImageUrls[0] || '';
+      const srcStoragePath =
+        typeof sourceData.storagePath === 'string' && sourceData.storagePath.trim()
+          ? sourceData.storagePath.trim()
+          : '';
+
+      let resolvedUrl: string | null = null;
+      if (srcImageUrl && /^https?:\/\//i.test(srcImageUrl)) {
+        resolvedUrl = srcImageUrl;
+      } else if (srcStoragePath) {
+        try {
+          resolvedUrl = await getDownloadURL(ref(storage, srcStoragePath));
+        } catch {
+          resolvedUrl = null;
+        }
+      } else if (srcImageUrl && /^gs:\/\//i.test(srcImageUrl)) {
+        try {
+          resolvedUrl = await getDownloadURL(ref(storage, srcImageUrl));
+        } catch {
+          resolvedUrl = null;
+        }
+      }
+
+      if (!resolvedUrl) return null;
+
+      const effectiveUrls =
+        srcImageUrls.length > 0 ? srcImageUrls : [resolvedUrl];
+      const backfillPatch: Record<string, unknown> = {
+        imageUrl: resolvedUrl,
+        imageUrls: effectiveUrls,
+        ...(srcStoragePath ? { storagePath: srcStoragePath } : {}),
+        imageSynced: true,
+        isDuplicatedImageRef: true,
+        ...(sourceDocId ? { duplicatedFromInvoiceId: sourceDocId } : {}),
+      };
+
+      if (invoice.id) {
+        void updateDoc(doc(db, 'receipts', invoice.id), backfillPatch).catch(() => { });
+        if (ownerUid) {
+          void updateDoc(
+            doc(db, 'users', ownerUid, 'invoices', invoice.id),
+            backfillPatch,
+          ).catch(() => { });
+        }
+      }
+
+      return appendCacheBust(resolvedUrl, cacheBust);
+    }
+
+    export async function resolveInvoiceImageUrl(
+      invoice: InvoiceRecord,
+      options?: { preferStoragePath?: boolean; cacheBust?: number },
+    ): Promise<string | null> {
+      const preferStoragePath = Boolean(options?.preferStoragePath);
+      const cacheBust = options?.cacheBust;
+
+      if (preferStoragePath && invoice.storagePath) {
+        try {
+          const freshUrl = await getDownloadURL(ref(storage, invoice.storagePath));
+          return appendCacheBust(freshUrl, cacheBust);
+        } catch {
+          // Fall through to imageUrl if storagePath lookup fails
+        }
+      }
+
+      if (invoice.imageUrl && isRemoteOrStorageUrl(invoice.imageUrl)) {
+        const rawUrl = invoice.imageUrl.trim();
+        if (/^https?:\/\//i.test(rawUrl)) {
+          return appendCacheBust(rawUrl, cacheBust);
+        }
+        if (/^gs:\/\//i.test(rawUrl)) {
+          try {
+            const resolved = await getDownloadURL(ref(storage, rawUrl));
+            return appendCacheBust(resolved, cacheBust);
+          } catch {
+            // Fall through to imageUrls / storagePath
+          }
+        }
+      }
+
+      if (Array.isArray(invoice.imageUrls) && invoice.imageUrls.length > 0) {
+        const firstUrl = String(invoice.imageUrls[0] || '').trim();
+        if (/^https?:\/\//i.test(firstUrl)) {
+          return appendCacheBust(firstUrl, cacheBust);
+        }
+        if (/^gs:\/\//i.test(firstUrl)) {
+          try {
+            const resolved = await getDownloadURL(ref(storage, firstUrl));
+            return appendCacheBust(resolved, cacheBust);
+          } catch {
+            // Fall through to storagePath
+          }
+        }
+      }
+
+      if (invoice.storagePath) {
+        try {
+          const resolved = await getDownloadURL(ref(storage, invoice.storagePath));
+          return appendCacheBust(resolved, cacheBust);
+        } catch {
+          // Fall through to sibling/source lookup
+        }
+      }
+
+      if (
+        invoice.duplicatedFromInvoiceId ||
+        invoice.isDuplicatedImageRef ||
+        invoice.isDuplicate
+      ) {
+        return resolveAndBackfillDuplicateImage(invoice, cacheBust);
+      }
+
+      return null;
+    }
+
+    export interface UpdateInvoicePayload {
+      supplier: string;
+      accountNumber?: string;
+      invoiceNumber: string;
+      date: string;
+      status: 'paid' | 'due' | 'overdue';
+      paymentConfirmationNumber?: string | null;
+      items: InvoiceLineItem[];
+      subtotal: number;
+      taxAmount: number;
+      taxLabel?: string;
+      taxRate?: number;
+      invoiceTaxMode?: InvoiceTaxMode;
+      originalTotal?: number;
+      creditNoteAmount?: number;
+      total: number;
+      creditTerms?: string;
+      dueDate?: string | null;
+      markupPercent?: number | null;
+      defaultMinMarkupPercent?: number;
+      extractionValidation?: ExtractionValidation;
+    }
+
+    export interface CreateInvoicePayload extends UpdateInvoicePayload {
+      dueDate?: string | null;
+      currency?: string;
+      imageUrl?: string | null;
+      imageUrls?: string[];
+      storagePath?: string | null;
+      hasLocalPhoto?: boolean;
+      imageSynced?: boolean;
+      imageRotation?: number;
+      isDuplicatedImageRef?: boolean;
+      duplicatedFromInvoiceId?: string | null;
+      creditTerms?: string;
+      scannedByActor?: string;
+      scannedByCode?: string;
+      scannedByLabel?: string;
+      scannedByName?: string;
+      scannedByRole?: 'staff' | 'admin';
+      isDuplicate?: boolean;
+      hasPriceSpike?: boolean;
+      priceSpikePercent?: number;
+      hasDiscrepancy?: boolean;
+      returnsTotal?: number;
+    }
+
+    export async function createInvoiceRecord(
+      uid: string,
+      payload: CreateInvoicePayload,
+    ): Promise<InvoiceRecord> {
+      const cleanUid = String(uid || '').trim();
+      if (!cleanUid) {
+        throw new Error('User ID is required to create an invoice.');
+      }
+      const isImmediateTerms = isImmediatePaymentTerms(payload.creditTerms);
+      const isPaid = payload.status === 'paid' || isImmediateTerms;
+      const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
+      if (isPaid && !isImmediateTerms && !cleanConfirmation) {
+        throw new Error('Payment confirmation number is required.');
+      }
+      const serializedItems = payload.items.map((item) => ({
+        nameEn: item.nameEn.trim(),
+        nameZh: (item.nameZh || item.nameEn).trim(),
+        quantity: Number(item.quantity) || 1,
+        unitPrice: Number(item.unitPrice) || 0,
+        totalPrice: Number(item.totalPrice) || 0,
+        ...(item.itemCode ? { itemCode: item.itemCode } : {}),
+      }));
+      const cleanSupplier = payload.supplier.trim() || 'Unknown Supplier';
+      const cleanAccountNumber = String(payload.accountNumber || '').trim();
+      const cleanInvoiceNumber = payload.invoiceNumber.trim() || '—';
+      const cleanDate = payload.date.trim() || new Date().toISOString().slice(0, 10);
+      const cleanCurrency = String(payload.currency || 'JMD').trim() || 'JMD';
+      const subtotal = Number(payload.subtotal) || 0;
+      const taxAmount = Number(payload.taxAmount) || 0;
+      const total = Number(payload.total) || 0;
+      const nowIso = new Date().toISOString();
+      const explicitDue = String(payload.dueDate || '').trim();
+      const effectiveDueDate =
+        explicitDue && explicitDue !== '—'
+          ? explicitDue
+          : isImmediatePaymentTerms(payload.creditTerms)
+            ? ''
+            : cleanDate;
+
+      const cleanImageUrls = Array.isArray(payload.imageUrls)
+        ? payload.imageUrls.filter((u): u is string => isRemoteOrStorageUrl(u))
+        : [];
+      const rawPrimaryUrl = String(payload.imageUrl || '').trim();
+      const cleanImageUrl = isRemoteOrStorageUrl(rawPrimaryUrl)
+        ? rawPrimaryUrl
+        : cleanImageUrls[0] || '';
+      const effectiveImageUrls =
+        cleanImageUrls.length > 0
+          ? cleanImageUrls
+          : cleanImageUrl
+            ? [cleanImageUrl]
+            : [];
+      const cleanStoragePath = String(payload.storagePath || '').trim();
+      const hasImageRef = Boolean(
+        cleanImageUrl || effectiveImageUrls.length > 0 || cleanStoragePath,
+      );
+      const hasLocalPhoto = Boolean(payload.hasLocalPhoto);
+      const imageSynced = hasImageRef;
+      const isDuplicatedImageRef = Boolean(payload.isDuplicatedImageRef && hasImageRef);
+      const duplicatedFromInvoiceId =
+        isDuplicatedImageRef || hasLocalPhoto || payload.imageSynced === false
+          ? String(payload.duplicatedFromInvoiceId || '').trim() || null
           : null;
 
-      const rawItems = Array.isArray(data.items)
-        ? data.items
-        : Array.isArray(data.lineItems)
-          ? data.lineItems
-          : [];
-      const items: InvoiceLineItem[] = rawItems.map(normalizeLineItem);
+      const sanitizedValidation = sanitizeExtractionValidation(
+        payload.extractionValidation,
+      );
+      const shouldPersistValidation = Boolean(
+        sanitizedValidation &&
+        (sanitizedValidation.needsReview ||
+          sanitizedValidation.reasons.length > 0 ||
+          sanitizedValidation.reviewedAt),
+      );
 
-      const isStaff =
-        data.scannedByRole === 'staff' || data.createdByRole === 'staff';
-      const rawLabel = normalizeOptionalActorText(
-        data.scannedByLabel ?? data.scannedBy,
-      );
-      const rawScannedByName = normalizeOptionalActorText(
-        data.scannedByName ?? data.staffName,
-      );
-      const scannedByRole: 'staff' | 'admin' = isStaff ? 'staff' : 'admin';
-      const scannedByActor = resolveInvoiceScannedByDisplay(
-        {
-          scannedByRole,
-          scannedByCode: docStaffCode,
-          scannedByLabel: rawLabel,
-          scannedByName: rawScannedByName,
-          scannedByActor: normalizeOptionalActorText(data.scannedByActor),
-        },
-        staffLabelByCode,
-      );
-      const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
-      const sortMs =
-        toMillis(data.createdAt) ||
-        toMillis(data.addedAt) ||
-        toMillis(data.uploadedAt) ||
-        toMillis(data.scannedAt) ||
-        toMillis(data.updatedAt);
+      const newReceiptDoc = {
+        uid: cleanUid,
+        userId: cleanUid,
+        ownerUid: cleanUid,
+        adminUid: cleanUid,
+        companyName: cleanSupplier,
+        supplierName: cleanSupplier,
+        ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
+        invoiceNumber: cleanInvoiceNumber,
+        invoiceDate: cleanDate,
+        dueDate: effectiveDueDate,
+        creditTerms: payload.creditTerms || '',
+        currency: cleanCurrency,
+        isPaid,
+        paid: isPaid,
+        status: isPaid ? 'paid' : 'VERIFIED',
+        paidAt: isPaid ? serverTimestamp() : null,
+        paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
+        paymentRef: isPaid ? cleanConfirmation : null,
+        items: serializedItems,
+        subtotal,
+        ...(Number(payload.returnsTotal) > 0
+          ? { returnsTotal: Number(Math.abs(Number(payload.returnsTotal)).toFixed(2)) }
+          : {}),
+        taxAmount,
+        ...(payload.taxLabel ? { taxLabel: String(payload.taxLabel).trim() } : {}),
+        ...(typeof payload.taxRate === 'number' && payload.taxRate > 0
+          ? { taxRate: payload.taxRate }
+          : {}),
+        invoiceTaxMode:
+          normalizeInvoiceTaxMode(payload.invoiceTaxMode) ||
+          resolveInvoiceTaxMode({
+            items: serializedItems,
+            subtotal,
+            taxAmount,
+            total,
+            returnsTotal: Number(payload.returnsTotal) || 0,
+          }),
+        originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
+        ...(() => {
+          const creditNoteAmt = Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0);
+          const isStandaloneCredit = creditNoteAmt > 0 && total <= 0;
+          return {
+            creditNoteAmount: creditNoteAmt,
+            creditAmount: creditNoteAmt,
+            creditNote: creditNoteAmt,
+            isCreditNote: isStandaloneCredit,
+            hasCreditNote: creditNoteAmt > 0,
+          };
+        })(),
+        total,
+        adjustedTotal: total,
+        ...(payload.markupPercent !== undefined &&
+          payload.markupPercent !== null &&
+          Number.isFinite(Number(payload.markupPercent))
+          ? { markupPercent: Math.max(0, Number(payload.markupPercent)) }
+          : {}),
+        imageUrl: cleanImageUrl,
+        imageUrls: effectiveImageUrls,
+        storagePath: cleanStoragePath,
+        imageSynced,
+        ...(hasLocalPhoto ? { hasLocalPhoto: true } : {}),
+        ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
+        ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
+        isDuplicate: Boolean(payload.isDuplicate),
+        ...(shouldPersistValidation && sanitizedValidation
+          ? { extractionValidation: sanitizedValidation }
+          : {}),
+        scannedByRole: 'admin',
+        scannedByLabel: payload.scannedByActor || 'Admin',
+        scannedAt: nowIso,
+        entrySource: 'manual',
+        source: 'BIMWebPortal',
+        pendingSync: false,
+        cloudSynced: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
 
-      invoicesWithOrder.push({
-        sortMs,
-        record: {
-          id: docId,
-          supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
-          supplierId: data.supplierId ? String(data.supplierId).trim() : null,
-          invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
-          date: formatDocDate(data.invoiceDate || data.createdAt),
-          dueDate: formatDocDate(data.dueDate),
-          status: parseInvoiceStatus(data),
-          subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
-          originalTotal: Number.isFinite(Number(data.originalTotal))
-            ? Number(data.originalTotal)
-            : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
-          total: Number.isFinite(totalNum) ? totalNum : 0,
-          taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
-          ...(data.taxLabel ? { taxLabel: String(data.taxLabel).trim() } : {}),
-          ...(Number.isFinite(Number(data.taxRate)) && Number(data.taxRate) > 0
-            ? { taxRate: Number(data.taxRate) }
-            : {}),
-          invoiceTaxMode:
-            normalizeInvoiceTaxMode(data.invoiceTaxMode) ||
-            resolveInvoiceTaxMode({
-              items,
-              subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
-              taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
-              total: Number.isFinite(totalNum) ? totalNum : 0,
-            }),
-          currency: String(data.currency || defaultCurrency),
-          ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
-          imageUrl: directUrl,
-          ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
-          storagePath,
-          ...(data.hasLocalPhoto !== undefined
-            ? { hasLocalPhoto: Boolean(data.hasLocalPhoto) }
-            : {}),
-          ...(data.imageSynced !== undefined
-            ? { imageSynced: Boolean(data.imageSynced) }
-            : {}),
-          ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
-          ...(data.duplicatedFromInvoiceId
-            ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }
-            : {}),
-          creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
-          scannedByActor,
-          ...(docStaffCode ? { scannedByCode: docStaffCode } : {}),
-          ...(rawLabel ? { scannedByLabel: rawLabel } : {}),
-          ...(rawScannedByName ? { scannedByName: rawScannedByName } : {}),
-          scannedByRole,
-          scannedDate: scannedDate !== '—' ? scannedDate : '',
-          createdAtMs: sortMs,
-          postedToQuickBooks: Boolean(data.postedToQuickBooks),
-          paymentConfirmationNumber: data.paymentConfirmationNumber
-            ? String(data.paymentConfirmationNumber).trim()
-            : null,
-          isDuplicate: Boolean(data.isDuplicate),
-          clientId: data.clientId ? String(data.clientId).trim() : null,
-          isDeleted: Boolean(data.isDeleted ?? data.deleted),
-          deletedAt: data.deletedAt ? String(data.deletedAt) : null,
-          creditNoteAmount,
-          creditAmount: creditNoteAmount,
-          isCreditNote,
-          hasCreditNote: isCreditNote,
-          markupPercent:
-            data.markupPercent !== undefined &&
-            data.markupPercent !== null &&
-            Number.isFinite(Number(data.markupPercent))
-              ? Math.max(0, Number(data.markupPercent))
-              : null,
-          priceHikeDismissed: Boolean(data.priceHikeDismissed),
-          priceCheckDismissed: Boolean(data.priceCheckDismissed),
-          duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
-          ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
-            ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
-            : {}),
-          dismissedAlertKeys: extractDismissedAlertKeys(data),
-          mergedFromSupplierId: data.mergedFromSupplierId
-            ? String(data.mergedFromSupplierId).trim()
-            : null,
-          mergedFromSupplierName: data.mergedFromSupplierName
-            ? String(data.mergedFromSupplierName).trim()
-            : null,
-          mergedFromSupplierKey: data.mergedFromSupplierKey
-            ? String(data.mergedFromSupplierKey).trim()
-            : null,
-          _docPaths: recordKnownInvoiceDocPaths(docId, docPaths),
-          items,
-        },
+      const docRef = await addDoc(collection(db, 'receipts'), newReceiptDoc);
+
+      void applyStoreStatsDelta(
+        cleanUid,
+        null,
+        newReceiptDoc,
+        payload.defaultMinMarkupPercent,
+      ).catch(() => { });
+
+      return {
+        id: docRef.id,
+        supplier: cleanSupplier,
+        invoiceNumber: cleanInvoiceNumber,
+        date: cleanDate,
+        dueDate: effectiveDueDate || '—',
+        status: payload.status,
+        subtotal,
+        total,
+        taxAmount,
+        currency: cleanCurrency,
+        imageUrl: cleanImageUrl || null,
+        ...(effectiveImageUrls.length > 0 ? { imageUrls: effectiveImageUrls } : {}),
+        storagePath: cleanStoragePath || null,
+        imageSynced,
+        ...(hasLocalPhoto ? { hasLocalPhoto: true } : {}),
+        ...(isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
+        ...(duplicatedFromInvoiceId ? { duplicatedFromInvoiceId } : {}),
+        ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
+        creditTerms: payload.creditTerms,
+        scannedByActor: payload.scannedByActor || 'Admin',
+        scannedDate: cleanDate,
+        createdAtMs: Date.now(),
+        postedToQuickBooks: false,
+        paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
+        isDuplicate: Boolean(payload.isDuplicate),
+        ...(shouldPersistValidation && sanitizedValidation
+          ? { extractionValidation: sanitizedValidation }
+          : {}),
+        items: serializedItems,
+      };
+    }
+
+    export async function markInvoiceExtractionReviewed(
+      invoice: InvoiceRecord,
+    ): Promise<ExtractionValidation> {
+      const reviewedAt = new Date().toISOString();
+      const nextValidation: ExtractionValidation =
+        sanitizeExtractionValidation({
+          ...(invoice.extractionValidation || {}),
+          needsReview: false,
+          reasons: invoice.extractionValidation?.reasons || [],
+          flaggedFields: invoice.extractionValidation?.flaggedFields || [],
+          reviewedAt,
+        }) || {
+          needsReview: false,
+          reasons: [],
+          flaggedFields: [],
+          reviewedAt,
+        };
+
+      const receiptRef = doc(db, 'receipts', invoice.id);
+      await updateDoc(receiptRef, {
+        extractionValidation: nextValidation,
+        updatedAt: serverTimestamp(),
       });
-    });
+      return nextValidation;
+    }
 
-    invoicesWithOrder.sort((a, b) => b.sortMs - a.sortMs);
-    const hydratedInvoices = invoicesWithOrder.map((entry) => entry.record);
-    const hydratedLineItems = hydratedInvoices.reduce(
-      (sum, inv) => sum + inv.items.length,
-      0,
-    );
-    console.info('[Perf] subscribeToStoreReceipts:emitMerged', {
-      emitCount: snapshotEmitCount,
-      hydrationMs: Number((performance.now() - tEmitStart).toFixed(2)),
-      invoiceCount: hydratedInvoices.length,
-      lineItemCount: hydratedLineItems,
-      sourceCount: docsBySource.size,
-    });
-    onInvoices(hydratedInvoices, lastPrimaryDoc);
-  };
+    export async function uploadInvoiceImageToStorage(
+      uid: string,
+      invoiceId: string,
+      blob: Blob,
+    ): Promise<{ imageUrl: string; storagePath: string }> {
+      const cleanUid = String(uid || '').trim();
+      const cleanId = String(invoiceId || '').trim();
+      if (!cleanUid || !cleanId) {
+        throw new Error('Missing UID or invoice ID for image upload.');
+      }
+      const storagePath = `users/${cleanUid}/invoices/${cleanId}.jpg`;
+      const storageRef = ref(storage, storagePath);
+      await uploadBytes(storageRef, blob, { contentType: 'image/jpeg' });
+      const imageUrl = await getDownloadURL(storageRef);
+      return { imageUrl, storagePath };
+    }
 
-  const SUBSCRIPTION_INVOICE_LIMIT = 500;
-  const queries: Array<{
-    key: string;
-    q: ReturnType<typeof query>;
-    fallbackQ: ReturnType<typeof query>;
-  }> = [
-    {
-      key: 'uid',
-      q: query(
-        collection(db, 'receipts'),
-        where('uid', '==', cleanUid),
-        orderBy('createdAt', 'desc'),
-        orderBy('__name__', 'desc'),
-        limit(SUBSCRIPTION_INVOICE_LIMIT),
-      ),
-      fallbackQ: query(
-        collection(db, 'receipts'),
-        where('uid', '==', cleanUid),
-        orderBy('createdAt', 'desc'),
-        limit(SUBSCRIPTION_INVOICE_LIMIT),
-      ),
-    },
-  ];
+    export async function incrementScanUsage(ownerUid: string): Promise<void> {
+      const cleanUid = String(ownerUid || '').trim();
+      if (!cleanUid) return;
+      await setDoc(
+        doc(db, 'users', cleanUid, 'usage', getCurrentPeriodKey()),
+        {
+          scanCount: increment(1),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
 
-  const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== cleanUid);
-  for (let i = 0; i < staffUidList.length; i += 10) {
-    const batch = staffUidList.slice(i, i + 10);
-    queries.push({
-      key: `staffUid_${i}`,
-      q: query(
-        collection(db, 'receipts'),
-        where('uid', 'in', batch),
-        orderBy('createdAt', 'desc'),
-        limit(SUBSCRIPTION_INVOICE_LIMIT),
-      ),
-      fallbackQ: query(
-        collection(db, 'receipts'),
-        where('uid', 'in', batch),
-        limit(SUBSCRIPTION_INVOICE_LIMIT),
-      ),
-    });
-  }
+    export async function saveScannedInvoiceWithImage(
+      uid: string,
+      payload: CreateInvoicePayload,
+      imageBlob?: Blob | null,
+      existingSuppliers: SupplierProfileRecord[] = [],
+    ): Promise<{
+      invoice: InvoiceRecord;
+      createdSupplier?: SupplierProfileRecord;
+    }> {
+      const cleanUid = String(uid || '').trim();
+      if (!cleanUid) {
+        throw new Error('User ID is required to save a scanned invoice.');
+      }
+      const isImmediateTerms = isImmediatePaymentTerms(payload.creditTerms);
+      const isPaid = payload.status === 'paid' || isImmediateTerms;
+      const cleanConfirmation = normalizePaymentRef(payload.paymentConfirmationNumber) || '';
+      if (isPaid && !isImmediateTerms && !cleanConfirmation) {
+        throw new Error('Payment confirmation number is required.');
+      }
 
-  const staffCodeList = Array.from(staffCodeSet);
-  for (let i = 0; i < staffCodeList.length; i += 10) {
-    const batch = staffCodeList.slice(i, i + 10);
-    queries.push({
-      key: `staffCode_${i}`,
-      q: query(
-        collection(db, 'receipts'),
-        where('scannedByCode', 'in', batch),
-        orderBy('createdAt', 'desc'),
-        limit(SUBSCRIPTION_INVOICE_LIMIT),
-      ),
-      fallbackQ: query(
-        collection(db, 'receipts'),
-        where('scannedByCode', 'in', batch),
-        limit(SUBSCRIPTION_INVOICE_LIMIT),
-      ),
-    });
-  }
+      const invoiceId = doc(collection(db, 'receipts')).id;
+      let uploadedImageUrl = payload.imageUrl || '';
+      let uploadedStoragePath = payload.storagePath || '';
+      if (imageBlob) {
+        const uploaded = await uploadInvoiceImageToStorage(cleanUid, invoiceId, imageBlob);
+        uploadedImageUrl = uploaded.imageUrl;
+        uploadedStoragePath = uploaded.storagePath;
+      }
 
-  const fallbackUnsubs: Array<() => void> = [];
-  let emitTimer: ReturnType<typeof setTimeout> | null = null;
-  const scheduleEmit = () => {
-    if (disposed) return;
-    if (emitTimer) clearTimeout(emitTimer);
-    emitTimer = setTimeout(() => {
-      emitTimer = null;
-      if (!disposed) emitMerged();
-    }, 25);
-  };
+      const serializedItems = payload.items.map((item) => {
+        const cleanSku = String(item.itemCode ?? item.sku ?? '').trim();
+        return {
+          name: item.nameEn.trim(),
+          nameEn: item.nameEn.trim(),
+          nameZh: (item.nameZh || item.nameEn).trim(),
+          quantity: (() => {
+            const q = Number(item.quantity);
+            return Number.isFinite(q) && q >= 0 ? q : 1;
+          })(),
+          unitPrice: Number(item.unitPrice) || 0,
+          totalPrice: Number(item.totalPrice) || 0,
+          price: Number(item.totalPrice) || 0,
+          ...(cleanSku ? { itemCode: cleanSku, sku: cleanSku } : {}),
+          ...(item.uom ? { uom: item.uom } : {}),
+          ...(item.gctAmount !== undefined && item.gctAmount !== null
+            ? { gctAmount: Number(item.gctAmount) || 0 }
+            : {}),
+          ...(normalizeLineItemTaxMode(item.taxMode)
+            ? { taxMode: normalizeLineItemTaxMode(item.taxMode) }
+            : {}),
+          ...(item.isPromotional ? { isPromotional: true } : {}),
+          ...(item.isSample ? { isSample: true } : {}),
+          ...(item.isCasePackPricing
+            ? {
+              isCasePackPricing: true,
+              casePackMultiplier: item.casePackMultiplier ?? null,
+            }
+            : {}),
+        };
+      });
 
-  let legacyFallbackAttached = false;
-  const subscribeSource = (
-    key: string,
-    targetQ: ReturnType<typeof query>,
-    fallbackQ?: ReturnType<typeof query>,
-    isOrdered = true,
-  ) =>
-    onSnapshot(
-      targetQ,
-      (snap) => {
+      const cleanSupplier = payload.supplier.trim() || 'Unknown Supplier';
+      const cleanAccountNumber = String(payload.accountNumber || '').trim();
+      const cleanInvoiceNumber = payload.invoiceNumber.trim() || '—';
+      const cleanDate = payload.date.trim() || new Date().toISOString().slice(0, 10);
+      const cleanCurrency = String(payload.currency || 'JMD').trim().toUpperCase() || 'JMD';
+      const subtotal = Number(payload.subtotal) || 0;
+      const taxAmount = Number(payload.taxAmount) || 0;
+      const total = Number(payload.total) || 0;
+      const creditNoteAmount = Math.max(0, Number(payload.creditNoteAmount ?? 0) || 0);
+      const nowIso = new Date().toISOString();
+      const explicitDue = String(payload.dueDate || '').trim();
+      const effectiveDueDate =
+        explicitDue && explicitDue !== '—'
+          ? explicitDue
+          : isImmediatePaymentTerms(payload.creditTerms)
+            ? ''
+            : '';
+
+      const activeStaffSession = getStoredStaffSession();
+      const isStaffUpload =
+        payload.scannedByRole === 'staff' || Boolean(activeStaffSession?.code);
+      const uploadStaffCode = isStaffUpload
+        ? String(payload.scannedByCode || activeStaffSession?.code || '')
+          .trim()
+          .toUpperCase()
+        : '';
+      const uploadStaffName = isStaffUpload
+        ? String(payload.scannedByName || activeStaffSession?.label || '').trim()
+        : '';
+      const uploadActorRole: 'staff' | 'admin' = isStaffUpload ? 'staff' : 'admin';
+      const uploadActorDisplay = isStaffUpload
+        ? uploadStaffName || uploadStaffCode || 'Staff'
+        : 'Admin';
+
+      const firestoreDoc = {
+        uid: cleanUid,
+        userId: cleanUid,
+        ownerUid: cleanUid,
+        adminUid: cleanUid,
+        firestoreId: invoiceId,
+        companyName: cleanSupplier,
+        supplier: cleanSupplier,
+        supplierName: cleanSupplier,
+        ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
+        invoiceNumber: cleanInvoiceNumber,
+        invoiceDate: cleanDate,
+        dueDate: effectiveDueDate,
+        creditTerms: payload.creditTerms || '',
+        currency: cleanCurrency,
+        isPaid,
+        paid: isPaid,
+        status: isPaid ? 'paid' : 'VERIFIED',
+        paidAt: isPaid ? serverTimestamp() : null,
+        paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
+        paymentRef: isPaid ? cleanConfirmation : null,
+        items: serializedItems,
+        subtotal,
+        ...(Number(payload.returnsTotal) > 0
+          ? { returnsTotal: Number(Math.abs(Number(payload.returnsTotal)).toFixed(2)) }
+          : {}),
+        taxAmount,
+        ...(payload.taxLabel ? { taxLabel: String(payload.taxLabel).trim() } : {}),
+        ...(typeof payload.taxRate === 'number' && payload.taxRate > 0
+          ? { taxRate: payload.taxRate }
+          : {}),
+        invoiceTaxMode:
+          normalizeInvoiceTaxMode(payload.invoiceTaxMode) ||
+          resolveInvoiceTaxMode({
+            items: serializedItems,
+            subtotal,
+            taxAmount,
+            total,
+            returnsTotal: Number(payload.returnsTotal) || 0,
+          }),
+        originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
+        creditNoteAmount,
+        creditAmount: creditNoteAmount,
+        creditNote: creditNoteAmount,
+        isCreditNote: creditNoteAmount > 0 && total <= 0,
+        hasCreditNote: creditNoteAmount > 0,
+        total,
+        adjustedTotal: total,
+        ...(payload.markupPercent !== undefined &&
+          payload.markupPercent !== null &&
+          Number.isFinite(Number(payload.markupPercent))
+          ? { markupPercent: Math.max(0, Number(payload.markupPercent)) }
+          : {}),
+        imageUrl: uploadedImageUrl,
+        storagePath: uploadedStoragePath,
+        hasPriceSpike: Boolean(payload.hasPriceSpike),
+        priceSpikePercent: Number(payload.priceSpikePercent) || 0,
+        hasDiscrepancy: Boolean(payload.hasDiscrepancy),
+        imageSynced: Boolean(uploadedImageUrl && uploadedImageUrl.startsWith('http')),
+        isDuplicate: Boolean(payload.isDuplicate),
+        scannedByRole: uploadActorRole,
+        actorRole: uploadActorRole,
+        createdByUid: auth.currentUser?.uid || cleanUid,
+        updatedByUid: auth.currentUser?.uid || cleanUid,
+        scannedByActor: uploadActorDisplay,
+        scannedByLabel: uploadActorDisplay,
+        ...(uploadStaffCode
+          ? { scannedByCode: uploadStaffCode, staffCode: uploadStaffCode }
+          : {}),
+        ...(uploadStaffName
+          ? { scannedByName: uploadStaffName, staffName: uploadStaffName }
+          : {}),
+        scannedAt: nowIso,
+        entrySource: 'web_upload',
+        source: 'BIMWebPortal',
+        pendingSync: false,
+        cloudSynced: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      await setDoc(doc(db, 'receipts', invoiceId), firestoreDoc, { merge: true });
+
+      void applyStoreStatsDelta(
+        cleanUid,
+        null,
+        firestoreDoc,
+        payload.defaultMinMarkupPercent,
+      ).catch(() => { });
+
+      // Mirror to user-scoped invoices in background
+      void setDoc(doc(db, 'users', cleanUid, 'invoices', invoiceId), firestoreDoc, {
+        merge: true,
+      }).catch(() => { });
+
+      // Ensure supplier profile exists for new suppliers, or safely backfill blank accountNumber on existing supplier
+      let createdSupplier: SupplierProfileRecord | undefined;
+      const supNorm = normalizeSupplierLookupKey(cleanSupplier);
+      const matchedExistingSupplier =
+        cleanSupplier !== 'Unknown Supplier'
+          ? matchSupplierProfileByName(cleanSupplier, existingSuppliers)
+          : null;
+      if (supNorm && cleanSupplier !== 'Unknown Supplier' && !matchedExistingSupplier) {
+        createdSupplier = await saveSupplierProfile(cleanUid, {
+          id: `sup-${Date.now()}`,
+          name: cleanSupplier,
+          category: '',
+          phone: '',
+          whatsapp: '',
+          accountCode: cleanAccountNumber,
+          creditTerms: String(payload.creditTerms || '').trim(),
+          notes: '',
+          logoUrl: '',
+          colorCode: '',
+        }).catch(() => undefined);
+      } else if (
+        matchedExistingSupplier &&
+        cleanAccountNumber &&
+        !getSavedSupplierAccountNumber(matchedExistingSupplier)
+      ) {
+        await setDoc(
+          doc(db, 'users', cleanUid, 'suppliers', matchedExistingSupplier.id),
+          {
+            accountNumber: cleanAccountNumber,
+            accountCode: cleanAccountNumber,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        ).catch(() => { });
+        createdSupplier = {
+          ...matchedExistingSupplier,
+          accountCode: cleanAccountNumber,
+          accountNumber: cleanAccountNumber,
+        };
+      }
+
+      const record: InvoiceRecord = {
+        id: invoiceId,
+        supplier: cleanSupplier,
+        ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
+        invoiceNumber: cleanInvoiceNumber,
+        date: cleanDate,
+        dueDate: effectiveDueDate || '—',
+        status: resolveEffectiveInvoiceStatus({
+          status: isPaid ? 'paid' : 'due',
+          date: cleanDate,
+          dueDate: effectiveDueDate || '—',
+          creditTerms: payload.creditTerms || '',
+          supplier: cleanSupplier,
+        }),
+        subtotal,
+        originalTotal: Number((payload.originalTotal ?? total).toFixed(2)),
+        total,
+        taxAmount,
+        currency: cleanCurrency,
+        imageUrl: uploadedImageUrl || null,
+        storagePath: uploadedStoragePath || null,
+        creditTerms: payload.creditTerms || undefined,
+        scannedByActor: uploadActorDisplay,
+        ...(uploadStaffCode ? { scannedByCode: uploadStaffCode } : {}),
+        scannedByLabel: uploadActorDisplay,
+        ...(uploadStaffName ? { scannedByName: uploadStaffName } : {}),
+        scannedByRole: uploadActorRole,
+        scannedDate: nowIso.slice(0, 10),
+        createdAtMs: Date.now(),
+        postedToQuickBooks: false,
+        paymentConfirmationNumber: isPaid ? cleanConfirmation : null,
+        isDuplicate: Boolean(payload.isDuplicate),
+        creditNoteAmount,
+        creditAmount: creditNoteAmount,
+        isCreditNote: creditNoteAmount > 0 && total <= 0,
+        hasCreditNote: creditNoteAmount > 0,
+        items: serializedItems,
+      };
+
+      return { invoice: record, createdSupplier };
+    }
+
+    export function subscribeToStoreReceipts(
+      uid: string,
+      options: {
+        currency?: string;
+        staffCodes?: StaffCodeRecord[];
+        activeStaffUids?: string[];
+      },
+      onInvoices: (
+        invoices: InvoiceRecord[],
+        lastVisibleDoc?: QueryDocumentSnapshot | null,
+        hasMorePrimary?: boolean,
+        primaryOwnerField?: ReceiptOwnerField,
+      ) => void,
+      onError?: (err: unknown) => void,
+    ): () => void {
+      const cleanUid = String(uid || '').trim();
+      if (!cleanUid) {
+        return () => { };
+      }
+
+      const staffCodes = Array.isArray(options.staffCodes) ? options.staffCodes : [];
+      const defaultCurrency = String(options.currency || 'JMD');
+      const staffLabelByCode = new Map<string, string>();
+      const staffCodeSet = new Set<string>();
+      const activeStaffUidSet = new Set<string>(
+        Array.isArray(options.activeStaffUids)
+          ? options.activeStaffUids.map((u) => String(u || '').trim()).filter(Boolean)
+          : [],
+      );
+
+      for (const sc of staffCodes) {
+        const code = String(sc.code || '').trim().toUpperCase();
+        if (!code) continue;
+        staffCodeSet.add(code);
+        if (sc.label) staffLabelByCode.set(code, String(sc.label).trim());
+        if (sc.claimedByUid) activeStaffUidSet.add(String(sc.claimedByUid).trim());
+      }
+
+      const docsBySource = new Map<string, Map<string, Record<string, unknown>>>();
+      let lastPrimaryDoc: QueryDocumentSnapshot | null = null;
+      let primaryHasMore = false;
+      let primaryOwnerField: ReceiptOwnerField = 'uid';
+      let disposed = false;
+
+      const toMillis = (val: unknown): number => {
+        if (!val) return 0;
+        if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
+        if (typeof (val as { toMillis?: () => number }).toMillis === 'function') {
+          return (val as { toMillis: () => number }).toMillis();
+        }
+        if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+          return (val as { toDate: () => Date }).toDate().getTime();
+        }
+        if (typeof (val as { seconds?: number }).seconds === 'number') {
+          return (val as { seconds: number }).seconds * 1000;
+        }
+        if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+        const parsed = Date.parse(String(val));
+        return Number.isNaN(parsed) ? 0 : parsed;
+      };
+
+      let snapshotEmitCount = 0;
+      const emitMerged = () => {
         if (disposed) return;
-        const map = new Map<string, Record<string, unknown>>();
-        snap.forEach((d) => {
-          const raw = (d.data() || {}) as Record<string, unknown>;
-          if (isExcludedReceiptRecord(raw)) return;
-          logSampleReceiptFieldSizes(d.id, raw);
-          void offloadEmbeddedBase64IfNeeded(d.id, cleanUid, raw);
-          const stripped = stripHeavyFieldsFromReceipt(raw);
-          stripped.__refPath = d.ref.path;
-          registerReceiptDocPath(d.id, raw, d.ref.path);
-          map.set(d.id, stripped);
+        const tEmitStart = performance.now();
+        snapshotEmitCount += 1;
+        const mergedDocsById = new Map<string, Record<string, unknown>>();
+        const docPathsById = new Map<string, Set<string>>();
+        docsBySource.forEach((sourceMap) => {
+          sourceMap.forEach((docData, docId) => {
+            const refPath = String(docData.__refPath || `receipts/${docId}`);
+            const pathSet = docPathsById.get(docId) || new Set<string>();
+            pathSet.add(refPath);
+            docPathsById.set(docId, pathSet);
+            if (!mergedDocsById.has(docId)) {
+              mergedDocsById.set(docId, docData);
+            }
+          });
         });
-        docsBySource.set(key, map);
-        if (key === 'uid' && isOrdered) {
-          lastPrimaryDoc =
-            snap.docs.length > 0
-              ? (snap.docs[snap.docs.length - 1] as QueryDocumentSnapshot)
-              : null;
-        }
-        if (key === 'uid' && map.size === 0 && !legacyFallbackAttached) {
-          legacyFallbackAttached = true;
-          fallbackUnsubs.push(
-            subscribeSource(
-              'ownerUid',
-              query(
-                collection(db, 'receipts'),
-                where('ownerUid', '==', cleanUid),
-                limit(SUBSCRIPTION_INVOICE_LIMIT),
-              ),
-            ),
-            subscribeSource(
-              'adminUid',
-              query(
-                collection(db, 'receipts'),
-                where('adminUid', '==', cleanUid),
-                limit(SUBSCRIPTION_INVOICE_LIMIT),
-              ),
-            ),
+
+        const invoicesWithOrder: Array<{ sortMs: number; record: InvoiceRecord }> = [];
+        const seenClientIdsLive = new Set<string>();
+        mergedDocsById.forEach((data, docId) => {
+          const docPaths = Array.from(
+            docPathsById.get(docId) || [`receipts/${docId}`],
           );
-        }
-        scheduleEmit();
-      },
-      (err) => {
+          const rawFieldId = String(data.id || '').trim();
+          const isLocallyDeleted =
+            deletedInvoiceIdsSet.has(docId) ||
+            (rawFieldId && deletedInvoiceIdsSet.has(rawFieldId)) ||
+            docPaths.some((p) => {
+              const segId = p.split('/').pop();
+              return Boolean(segId && deletedInvoiceIdsSet.has(segId));
+            });
+          if (isLocallyDeleted || isExcludedReceiptRecord(data)) return;
+          const rawClientId = data.clientId ? String(data.clientId).trim() : '';
+          if (rawClientId) {
+            if (seenClientIdsLive.has(rawClientId)) return;
+            seenClientIdsLive.add(rawClientId);
+          }
+          const docUid = String(data.uid || '').trim();
+          const docUserId = String(data.userId || '').trim();
+          const docAdminUid = String(data.adminUid || '').trim();
+          const docOwnerUid = String(data.ownerUid || '').trim();
+          const docStaffCode = String(
+            data.scannedByCode || data.staffCode || data.scannedByStaffCode || '',
+          )
+            .trim()
+            .toUpperCase();
+          const isWorkspaceDoc =
+            docUid === cleanUid ||
+            docUserId === cleanUid ||
+            docAdminUid === cleanUid ||
+            docOwnerUid === cleanUid ||
+            (docUid && activeStaffUidSet.has(docUid)) ||
+            (docStaffCode && staffCodeSet.has(docStaffCode));
+          if (!isWorkspaceDoc) return;
+
+          const totalNum = Number(
+            data.adjustedTotal ?? data.total ?? data.grandTotal ?? 0,
+          );
+          const taxNum = Number(data.taxAmount ?? data.gctAmount ?? 0);
+          const subtotalNum = Number(
+            data.subtotal ?? Math.max(0, totalNum - taxNum),
+          );
+          const creditNoteAmount = Math.max(
+            0,
+            Number(data.creditNoteAmount ?? data.creditAmount ?? data.creditNote ?? 0) || 0,
+          );
+          const safeSubNetTotal = Number.isFinite(totalNum) ? totalNum : 0;
+          const subDocType = String(data.documentType || data.type || '').trim().toLowerCase();
+          const isCreditNote =
+            subDocType === 'credit_note' ||
+            (creditNoteAmount > 0 && safeSubNetTotal <= 0);
+          const hasCreditNote = Boolean(
+            data.hasCreditNote || creditNoteAmount > 0 || isCreditNote,
+          );
+
+          const rawImageUrls = Array.isArray(data.imageUrls)
+            ? data.imageUrls.filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
+            : [];
+          const directUrl =
+            typeof data.imageUrl === 'string' && data.imageUrl.startsWith('http')
+              ? data.imageUrl
+              : rawImageUrls[0] || null;
+          const storagePath =
+            typeof data.storagePath === 'string' && data.storagePath.trim()
+              ? data.storagePath.trim()
+              : null;
+
+          const rawItems = Array.isArray(data.items)
+            ? data.items
+            : Array.isArray(data.lineItems)
+              ? data.lineItems
+              : [];
+          const items: InvoiceLineItem[] = rawItems.map(normalizeLineItem);
+
+          const isStaff =
+            data.scannedByRole === 'staff' || data.createdByRole === 'staff';
+          const rawLabel = normalizeOptionalActorText(
+            data.scannedByLabel ?? data.scannedBy,
+          );
+          const rawScannedByName = normalizeOptionalActorText(
+            data.scannedByName ?? data.staffName,
+          );
+          const scannedByRole: 'staff' | 'admin' = isStaff ? 'staff' : 'admin';
+          const scannedByActor = resolveInvoiceScannedByDisplay(
+            {
+              scannedByRole,
+              scannedByCode: docStaffCode,
+              scannedByLabel: rawLabel,
+              scannedByName: rawScannedByName,
+              scannedByActor: normalizeOptionalActorText(data.scannedByActor),
+            },
+            staffLabelByCode,
+          );
+          const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
+          const sortMs =
+            toMillis(data.createdAt) ||
+            toMillis(data.addedAt) ||
+            toMillis(data.uploadedAt) ||
+            toMillis(data.scannedAt) ||
+            toMillis(data.updatedAt);
+
+          invoicesWithOrder.push({
+            sortMs,
+            record: {
+              id: docId,
+              supplier: String(data.companyName || data.supplier || data.supplierName || 'Unknown Supplier'),
+              supplierId: data.supplierId ? String(data.supplierId).trim() : null,
+              invoiceNumber: normalizeInvoiceNumberDisplay(data.invoiceNumber),
+              date: formatDocDate(data.invoiceDate || data.createdAt),
+              dueDate: formatDocDate(data.dueDate),
+              status: parseInvoiceStatus(data),
+              subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+              originalTotal: Number.isFinite(Number(data.originalTotal))
+                ? Number(data.originalTotal)
+                : (Number.isFinite(totalNum) ? totalNum : 0) + creditNoteAmount,
+              total: Number.isFinite(totalNum) ? totalNum : 0,
+              taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+              ...(data.taxLabel ? { taxLabel: String(data.taxLabel).trim() } : {}),
+              ...(Number.isFinite(Number(data.taxRate)) && Number(data.taxRate) > 0
+                ? { taxRate: Number(data.taxRate) }
+                : {}),
+              invoiceTaxMode:
+                normalizeInvoiceTaxMode(data.invoiceTaxMode) ||
+                resolveInvoiceTaxMode({
+                  items,
+                  subtotal: Number.isFinite(subtotalNum) ? subtotalNum : 0,
+                  taxAmount: Number.isFinite(taxNum) ? taxNum : 0,
+                  total: Number.isFinite(totalNum) ? totalNum : 0,
+                }),
+              currency: String(data.currency || defaultCurrency),
+              ownerUid: String(data.ownerUid || data.uid || data.adminUid || '').trim() || null,
+              imageUrl: directUrl,
+              ...(rawImageUrls.length > 0 ? { imageUrls: rawImageUrls } : {}),
+              storagePath,
+              ...(data.hasLocalPhoto !== undefined
+                ? { hasLocalPhoto: Boolean(data.hasLocalPhoto) }
+                : {}),
+              ...(data.imageSynced !== undefined
+                ? { imageSynced: Boolean(data.imageSynced) }
+                : {}),
+              ...(data.isDuplicatedImageRef ? { isDuplicatedImageRef: true } : {}),
+              ...(data.duplicatedFromInvoiceId
+                ? { duplicatedFromInvoiceId: String(data.duplicatedFromInvoiceId).trim() }
+                : {}),
+              creditTerms: data.creditTerms ? String(data.creditTerms).trim() : undefined,
+              scannedByActor,
+              ...(docStaffCode ? { scannedByCode: docStaffCode } : {}),
+              ...(rawLabel ? { scannedByLabel: rawLabel } : {}),
+              ...(rawScannedByName ? { scannedByName: rawScannedByName } : {}),
+              scannedByRole,
+              scannedDate: scannedDate !== '—' ? scannedDate : '',
+              createdAtMs: sortMs,
+              postedToQuickBooks: Boolean(data.postedToQuickBooks),
+              paymentConfirmationNumber: data.paymentConfirmationNumber
+                ? String(data.paymentConfirmationNumber).trim()
+                : null,
+              isDuplicate: Boolean(data.isDuplicate),
+              clientId: data.clientId ? String(data.clientId).trim() : null,
+              isDeleted: Boolean(data.isDeleted ?? data.deleted),
+              deletedAt: data.deletedAt ? String(data.deletedAt) : null,
+              creditNoteAmount,
+              creditAmount: creditNoteAmount,
+              isCreditNote,
+              hasCreditNote,
+              markupPercent:
+                data.markupPercent !== undefined &&
+                  data.markupPercent !== null &&
+                  Number.isFinite(Number(data.markupPercent))
+                  ? Math.max(0, Number(data.markupPercent))
+                  : null,
+              priceHikeDismissed: Boolean(data.priceHikeDismissed),
+              priceCheckDismissed: Boolean(data.priceCheckDismissed),
+              duplicateDismissed: Boolean(data.duplicateDismissed || data.notDuplicate),
+              ...(typeof data.imageRotation === 'number' && Number.isFinite(data.imageRotation)
+                ? { imageRotation: ((Math.round(data.imageRotation / 90) * 90) % 360 + 360) % 360 }
+                : {}),
+              dismissedAlertKeys: extractDismissedAlertKeys(data),
+              mergedFromSupplierId: data.mergedFromSupplierId
+                ? String(data.mergedFromSupplierId).trim()
+                : null,
+              mergedFromSupplierName: data.mergedFromSupplierName
+                ? String(data.mergedFromSupplierName).trim()
+                : null,
+              mergedFromSupplierKey: data.mergedFromSupplierKey
+                ? String(data.mergedFromSupplierKey).trim()
+                : null,
+              _docPaths: recordKnownInvoiceDocPaths(docId, docPaths),
+              items,
+            },
+          });
+        });
+
+        invoicesWithOrder.sort((a, b) => b.sortMs - a.sortMs);
+        const hydratedInvoices = invoicesWithOrder.map((entry) => entry.record);
+        const hydratedLineItems = hydratedInvoices.reduce(
+          (sum, inv) => sum + inv.items.length,
+          0,
+        );
+        console.info('[Perf] subscribeToStoreReceipts:emitMerged', {
+          emitCount: snapshotEmitCount,
+          hydrationMs: Number((performance.now() - tEmitStart).toFixed(2)),
+          invoiceCount: hydratedInvoices.length,
+          lineItemCount: hydratedLineItems,
+          sourceCount: docsBySource.size,
+        });
+        onInvoices(hydratedInvoices, lastPrimaryDoc);
+        onInvoices(hydratedInvoices, lastPrimaryDoc, primaryHasMore, primaryOwnerField);
+      };
+
+      const SUBSCRIPTION_INVOICE_LIMIT = 500;
+      const queries: Array<{
+        key: string;
+        q: ReturnType<typeof query>;
+        fallbackQ: ReturnType<typeof query>;
+      }> = [
+          {
+            key: 'uid',
+            q: query(
+              collection(db, 'receipts'),
+              where('uid', '==', cleanUid),
+              orderBy('createdAt', 'desc'),
+              orderBy('__name__', 'desc'),
+              limit(SUBSCRIPTION_INVOICE_LIMIT),
+            ),
+            fallbackQ: query(
+              collection(db, 'receipts'),
+              where('uid', '==', cleanUid),
+              orderBy('createdAt', 'desc'),
+              limit(SUBSCRIPTION_INVOICE_LIMIT),
+            ),
+          },
+        ];
+
+      const staffUidList = Array.from(activeStaffUidSet).filter((u) => u !== cleanUid);
+      for (let i = 0; i < staffUidList.length; i += 10) {
+        const batch = staffUidList.slice(i, i + 10);
+        queries.push({
+          key: `staffUid_${i}`,
+          q: query(
+            collection(db, 'receipts'),
+            where('uid', 'in', batch),
+            orderBy('createdAt', 'desc'),
+            limit(SUBSCRIPTION_INVOICE_LIMIT),
+          ),
+          fallbackQ: query(
+            collection(db, 'receipts'),
+            where('uid', 'in', batch),
+            limit(SUBSCRIPTION_INVOICE_LIMIT),
+          ),
+        });
+      }
+
+      const staffCodeList = Array.from(staffCodeSet);
+      for (let i = 0; i < staffCodeList.length; i += 10) {
+        const batch = staffCodeList.slice(i, i + 10);
+        queries.push({
+          key: `staffCode_${i}`,
+          q: query(
+            collection(db, 'receipts'),
+            where('scannedByCode', 'in', batch),
+            orderBy('createdAt', 'desc'),
+            limit(SUBSCRIPTION_INVOICE_LIMIT),
+          ),
+          fallbackQ: query(
+            collection(db, 'receipts'),
+            where('scannedByCode', 'in', batch),
+            limit(SUBSCRIPTION_INVOICE_LIMIT),
+          ),
+        });
+      }
+
+      const fallbackUnsubs: Array<() => void> = [];
+      let emitTimer: ReturnType<typeof setTimeout> | null = null;
+      const scheduleEmit = () => {
         if (disposed) return;
-        if (fallbackQ) {
-          const fallbackUnsub = subscribeSource(key, fallbackQ, undefined, false);
-          fallbackUnsubs.push(fallbackUnsub);
-          return;
-        }
-        docsBySource.set(key, new Map());
-        scheduleEmit();
-        if (onError) {
-          onError(err);
-        }
-      },
+        if (emitTimer) clearTimeout(emitTimer);
+        emitTimer = setTimeout(() => {
+          emitTimer = null;
+          if (!disposed) emitMerged();
+        }, 25);
+      };
+
+      let legacyFallbackAttached = false;
+      const subscribeSource = (
+        key: string,
+        targetQ: ReturnType<typeof query>,
+        fallbackQ?: ReturnType<typeof query>,
+        isOrdered = true,
+      ) =>
+        onSnapshot(
+          targetQ,
+          (snap) => {
+            if (disposed) return;
+            const map = new Map<string, Record<string, unknown>>();
+            snap.forEach((d) => {
+              const raw = (d.data() || {}) as Record<string, unknown>;
+              if (isExcludedReceiptRecord(raw)) return;
+              logSampleReceiptFieldSizes(d.id, raw);
+              void offloadEmbeddedBase64IfNeeded(d.id, cleanUid, raw);
+              const stripped = stripHeavyFieldsFromReceipt(raw);
+              stripped.__refPath = d.ref.path;
+              registerReceiptDocPath(d.id, raw, d.ref.path);
+              map.set(d.id, stripped);
+            });
+            docsBySource.set(key, map);
+              if (key === 'uid') {
+                if (isOrdered) {
+                  lastPrimaryDoc =
+                    snap.docs.length > 0
+                      ? (snap.docs[snap.docs.length - 1] as QueryDocumentSnapshot)
+                      : null;
+                }
+                if (snap.size > 0 || primaryOwnerField === 'uid') {
+                  primaryOwnerField = 'uid';
+                  primaryHasMore = snap.size >= SUBSCRIPTION_INVOICE_LIMIT;
+                }
+              } else if (
+                (key === 'ownerUid' || key === 'userId' || key === 'adminUid') &&
+                snap.size > 0 &&
+                (docsBySource.get('uid')?.size ?? 0) === 0
+              ) {
+                primaryOwnerField = key;
+                if (isOrdered) {
+                  lastPrimaryDoc = snap.docs[snap.docs.length - 1] as QueryDocumentSnapshot;
+                }
+                primaryHasMore = snap.size >= SUBSCRIPTION_INVOICE_LIMIT;
+              }
+              if (key === 'uid' && map.size === 0 && !legacyFallbackAttached) {
+                legacyFallbackAttached = true;
+                const legacyFields: ReceiptOwnerField[] = [
+                  'ownerUid',
+                  'userId',
+                  'adminUid',
+                ];
+                for (const field of legacyFields) {
+                  fallbackUnsubs.push(
+                    subscribeSource(
+                      field,
+                      query(
+                        collection(db, 'receipts'),
+                        where(field, '==', cleanUid),
+                        orderBy('createdAt', 'desc'),
+                        limit(SUBSCRIPTION_INVOICE_LIMIT),
+                      ),
+                      query(
+                        collection(db, 'receipts'),
+                        where(field, '==', cleanUid),
+                        limit(SUBSCRIPTION_INVOICE_LIMIT),
+                      ),
+                    ),
+                  );
+                }
+  }
+  scheduleEmit();
+},
+  (err) => {
+  if (disposed) return;
+  if (fallbackQ) {
+    const fallbackUnsub = subscribeSource(key, fallbackQ, undefined, false);
+    fallbackUnsubs.push(fallbackUnsub);
+    return;
+  }
+  docsBySource.set(key, new Map());
+  scheduleEmit();
+  if (onError) {
+    onError(err);
+  }
+  },
     );
 
-  const unsubs = queries.map(({ key, q, fallbackQ }) =>
-    subscribeSource(key, q, fallbackQ),
-  );
+const unsubs = queries.map(({ key, q, fallbackQ }) =>
+  subscribeSource(key, q, fallbackQ),
+);
 
-  const unsubDeletedInvoicesSettings = onSnapshot(
-    doc(db, 'userSettings', cleanUid),
-    (snap) => {
-      if (disposed || !snap.exists()) return;
-      const rawIds = (snap.data() as Record<string, unknown>)?.deletedInvoiceIds;
-      if (!Array.isArray(rawIds)) return;
-      let added = false;
-      for (const rawId of rawIds) {
-        const clean = String(rawId || '').trim();
-        if (clean && !deletedInvoiceIdsSet.has(clean)) {
-          markInvoiceDeletedLocally(clean);
-          added = true;
-        }
+const unsubDeletedInvoicesSettings = onSnapshot(
+  doc(db, 'userSettings', cleanUid),
+  (snap) => {
+    if (disposed || !snap.exists()) return;
+    const rawIds = (snap.data() as Record<string, unknown>)?.deletedInvoiceIds;
+    if (!Array.isArray(rawIds)) return;
+    let added = false;
+    for (const rawId of rawIds) {
+      const clean = String(rawId || '').trim();
+      if (clean && !deletedInvoiceIdsSet.has(clean)) {
+        markInvoiceDeletedLocally(clean);
+        added = true;
       }
-      if (added) {
-        scheduleEmit();
-      }
-    },
-    () => {
-      // Ignore transient listener errors
-    },
-  );
+    }
+    if (added) {
+      scheduleEmit();
+    }
+  },
+  () => {
+    // Ignore transient listener errors
+  },
+);
 
-  return () => {
-    disposed = true;
-    if (emitTimer) clearTimeout(emitTimer);
-    unsubs.forEach((unsub) => unsub());
-    fallbackUnsubs.forEach((unsub) => unsub());
-    unsubDeletedInvoicesSettings();
-  };
+return () => {
+  disposed = true;
+  if (emitTimer) clearTimeout(emitTimer);
+  unsubs.forEach((unsub) => unsub());
+  fallbackUnsubs.forEach((unsub) => unsub());
+  unsubDeletedInvoicesSettings();
+};
 }
 
 export function subscribeToStoreSuppliers(
@@ -6330,12 +6461,12 @@ export function subscribeToStoreSuppliers(
           colorCode: String(data.colorCode || data.logoColor || ''),
           aliases: Array.isArray(data.aliases)
             ? Array.from(
-                new Set(
-                  data.aliases
-                    .map((a) => normalizeSupplierLookupKey(String(a || '')))
-                    .filter(Boolean),
-                ),
-              )
+              new Set(
+                data.aliases
+                  .map((a) => normalizeSupplierLookupKey(String(a || '')))
+                  .filter(Boolean),
+              ),
+            )
             : [],
           skuAliases:
             data.skuAliases && typeof data.skuAliases === 'object'
@@ -6593,22 +6724,25 @@ export async function updateInvoicePaidStatus(
 
   const anyUpdated = updateResults.some((r) => r.status === 'fulfilled');
   if (!anyUpdated) {
-    await setDoc(primaryRef, patch, { merge: true });
+    const firstRejected = updateResults.find(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+    throw firstRejected?.reason ?? new Error('Invoice document not found.');
   }
 
   const resolvedUid = String(
     ownerUid ||
-      prevRaw?.uid ||
-      prevRaw?.ownerUid ||
-      prevRaw?.userId ||
-      prevRaw?.adminUid ||
-      '',
+    prevRaw?.uid ||
+    prevRaw?.ownerUid ||
+    prevRaw?.userId ||
+    prevRaw?.adminUid ||
+    '',
   ).trim();
   if (resolvedUid && prevRaw) {
     void applyStoreStatsDelta(resolvedUid, prevRaw, {
       ...prevRaw,
       ...patch,
-    }).catch(() => {});
+    }).catch(() => { });
   }
 }
 
@@ -6663,7 +6797,10 @@ export async function dismissDuplicateInvoiceFlag(
 
   const anyUpdated = updateResults.some((r) => r.status === 'fulfilled');
   if (!anyUpdated) {
-    await setDoc(doc(db, 'receipts', cleanId), patch, { merge: true });
+    const firstRejected = updateResults.find(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+    throw firstRejected?.reason ?? new Error('Invoice document not found.');
   }
 }
 
@@ -6699,7 +6836,10 @@ export async function updateInvoiceImageRotation(
 
   const anyUpdated = updateResults.some((r) => r.status === 'fulfilled');
   if (!anyUpdated) {
-    await setDoc(doc(db, 'receipts', cleanId), patch, { merge: true });
+    const firstRejected = updateResults.find(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+    throw firstRejected?.reason ?? new Error('Invoice document not found.');
   }
 }
 
@@ -6719,7 +6859,10 @@ export async function updateInvoiceRecord(
       name: item.nameEn.trim(),
       nameEn: item.nameEn.trim(),
       nameZh: (item.nameZh || item.nameEn).trim(),
-      quantity: Number(item.quantity) || 1,
+      quantity: (() => {
+        const q = Number(item.quantity);
+        return Number.isFinite(q) && q >= 0 ? q : 1;
+      })(),
       unitPrice: Number(item.unitPrice) || 0,
       totalPrice: Number(item.totalPrice) || 0,
       price: Number(item.totalPrice) || 0,
@@ -6735,9 +6878,9 @@ export async function updateInvoiceRecord(
       ...(item.isSample ? { isSample: true } : {}),
       ...(item.isCasePackPricing
         ? {
-            isCasePackPricing: true,
-            casePackMultiplier: item.casePackMultiplier ?? null,
-          }
+          isCasePackPricing: true,
+          casePackMultiplier: item.casePackMultiplier ?? null,
+        }
         : {}),
     };
   });
@@ -6772,10 +6915,10 @@ export async function updateInvoiceRecord(
     invoiceNumber: payload.invoiceNumber.trim(),
     invoiceDate: payload.date.trim(),
     ...(payload.creditTerms !== undefined
-      ? {
-          creditTerms: payload.creditTerms.trim(),
-          dueDate: payload.dueDate ? payload.dueDate.trim() : null,
-        }
+      ? { creditTerms: payload.creditTerms.trim() }
+      : {}),
+    ...(payload.creditTerms !== undefined || payload.dueDate !== undefined
+      ? { dueDate: payload.dueDate ? payload.dueDate.trim() : null }
       : {}),
     isPaid,
     paid: isPaid,
@@ -6787,6 +6930,7 @@ export async function updateInvoiceRecord(
     lineItems: deleteField(),
     subtotal: Number(payload.subtotal) || 0,
     taxAmount: Number(payload.taxAmount) || 0,
+    tax: deleteField(),
     ...(payload.taxLabel ? { taxLabel: String(payload.taxLabel).trim() } : {}),
     ...(typeof payload.taxRate === 'number' && payload.taxRate > 0
       ? { taxRate: payload.taxRate }
@@ -6804,23 +6948,29 @@ export async function updateInvoiceRecord(
     creditNoteAmount,
     creditAmount: creditNoteAmount,
     creditNote: creditNoteAmount,
-    isCreditNote: creditNoteAmount > 0,
-    hasCreditNote: creditNoteAmount > 0,
+    isCreditNote:
+      String(prevRaw?.documentType || prevRaw?.type || '').trim().toLowerCase() ===
+      'credit_note' ||
+      (creditNoteAmount > 0 && netTotal <= 0),
+    hasCreditNote:
+      creditNoteAmount > 0 ||
+      String(prevRaw?.documentType || prevRaw?.type || '').trim().toLowerCase() ===
+      'credit_note',
     total: netTotal,
     adjustedTotal: netTotal,
     markupPercent:
       payload.markupPercent !== undefined &&
-      payload.markupPercent !== null &&
-      Number.isFinite(Number(payload.markupPercent))
+        payload.markupPercent !== null &&
+        Number.isFinite(Number(payload.markupPercent))
         ? Math.max(0, Number(payload.markupPercent))
         : deleteField(),
     ...(payload.extractionValidation
       ? (() => {
-          const cleanVal = sanitizeExtractionValidation(
-            payload.extractionValidation,
-          );
-          return cleanVal ? { extractionValidation: cleanVal } : {};
-        })()
+        const cleanVal = sanitizeExtractionValidation(
+          payload.extractionValidation,
+        );
+        return cleanVal ? { extractionValidation: cleanVal } : {};
+      })()
       : {}),
     updatedByUid: auth.currentUser?.uid || '',
     actorRole: 'admin',
@@ -6831,22 +6981,22 @@ export async function updateInvoiceRecord(
 
   const resolvedUid = String(
     prevRaw?.uid ||
-      prevRaw?.ownerUid ||
-      prevRaw?.userId ||
-      prevRaw?.adminUid ||
-      '',
+    prevRaw?.ownerUid ||
+    prevRaw?.userId ||
+    prevRaw?.adminUid ||
+    '',
   ).trim();
   if (resolvedUid) {
     void updateDoc(
       doc(db, 'users', resolvedUid, 'invoices', invoiceId),
       updatePatch,
-    ).catch(() => {});
+    ).catch(() => { });
   }
   if (resolvedUid && prevRaw) {
     const nextMarkup =
       payload.markupPercent !== undefined &&
-      payload.markupPercent !== null &&
-      Number.isFinite(Number(payload.markupPercent))
+        payload.markupPercent !== null &&
+        Number.isFinite(Number(payload.markupPercent))
         ? Math.max(0, Number(payload.markupPercent))
         : null;
     void applyStoreStatsDelta(
@@ -6858,7 +7008,7 @@ export async function updateInvoiceRecord(
         markupPercent: nextMarkup,
       },
       payload.defaultMinMarkupPercent,
-    ).catch(() => {});
+    ).catch(() => { });
   }
   if (resolvedUid && cleanAccountNumber && payload.supplier.trim()) {
     void (async () => {
@@ -7467,7 +7617,7 @@ export function subscribeToActiveStaffCode(
 }
 
 function escapeCsvCell(val: unknown): string {
-  return `"${String(val ?? '').replace(/"/g, '""')}"`;
+  return formatCsvTextCell(val);
 }
 
 export function exportInvoicesCsv(invoices: InvoiceRecord[], storeName: string) {
@@ -7478,8 +7628,8 @@ export function exportInvoicesCsv(invoices: InvoiceRecord[], storeName: string) 
     escapeCsvCell(inv.invoiceNumber),
     escapeCsvCell(inv.dueDate),
     escapeCsvCell(inv.status.toUpperCase()),
-    escapeCsvCell(inv.taxAmount.toFixed(2)),
-    escapeCsvCell(inv.total.toFixed(2)),
+    formatCsvNumericCell(inv.taxAmount),
+    formatCsvNumericCell(inv.total),
     escapeCsvCell(inv.currency),
   ]);
   const csv = [
@@ -7540,7 +7690,7 @@ export function exportQuickBooksCsv(
     'Memo',
   ];
 
-  const csvCell = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
+  const csvCell = (val: unknown) => formatCsvTextCell(val);
 
   const rows = invoices.map((inv) => {
     const billDate = toIsoYmd(inv.date, new Date().toISOString().slice(0, 10));
@@ -7562,13 +7712,13 @@ export function exportQuickBooksCsv(
     }
     return [
       csvCell(inv.supplier),
-      billDate,
-      dueDate || billDate,
+      csvCell(billDate),
+      csvCell(dueDate || billDate),
       csvCell(inv.invoiceNumber),
-      inv.subtotal.toFixed(2),
-      inv.taxAmount.toFixed(2),
-      inv.total.toFixed(2),
-      inv.status.toUpperCase(),
+      formatCsvNumericCell(inv.subtotal),
+      formatCsvNumericCell(inv.taxAmount),
+      formatCsvNumericCell(inv.total),
+      csvCell(inv.status.toUpperCase()),
       csvCell(memoParts.join(' · ')),
     ];
   });
@@ -7631,10 +7781,10 @@ export function downloadPdfStatement(
     const canonicalStatus = isSettled
       ? 'paid'
       : resolveInvoicePaymentStatus(inv, {
-          supplierTermsMap: options?.supplierTermsMap,
-          dueSoonDays: 7,
-          todayStartMs,
-        });
+        supplierTermsMap: options?.supplierTermsMap,
+        dueSoonDays: 7,
+        todayStartMs,
+      });
     const isPaidRow =
       canonicalStatus === 'paid' || canonicalStatus === 'settled';
 
@@ -7674,8 +7824,12 @@ export function downloadPdfStatement(
       dueSubTone = 'amber';
     }
 
+    const toLocalYmd = (ms: number): string => {
+      const d = new Date(ms);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
     const dueDateDisplay = effectiveDueMs
-      ? formatDisplayDate(new Date(effectiveDueMs).toISOString().slice(0, 10))
+      ? formatDisplayDate(toLocalYmd(effectiveDueMs))
       : inv.dueDate && inv.dueDate !== '—'
         ? formatDisplayDate(inv.dueDate)
         : '—';
@@ -7685,7 +7839,7 @@ export function downloadPdfStatement(
     const dateAddedDisplay = inv.scannedDate
       ? formatDisplayDate(inv.scannedDate)
       : inv.createdAtMs && inv.createdAtMs > 0
-        ? formatDisplayDate(new Date(inv.createdAtMs).toISOString().slice(0, 10))
+        ? formatDisplayDate(toLocalYmd(inv.createdAtMs))
         : '—';
     const formattedAmount =
       typeof options?.formatAmount === 'function'
@@ -7706,7 +7860,7 @@ export function downloadPdfStatement(
       statusLabel,
       amount: amt,
       formattedAmount,
-      taxAmount: taxAmt > 0 ? taxAmt : 0,
+      taxAmount: Number.isFinite(taxAmt) ? taxAmt : 0,
     };
   });
 
@@ -7867,7 +8021,7 @@ export async function deleteStoreAccountAndData(options?: {
   }
 
   teardownActiveListeners();
-  await signOut(auth).catch(() => {});
+  await signOut(auth).catch(() => { });
 
   // Clear local session & cached BIM storage keys
   clearStoredStaffSession();

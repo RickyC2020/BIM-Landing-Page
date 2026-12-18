@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { getAdminDb, verifyFirebaseBearerToken } from './_lib/firebaseAdmin.js';
+import { getPaddleApiBaseUrl } from './_lib/paddleConfig.js';
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.statusCode = status;
@@ -7,15 +8,17 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload));
 }
 
-function getPaddleApiBaseUrl(): string {
-  const envRaw = String(
-    process.env.PADDLE_ENV || process.env.VITE_PADDLE_ENV || 'sandbox',
-  )
-    .trim()
-    .toLowerCase();
-  return envRaw === 'production' || envRaw === 'live'
-    ? 'https://api.paddle.com'
-    : 'https://sandbox-api.paddle.com';
+function isAuthError(err: unknown): boolean {
+  const code = String((err as { code?: unknown } | null)?.code ?? '');
+  if (code.startsWith('auth/')) return true;
+  const message =
+    err instanceof Error && err.message ? err.message.toLowerCase() : '';
+  return (
+    message.includes('token') ||
+    message.includes('authorization') ||
+    message.includes('revoked') ||
+    message.includes('expired')
+  );
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
@@ -30,8 +33,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     const apiKey = process.env.PADDLE_API_KEY?.trim();
     if (!apiKey) {
+      console.error('[Paddle Portal] Missing PADDLE_API_KEY environment variable.');
       return sendJson(res, 500, {
-        error: 'Missing PADDLE_API_KEY environment variable.',
+        error: 'Billing portal is temporarily unavailable.',
       });
     }
 
@@ -99,35 +103,41 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     };
 
     if (!paddleRes.ok) {
-      const detail =
-        paddleJson.error?.errors?.[0]?.detail ||
-        paddleJson.error?.errors?.[0]?.message ||
-        paddleJson.error?.detail ||
-        `Paddle API error (HTTP ${paddleRes.status}).`;
-      return sendJson(res, paddleRes.status >= 400 && paddleRes.status < 500 ? paddleRes.status : 502, {
-        error: detail,
+      console.error('[Paddle Portal] Paddle API error:', {
+        status: paddleRes.status,
+        error: paddleJson.error ?? null,
+      });
+      if (paddleRes.status === 404) {
+        return sendJson(res, 404, {
+          error: 'No active Paddle billing profile found for this account.',
+        });
+      }
+      if (paddleRes.status >= 400 && paddleRes.status < 500) {
+        return sendJson(res, paddleRes.status, {
+          error: 'Unable to open billing portal for this account.',
+        });
+      }
+      return sendJson(res, 502, {
+        error: 'Billing provider is temporarily unavailable.',
       });
     }
 
     const url = paddleJson.data?.urls?.general?.overview;
     if (!url) {
+      console.error('[Paddle Portal] Paddle response missing portal URL.');
       return sendJson(res, 500, {
-        error: 'Paddle did not return a customer portal URL.',
+        error: 'Unable to create billing portal session.',
       });
     }
 
     return sendJson(res, 200, { url });
   } catch (err) {
     console.error('[Paddle Portal] Error creating portal session:', err);
-    const message =
-      err instanceof Error && err.message
-        ? err.message
-        : 'Failed to create Paddle portal session.';
-    const status =
-      message.toLowerCase().includes('token') ||
-      message.toLowerCase().includes('authorization')
-        ? 401
-        : 500;
-    return sendJson(res, status, { error: message });
+    if (isAuthError(err)) {
+      return sendJson(res, 401, {
+        error: 'Authentication required. Please sign in again.',
+      });
+    }
+    return sendJson(res, 500, { error: 'Internal server error.' });
   }
 }

@@ -123,13 +123,14 @@ export function parseLedgerSearchAmount(raw: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function tokenizeQueryInput(raw: string): string[] {
-  const tokens: string[] = [];
+function tokenizeQueryInput(raw: string): Array<{ value: string; quoted: boolean }> {
+  const tokens: Array<{ value: string; quoted: boolean }> = [];
   const re = /"([^"]+)"|(\S+)/g;
   let m: RegExpExecArray | null = re.exec(raw);
   while (m !== null) {
+    const quoted = m[1] !== undefined;
     const tok = (m[1] ?? m[2] ?? '').trim();
-    if (tok) tokens.push(tok);
+    if (tok) tokens.push({ value: tok, quoted });
     m = re.exec(raw);
   }
   return tokens;
@@ -156,7 +157,11 @@ export function parseLedgerSearchText(
   if (!clean) return result;
 
   const tokens = tokenizeQueryInput(clean);
-  for (const tok of tokens) {
+  for (const { value: tok, quoted } of tokens) {
+    if (quoted) {
+      result.freeTerms.push(tok);
+      continue;
+    }
     const lower = tok.toLowerCase();
 
     // Status / alert keyword shorthands
@@ -194,12 +199,14 @@ export function parseLedgerSearchText(
       if (left !== null && right !== null) {
         const lo = Math.min(left, right);
         const hi = Math.max(left, right);
-        result.minAmount =
-          result.minAmount === null ? lo : Math.max(result.minAmount, lo);
-        result.minExclusive = false;
-        result.maxAmount =
-          result.maxAmount === null ? hi : Math.min(result.maxAmount, hi);
-        result.maxExclusive = false;
+        if (result.minAmount === null || lo > result.minAmount) {
+          result.minAmount = lo;
+          result.minExclusive = false;
+        }
+        if (result.maxAmount === null || hi < result.maxAmount) {
+          result.maxAmount = hi;
+          result.maxExclusive = false;
+        }
         continue;
       }
     }
@@ -261,6 +268,7 @@ export function hasActiveAdvancedLedgerFilters(
 
 function resolveRecordTotal(record: LedgerSearchableRecord): number {
   const candidates = [
+    record.adjustedTotal,
     record.total,
     record.totalAmount,
     record.grandTotal,
@@ -476,7 +484,7 @@ export function matchesLedgerSearch(
   // 6. Line-item / SKU / weight keyword filter (bounded short-circuit)
   const cleanItemKeyword = String(filters.itemKeyword ?? '').trim();
   if (cleanItemKeyword) {
-    const itemToks = tokenizeQueryInput(cleanItemKeyword).map((tok) => ({
+    const itemToks = tokenizeQueryInput(cleanItemKeyword).map(({ value: tok }) => ({
       fold: normalizeFold(tok),
       compact: normalizeCompact(tok),
     }));

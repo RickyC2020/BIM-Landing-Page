@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { EventName } from '@paddle/paddle-node-sdk';
 import { FieldValue } from 'firebase-admin/firestore';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { getAdminAuth, getAdminDb } from '../_lib/firebaseAdmin.js';
 import {
   getPaddleClient,
   resolveTierFromPaddlePriceId,
@@ -29,30 +29,71 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload));
 }
 
+const CUSTOMER_BINDINGS_COLLECTION = 'paddleCustomerBindings';
+
+interface ResolvedFirebaseUidResult {
+  uid: string | null;
+  conflict?: boolean;
+  boundUid?: string | null;
+}
+
 async function resolveFirebaseUid(
   candidateUid: unknown,
   paddleCustomerId: string | null | undefined,
-): Promise<string | null> {
+): Promise<ResolvedFirebaseUidResult> {
   const cleanUid = typeof candidateUid === 'string' ? candidateUid.trim() : '';
-  if (cleanUid) return cleanUid;
   const cleanCust = String(paddleCustomerId || '').trim();
-  if (!cleanCust) return null;
-
   const db = getAdminDb();
-  const byLegacy = await db
-    .collection('users')
-    .where('paddleCustomerId', '==', cleanCust)
-    .limit(1)
-    .get();
-  if (!byLegacy.empty) return byLegacy.docs[0].id;
 
-  const byUnified = await db
-    .collection('users')
-    .where('subscription.providerCustomerId', '==', cleanCust)
-    .limit(1)
-    .get();
-  if (!byUnified.empty) return byUnified.docs[0].id;
-  return null;
+  // Always check authoritative paddleCustomerId -> firebaseUid bindings BEFORE
+  // trusting client-supplied checkout customData.firebaseUid.
+  if (cleanCust) {
+    let boundUid: string | null = null;
+    const bindingSnap = await db
+      .collection(CUSTOMER_BINDINGS_COLLECTION)
+      .doc(cleanCust)
+      .get();
+    if (bindingSnap.exists) {
+      const fromBinding = String(bindingSnap.data()?.firebaseUid || '').trim();
+      if (fromBinding) boundUid = fromBinding;
+    }
+
+    if (!boundUid) {
+      const byLegacy = await db
+        .collection('users')
+        .where('paddleCustomerId', '==', cleanCust)
+        .limit(1)
+        .get();
+      if (!byLegacy.empty) boundUid = byLegacy.docs[0].id;
+    }
+
+    if (!boundUid) {
+      const byUnified = await db
+        .collection('users')
+        .where('subscription.providerCustomerId', '==', cleanCust)
+        .limit(1)
+        .get();
+      if (!byUnified.empty) boundUid = byUnified.docs[0].id;
+    }
+
+    if (boundUid) {
+      if (cleanUid && cleanUid !== boundUid) {
+        return { uid: null, conflict: true, boundUid };
+      }
+      return { uid: boundUid };
+    }
+  }
+
+  if (!cleanUid) return { uid: null };
+
+  // Reject forged/non-existent UIDs supplied in checkout metadata.
+  try {
+    await getAdminAuth().getUser(cleanUid);
+  } catch {
+    return { uid: null };
+  }
+
+  return { uid: cleanUid };
 }
 
 interface PaddleSubscriptionPayload {
@@ -149,10 +190,14 @@ async function syncUserSubscriptionIdempotent(params: {
   billingInterval: 'month' | 'year' | null;
   nextBillingDate: string | null;
   cancelAtPeriodEnd: boolean;
-}): Promise<'applied' | 'duplicate' | 'stale'> {
+}): Promise<'applied' | 'duplicate' | 'stale' | 'mismatch'> {
   const db = getAdminDb();
   const eventRef = db.collection('paddleWebhookEvents').doc(params.eventId);
   const userRef = db.collection('users').doc(params.firebaseUid);
+  const cleanCustomerId = String(params.paddleCustomerId || '').trim();
+  const bindingRef = cleanCustomerId
+    ? db.collection(CUSTOMER_BINDINGS_COLLECTION).doc(cleanCustomerId)
+    : null;
   const parsedMs = Date.parse(params.occurredAt);
   const eventOccurredAtMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
 
@@ -164,16 +209,63 @@ async function syncUserSubscriptionIdempotent(params: {
   const spec = TIER_SPEC[effectiveTier];
 
   return db.runTransaction(async (tx) => {
-    const [eventSnap, userSnap] = await Promise.all([
+    const [eventSnap, userSnap, bindingSnap] = await Promise.all([
       tx.get(eventRef),
       tx.get(userRef),
+      bindingRef ? tx.get(bindingRef) : Promise.resolve(null),
     ]);
 
     if (eventSnap.exists) {
       return 'duplicate';
     }
 
-    const existingLastMs = Number(userSnap.data()?.lastPaddleEventAtMs);
+    // Enforce strict 1:1 binding between paddleCustomerId and firebaseUid so
+    // tampered checkout metadata cannot reassign or overwrite another account.
+    if (bindingSnap && bindingSnap.exists) {
+      const boundUid = String(bindingSnap.data()?.firebaseUid || '').trim();
+      if (boundUid && boundUid !== params.firebaseUid) {
+        tx.set(eventRef, {
+          eventId: params.eventId,
+          eventType: params.eventType,
+          firebaseUid: params.firebaseUid,
+          boundUid,
+          paddleCustomerId: cleanCustomerId,
+          occurredAt: params.occurredAt,
+          occurredAtMs: eventOccurredAtMs,
+          outcome: 'rejected_customer_mismatch',
+          processedAt: FieldValue.serverTimestamp(),
+        });
+        return 'mismatch';
+      }
+    }
+
+    const existingUserData = (userSnap.data() || {}) as Record<string, unknown>;
+    const existingSub =
+      existingUserData.subscription && typeof existingUserData.subscription === 'object'
+        ? (existingUserData.subscription as Record<string, unknown>)
+        : {};
+    const existingCustomerId = String(
+      existingUserData.paddleCustomerId ||
+        existingSub.providerCustomerId ||
+        existingUserData.providerCustomerId ||
+        '',
+    ).trim();
+    if (cleanCustomerId && existingCustomerId && existingCustomerId !== cleanCustomerId) {
+      tx.set(eventRef, {
+        eventId: params.eventId,
+        eventType: params.eventType,
+        firebaseUid: params.firebaseUid,
+        existingCustomerId,
+        paddleCustomerId: cleanCustomerId,
+        occurredAt: params.occurredAt,
+        occurredAtMs: eventOccurredAtMs,
+        outcome: 'rejected_user_customer_mismatch',
+        processedAt: FieldValue.serverTimestamp(),
+      });
+      return 'mismatch';
+    }
+
+    const existingLastMs = Number(existingUserData.lastPaddleEventAtMs);
     if (Number.isFinite(existingLastMs) && eventOccurredAtMs < existingLastMs) {
       tx.set(eventRef, {
         eventId: params.eventId,
@@ -185,6 +277,15 @@ async function syncUserSubscriptionIdempotent(params: {
         processedAt: FieldValue.serverTimestamp(),
       });
       return 'stale';
+    }
+
+    if (bindingRef && (!bindingSnap || !bindingSnap.exists)) {
+      tx.set(bindingRef, {
+        paddleCustomerId: cleanCustomerId,
+        firebaseUid: params.firebaseUid,
+        eventId: params.eventId,
+        boundAt: FieldValue.serverTimestamp(),
+      });
     }
 
     tx.set(eventRef, {
@@ -260,8 +361,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const webhookSecret = process.env.PADDLE_WEBHOOK_SECRET?.trim();
   if (!webhookSecret) {
+    console.error('[Paddle Webhook] Missing PADDLE_WEBHOOK_SECRET environment variable.');
     return sendJson(res, 500, {
-      error: 'Missing PADDLE_WEBHOOK_SECRET environment variable.',
+      error: 'Webhook configuration error.',
     });
   }
 
@@ -273,15 +375,21 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return sendJson(res, 400, { error: 'Missing paddle-signature header.' });
   }
 
-  const paddle = getPaddleClient();
+  let paddle: ReturnType<typeof getPaddleClient>;
+  try {
+    paddle = getPaddleClient();
+  } catch (cfgErr) {
+    console.error('[Paddle Webhook] Failed to initialize Paddle client:', cfgErr);
+    return sendJson(res, 500, { error: 'Webhook configuration error.' });
+  }
+
   let event: Awaited<ReturnType<typeof paddle.webhooks.unmarshal>>;
   try {
     const rawBody = await readRawBody(req);
     event = await paddle.webhooks.unmarshal(rawBody, webhookSecret, signature);
   } catch (err) {
-    const msg =
-      err instanceof Error ? err.message : 'Invalid Paddle webhook signature.';
-    return sendJson(res, 400, { error: msg });
+    console.warn('[Paddle Webhook] Signature verification failed:', err);
+    return sendJson(res, 400, { error: 'Invalid webhook signature.' });
   }
 
   try {
@@ -290,13 +398,24 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       case EventName.SubscriptionActivated:
       case EventName.SubscriptionUpdated:
       case EventName.SubscriptionPastDue:
+      case EventName.SubscriptionPaused:
       case EventName.SubscriptionCanceled: {
         const sub = event.data as unknown as PaddleSubscriptionPayload;
         const customerId = sub.customerId ? String(sub.customerId) : null;
-        const firebaseUid = await resolveFirebaseUid(
+        const uidResolution = await resolveFirebaseUid(
           sub.customData?.firebaseUid,
           customerId,
         );
+        if (uidResolution.conflict) {
+          console.error('[Paddle Webhook] Customer UID binding mismatch on subscription event', {
+            eventId: event.eventId,
+            eventType: event.eventType,
+            customerId,
+            boundUid: uidResolution.boundUid,
+          });
+          return sendJson(res, 200, { received: true, outcome: 'rejected_customer_mismatch' });
+        }
+        const firebaseUid = uidResolution.uid;
         if (!firebaseUid) {
           console.error('[Paddle Webhook] Missing firebaseUid for subscription event', {
             eventId: event.eventId,
@@ -305,7 +424,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             subscriptionId: sub.id || null,
           });
           return sendJson(res, 500, {
-            error: 'Unable to resolve firebaseUid for Paddle subscription event.',
+            error: 'Unable to process subscription event.',
           });
         }
 
@@ -319,16 +438,18 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             firebaseUid,
           });
           return sendJson(res, 500, {
-            error: `Unmapped Paddle priceId: ${priceId || 'missing'}`,
+            error: 'Unable to process subscription event.',
           });
         }
 
         const status =
           event.eventType === EventName.SubscriptionCanceled
             ? 'canceled'
-            : event.eventType === EventName.SubscriptionPastDue
-              ? 'past_due'
-              : String(sub.status || 'active');
+            : event.eventType === EventName.SubscriptionPaused
+              ? 'paused'
+              : event.eventType === EventName.SubscriptionPastDue
+                ? 'past_due'
+                : String(sub.status || 'active');
 
         const meta = extractPaddleSubscriptionMetadata(sub, status);
         const outcome = await syncUserSubscriptionIdempotent({
@@ -356,10 +477,20 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           items?: Array<{ price?: { id?: string | null } | null }>;
         };
         const customerId = tx.customerId ? String(tx.customerId) : null;
-        const firebaseUid = await resolveFirebaseUid(
+        const uidResolution = await resolveFirebaseUid(
           tx.customData?.firebaseUid,
           customerId,
         );
+        if (uidResolution.conflict) {
+          console.error('[Paddle Webhook] Customer UID binding mismatch on transaction.completed', {
+            eventId: event.eventId,
+            eventType: event.eventType,
+            customerId,
+            boundUid: uidResolution.boundUid,
+          });
+          return sendJson(res, 200, { received: true, outcome: 'rejected_customer_mismatch' });
+        }
+        const firebaseUid = uidResolution.uid;
         if (!firebaseUid) {
           console.error('[Paddle Webhook] Missing firebaseUid for transaction.completed', {
             eventId: event.eventId,
@@ -368,7 +499,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             subscriptionId: tx.subscriptionId || null,
           });
           return sendJson(res, 500, {
-            error: 'Unable to resolve firebaseUid for Paddle transaction event.',
+            error: 'Unable to process transaction event.',
           });
         }
 
@@ -391,7 +522,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             firebaseUid,
           });
           return sendJson(res, 500, {
-            error: `Unmapped Paddle priceId: ${priceId || 'missing'}`,
+            error: 'Unable to process transaction event.',
           });
         }
 
@@ -428,8 +559,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         return sendJson(res, 200, { received: true, ignored: event.eventType });
     }
   } catch (err) {
-    const msg =
-      err instanceof Error ? err.message : 'Paddle webhook handler failed.';
-    return sendJson(res, 500, { error: msg });
+    console.error('[Paddle Webhook] Unhandled error:', err);
+    return sendJson(res, 500, { error: 'Internal server error.' });
   }
 }
