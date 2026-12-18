@@ -318,6 +318,145 @@
   }
 }
 
+/* Scan & Populate scroll sequence for Receipt-to-Ledger section */
+@keyframes receiptSettle {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) rotate(-1.2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes receiptScanSweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  14% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 270px, 0);
+  }
+}
+
+@keyframes receiptScanFull {
+  0% {
+    opacity: 0;
+    top: 0%;
+  }
+  10% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    top: calc(100% - 3.5rem);
+  }
+}
+
+.animate-receipt-scan-full {
+  animation: receiptScanFull 1400ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes receiptFieldPulse {
+  0% {
+    opacity: 0;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.78;
+  }
+}
+
+@keyframes connectorDraw {
+  0% {
+    stroke-dashoffset: 98;
+    opacity: 0.25;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes ledgerCardReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ledgerBadgePop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-receipt-settle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: receiptSettle 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-receipt-scan-sweep {
+  animation: receiptScanSweep 950ms cubic-bezier(0.4, 0, 0.2, 1) 340ms both;
+}
+
+.animate-receipt-field-inv {
+  animation: receiptFieldPulse 420ms ease-out 560ms both;
+}
+
+.animate-receipt-field-total {
+  animation: receiptFieldPulse 420ms ease-out 860ms both;
+}
+
+.animate-connector-draw {
+  stroke-dasharray: 98;
+  stroke-dashoffset: 98;
+  animation: connectorDraw 550ms cubic-bezier(0.22, 1, 0.36, 1) 960ms both;
+}
+
+.animate-connector-head {
+  animation: ledgerBadgePop 280ms ease-out 1360ms both;
+}
+
+.animate-ledger-card-reveal {
+  animation: ledgerCardReveal 480ms cubic-bezier(0.22, 1, 0.36, 1) 1180ms both;
+}
+
+.animate-ledger-due-pop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ledgerBadgePop 360ms cubic-bezier(0.22, 1, 0.36, 1) 1520ms both;
+}
+
+.animate-ledger-hike-pop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ledgerBadgePop 380ms cubic-bezier(0.22, 1, 0.36, 1) 1720ms both;
+}
+
 @media (prefers-reduced-motion: reduce) {
 
   .animate-scan-sweep,
@@ -335,6 +474,26 @@
   .animate-terracotta-ring,
   .animate-svg-signal {
     animation: none !important;
+  }
+
+  .animate-receipt-settle,
+  .animate-receipt-field-inv,
+  .animate-receipt-field-total,
+  .animate-connector-draw,
+  .animate-connector-head,
+  .animate-ledger-card-reveal,
+  .animate-ledger-due-pop,
+  .animate-ledger-hike-pop {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+
+  .animate-receipt-scan-sweep,
+  .animate-receipt-scan-full {
+    animation: none !important;
+    display: none !important;
   }
 }
 

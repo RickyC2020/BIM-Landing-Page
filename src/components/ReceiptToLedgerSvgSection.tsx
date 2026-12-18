@@ -1,622 +1,356 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import type { Language } from '../i18n/translations';
-import { useScrollReveal } from '../hooks/useScrollReveal';
 
 interface ReceiptToLedgerSvgSectionProps {
   lang: Language;
 }
 
-const LOOP_DURATION_MS = 4500;
+type SequencePhase = 'idle' | 'scanning' | 'transferring' | 'done';
+
+const EXTRACTED_ROWS = [
+  { code: '01', name: 'Steel Rebar 12mm', qtyPrice: '10 × $15.00', total: '$150.00', hasHike: false },
+  { code: '02', name: 'Portland Cement', qtyPrice: '20 × $12.00', total: '$240.00', hasHike: true },
+  { code: '03', name: 'Timber Studs 2x4', qtyPrice: '30 × $10.00', total: '$300.00', hasHike: false },
+  { code: '04', name: 'Concrete Blocks', qtyPrice: '40 × $5.00', total: '$200.00', hasHike: false },
+] as const;
 
 const copy = {
   en: {
-    eyebrow: 'HOW BIM WORKS',
-    title: 'From paper receipt to searchable ledger in seconds.',
-    ariaLabel:
-      'Animated diagram showing a paper supplier receipt scanned by BIM and synced into a structured digital ledger.',
-    receipt: {
-      supplier: 'BLUE MOUNTAIN WHOLESALE',
-      invoiceNo: 'INV-2026-409 · Net 14',
-      itemLabel: 'Sparkling Spring Water (24pk)',
-      itemPrice: 'J$1,850',
-      totalLabel: 'TOTAL:',
-      totalValue: 'J$101,315',
-    },
+    eyebrow: 'AUTOMATIC PRICE & DUE-DATE CHECKS',
+    title: 'Catch price hikes and due dates automatically.',
+    subtitle:
+      'Every scanned wholesale invoice is verified against your past unit costs and credit terms before you pay.',
+    replay: 'Replay scan',
+    receiptAlt: 'Wholesale Supply Co. receipt with 15 itemized lines',
     ledger: {
       cardTitle: 'BIM Digital Ledger',
       syncedBadge: 'Synced via Cloud ✓',
-      supplier: 'Blue Mountain Wholesale Ltd.',
-      total: 'J$101,315',
+      supplier: 'Wholesale Supply Co.',
+      orderMeta: 'Order #1255876832 · 17/12/2026',
+      totalLabel: 'TOTAL',
+      total: '$2,782.50',
       terms: 'Net 14',
       dueBadge: 'Due in 14d',
-      itemTitle: 'Sparkling Spring Water 500ml (24pk)',
+      summaryRow: '+ 11 more lines verified · Subtotal $2,650.00 · Tax 5% $132.50',
       alertBadge: '▲ +5.8% vs last invoice',
     },
   },
   zh: {
-    eyebrow: 'BIM 工作流程',
-    title: '从纸质发票到可检索账本，只需数秒。',
-    ariaLabel:
-      '动画示意图：展示 BIM 如何扫描纸质供应商发票并实时同步为结构化数字账本。',
-    receipt: {
-      supplier: '蓝山批发有限公司',
-      invoiceNo: 'INV-2026-409 · 14天账期',
-      itemLabel: '气泡山泉水 (24瓶装)',
-      itemPrice: 'J$1,850',
-      totalLabel: '总计：',
-      totalValue: 'J$101,315',
-    },
+    eyebrow: '自动涨价与到期日核查',
+    title: '自动捕捉供应商涨价与账期到期日。',
+    subtitle:
+      '每张扫描的批发商发票都会在付款前自动核对历史单价与信用账期。',
+    replay: '重新演示',
+    receiptAlt: 'Wholesale Supply Co. 收据（含 15 行商品明细）',
     ledger: {
       cardTitle: 'BIM 数字账本',
       syncedBadge: '云端已同步 ✓',
-      supplier: '蓝山批发有限公司',
-      total: 'J$101,315',
-      terms: '14天账期',
+      supplier: 'Wholesale Supply Co.',
+      orderMeta: 'Order #1255876832 · 17/12/2026',
+      totalLabel: '总计',
+      total: '$2,782.50',
+      terms: 'Net 14',
       dueBadge: '14天后到期',
-      itemTitle: '气泡山泉水 500ml (24瓶装)',
+      summaryRow: '+ 已核对其余 11 行商品（小计 $2,650.00 · 5% 税额 $132.50）',
       alertBadge: '▲ 较上次涨价 +5.8%',
     },
   },
 } as const;
 
-function clamp01(val: number) {
-  return Math.min(1, Math.max(0, val));
-}
-
-function zigzagTop(xStart: number, xEnd: number, yBase: number, step = 10, amp = 5) {
-  let d = `M ${xStart} ${yBase + amp}`;
-  let up = true;
-  for (let x = xStart + step / 2; x <= xEnd; x += step / 2) {
-    d += ` L ${Math.min(x, xEnd)} ${up ? yBase : yBase + amp}`;
-    up = !up;
-  }
-  return d;
-}
-
-function receiptOutlinePath() {
-  const x1 = 40;
-  const x2 = 320;
-  const yTop = 26;
-  const yBottom = 294;
-  const step = 14;
-  const amp = 6;
-
-  let d = zigzagTop(x1, x2, yTop, step, amp);
-  d += ` L ${x2} ${yBottom - amp}`;
-
-  let up = false;
-  for (let x = x2 - step / 2; x >= x1; x -= step / 2) {
-    d += ` L ${Math.max(x, x1)} ${up ? yBottom - amp : yBottom}`;
-    up = !up;
-  }
-  d += ' Z';
-  return d;
-}
-
-const RECEIPT_PATH = receiptOutlinePath();
-
 export function ReceiptToLedgerSvgSection({ lang }: ReceiptToLedgerSvgSectionProps) {
-  const { ref, isVisible } = useScrollReveal<HTMLElement>(0.15);
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
-    typeof window !== 'undefined'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      : false,
-  );
-  const [loopMs, setLoopMs] = useState(() =>
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const timersRef = useRef<number[]>([]);
+  const prefersReducedMotion =
     typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? 3800
-      : 0,
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const [phase, setPhase] = useState<SequencePhase>(() =>
+    prefersReducedMotion ? 'done' : 'idle',
   );
+  const [runKey, setRunKey] = useState(0);
+  const phaseRef = useRef<SequencePhase>(phase);
+  phaseRef.current = phase;
 
   const t = copy[lang];
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = (e: MediaQueryListEvent) => {
-      setPrefersReducedMotion(e.matches);
-      if (e.matches) {
-        setLoopMs(3800);
-      }
-    };
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+  const clearTimers = useCallback(() => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+    }
+    timersRef.current = [];
   }, []);
 
-  useEffect(() => {
+  const startSequence = useCallback(() => {
+    clearTimers();
     if (prefersReducedMotion) {
-      setLoopMs(3800);
+      setPhase('done');
       return;
     }
 
-    let rafId = 0;
-    let lastTs = performance.now();
-    let acc = 0;
+    setRunKey((k) => k + 1);
+    setPhase('scanning');
 
-    const tick = (now: number) => {
-      const dt = Math.min(100, Math.max(0, now - lastTs));
-      lastTs = now;
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        acc = (acc + dt) % LOOP_DURATION_MS;
-        setLoopMs(acc);
-      }
-      rafId = window.requestAnimationFrame(tick);
+    const tTransfer = window.setTimeout(() => {
+      setPhase('transferring');
+    }, 1000);
+
+    const tDone = window.setTimeout(() => {
+      setPhase('done');
+    }, 2600);
+
+    timersRef.current = [tTransfer, tDone];
+  }, [clearTimers, prefersReducedMotion]);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      setPhase('done');
+      return;
+    }
+
+    const node = sectionRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      startSequence();
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry) return;
+        if (entry.isIntersecting && phaseRef.current === 'idle') {
+          startSequence();
+        } else if (!entry.isIntersecting && entry.intersectionRatio === 0) {
+          clearTimers();
+          setPhase('idle');
+        }
+      },
+      { threshold: [0, 0.25] },
+    );
+
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      clearTimers();
     };
+  }, [clearTimers, prefersReducedMotion, startSequence]);
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [prefersReducedMotion]);
-
-  // Phase calculations across 4500ms loop
-  const resetFade =
-    !prefersReducedMotion && loopMs >= 4200
-      ? 1 - clamp01((loopMs - 4200) / 300)
-      : 1;
-
-  // 1.0s - 2.2s: Optical scan beam sweep
-  const isScanning = !prefersReducedMotion && loopMs >= 1000 && loopMs <= 2250;
-  const scanProgress = clamp01((loopMs - 1000) / 1200);
-  const scanBeamY = 44 + scanProgress * 224;
-  const scanBeamOpacity = isScanning
-    ? Math.min(clamp01((loopMs - 1000) / 120), clamp01((2250 - loopMs) / 150))
-    : 0;
-
-  // Receipt highlight boxes illuminate sequentially as beam passes each field
-  const hlSupplier =
-    (prefersReducedMotion ? 1 : clamp01((loopMs - 1150) / 220)) * resetFade;
-  const hlInvoice =
-    (prefersReducedMotion ? 1 : clamp01((loopMs - 1380) / 220)) * resetFade;
-  const hlItem =
-    (prefersReducedMotion ? 1 : clamp01((loopMs - 1650) / 220)) * resetFade;
-  const hlTotal =
-    (prefersReducedMotion ? 1 : clamp01((loopMs - 1920) / 220)) * resetFade;
-
-  // 2.0s - 2.8s: Center data flow dots
-  const dataFlowActive = !prefersReducedMotion && loopMs >= 2000 && loopMs <= 2900;
-  const flowProgress = clamp01((loopMs - 2000) / 800);
-  const flowOpacity = dataFlowActive
-    ? Math.min(clamp01((loopMs - 2000) / 150), clamp01((2900 - loopMs) / 180))
-    : 0;
-
-  // 2.2s - 3.5s: Ledger rows populate
-  const rowCloudOpacity =
-    (prefersReducedMotion ? 1 : clamp01((loopMs - 2200) / 300)) * resetFade;
-  const rowSupplierOpacity =
-    (prefersReducedMotion ? 1 : clamp01((loopMs - 2450) / 320)) * resetFade;
-  const rowTermsOpacity =
-    (prefersReducedMotion ? 1 : clamp01((loopMs - 2700) / 320)) * resetFade;
-  const rowAlertOpacity =
-    (prefersReducedMotion ? 1 : clamp01((loopMs - 2950) / 350)) * resetFade;
+  const showScanBar = phase === 'scanning' || phase === 'transferring';
+  const showTransfer = phase === 'transferring' || phase === 'done';
+  const showDone = phase === 'done';
 
   return (
     <section
-      ref={ref}
-      className={`border-t border-[#E2E8F0] bg-[#F8FAFC] py-14 motion-safe:transition-all motion-safe:duration-[600ms] motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none sm:py-16 ${
-        isVisible
-          ? 'translate-y-0 scale-100 opacity-100'
-          : 'translate-y-7 scale-[0.985] opacity-0'
-      }`}
+      ref={sectionRef}
+      className="border-t border-[#E2E8F0] bg-[#F8FAFC] py-10 sm:py-12"
     >
-      <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
-        <div className="max-w-2xl">
-          <p className="text-xs font-semibold uppercase tracking-widest text-[#0F766E]">
-            {t.eyebrow}
-          </p>
-          <h2 className="mt-2 text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
-            {t.title}
-          </h2>
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#0F766E]">
+              {t.eyebrow}
+            </p>
+            <h2 className="mt-2 text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
+              {t.title}
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[#475569] sm:text-base">
+              {t.subtitle}
+            </p>
+          </div>
+
+          {!prefersReducedMotion && (
+            <button
+              type="button"
+              onClick={startSequence}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-2xs transition hover:border-[#0F766E]/40 hover:text-[#0F766E] cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>{t.replay}</span>
+            </button>
+          )}
         </div>
 
-        <div className="mt-8 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-3 shadow-sm sm:p-6">
-          <svg
-            viewBox="0 0 880 320"
-            role="img"
-            aria-label={t.ariaLabel}
-            className="h-auto w-full select-none"
-          >
-            <defs>
-              <filter id="receiptShadow" x="-10%" y="-10%" width="125%" height="125%">
-                <feDropShadow
-                  dx="0"
-                  dy="6"
-                  stdDeviation="8"
-                  floodColor="#0F172A"
-                  floodOpacity="0.08"
+        <div className="mt-6 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-8">
+          <div className="grid items-center gap-6 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.15fr)] md:gap-4 lg:gap-6">
+            {/* ==================== LEFT STAGE: LARGE CROPPED RECEIPT ==================== */}
+            <div className="flex justify-center self-center">
+              <div className="relative w-full max-w-[340px] md:max-w-[380px] lg:max-w-[420px] overflow-hidden rounded-xl">
+                <img
+                  src="/receipt1.jpeg"
+                  alt={t.receiptAlt}
+                  loading="lazy"
+                  decoding="async"
+                  className="block max-h-[540px] w-full select-none object-contain mix-blend-multiply"
                 />
-              </filter>
-              <filter id="ledgerShadow" x="-10%" y="-10%" width="125%" height="125%">
-                <feDropShadow
-                  dx="0"
-                  dy="8"
-                  stdDeviation="10"
-                  floodColor="#0F172A"
-                  floodOpacity="0.06"
+
+                {/* Sweeping Optical Scan Bar (0s -> 1.4s) */}
+                {showScanBar && (
+                  <div
+                    key={runKey}
+                    aria-hidden="true"
+                    className="animate-receipt-scan-full pointer-events-none absolute inset-x-0 top-0 h-14 border-b-2 border-[#2563EB] bg-gradient-to-b from-transparent via-[#2563EB]/30 to-[#10B981]/50 shadow-[0_6px_18px_rgba(37,99,235,0.28)]"
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* ==================== CENTER DASHED CONNECTOR (DESKTOP) ==================== */}
+            <div className="hidden md:flex items-center justify-center self-center px-1" aria-hidden="true">
+              <div className="relative flex w-16 lg:w-24 items-center">
+                {/* Base muted dashed line */}
+                <div className="w-full border-t-2 border-dashed border-slate-200" />
+                {/* Animated active dashed line */}
+                <div
+                  className={`absolute inset-y-0 left-0 flex w-full items-center origin-left transition-transform duration-700 ease-out ${
+                    showTransfer ? 'scale-x-100' : 'scale-x-0'
+                  }`}
+                >
+                  <div className="w-full border-t-2 border-dashed border-[#0F766E]" />
+                </div>
+                <ChevronRight
+                  className={`-ml-2 h-5 w-5 shrink-0 transition-colors duration-500 ${
+                    showTransfer ? 'text-[#0F766E]' : 'text-slate-300'
+                  }`}
                 />
-              </filter>
-              <linearGradient id="scanBandGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#10B981" stopOpacity="0" />
-                <stop offset="65%" stopColor="#10B981" stopOpacity="0.14" />
-                <stop offset="100%" stopColor="#0F766E" stopOpacity="0.28" />
-              </linearGradient>
-              <clipPath id="receiptClip">
-                <path d={RECEIPT_PATH} />
-              </clipPath>
-            </defs>
+              </div>
+            </div>
 
-            {/* ==================== LEFT STAGE: THERMAL RECEIPT ==================== */}
-            <g filter="url(#receiptShadow)">
-              <path
-                d={RECEIPT_PATH}
-                fill="#FFFDF7"
-                stroke="#E2E8F0"
-                strokeWidth="1.2"
+            {/* Mobile Vertical Connector */}
+            <div className="flex flex-col items-center justify-center md:hidden" aria-hidden="true">
+              <div
+                className={`h-7 border-l-2 border-dashed transition-colors duration-500 ${
+                  showTransfer ? 'border-[#0F766E]' : 'border-slate-300'
+                }`}
               />
-            </g>
-
-            <g clipPath="url(#receiptClip)">
-              {/* Highlight boxes illuminated by scan beam */}
-              <rect
-                x="54"
-                y="60"
-                width="252"
-                height="28"
-                rx="6"
-                fill="rgba(16, 185, 129, 0.12)"
-                stroke="#10B981"
-                strokeWidth="1"
-                opacity={hlSupplier}
+              <ChevronDown
+                className={`-mt-1.5 h-5 w-5 transition-colors duration-500 ${
+                  showTransfer ? 'text-[#0F766E]' : 'text-slate-300'
+                }`}
               />
-              <rect
-                x="54"
-                y="94"
-                width="210"
-                height="24"
-                rx="6"
-                fill="rgba(16, 185, 129, 0.12)"
-                stroke="#10B981"
-                strokeWidth="1"
-                opacity={hlInvoice}
-              />
-              <rect
-                x="54"
-                y="146"
-                width="252"
-                height="36"
-                rx="6"
-                fill="rgba(16, 185, 129, 0.12)"
-                stroke="#10B981"
-                strokeWidth="1"
-                opacity={hlItem}
-              />
-              <rect
-                x="54"
-                y="214"
-                width="252"
-                height="36"
-                rx="6"
-                fill="rgba(16, 185, 129, 0.14)"
-                stroke="#0F766E"
-                strokeWidth="1.2"
-                opacity={hlTotal}
-              />
-
-              {/* Receipt Text */}
-              <text
-                x="64"
-                y="79"
-                fill="#0F172A"
-                fontSize="12"
-                fontWeight="800"
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                letterSpacing="0.03em"
-              >
-                {t.receipt.supplier}
-              </text>
-              <text
-                x="64"
-                y="110"
-                fill="#64748B"
-                fontSize="11"
-                fontWeight="600"
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-              >
-                {t.receipt.invoiceNo}
-              </text>
-
-              <line
-                x1="60"
-                y1="132"
-                x2="300"
-                y2="132"
-                stroke="#CBD5E1"
-                strokeWidth="1"
-                strokeDasharray="4 4"
-              />
-
-              <text
-                x="64"
-                y="168"
-                fill="#1E293B"
-                fontSize="11"
-                fontWeight="600"
-                fontFamily="system-ui, -apple-system, sans-serif"
-              >
-                {t.receipt.itemLabel}
-              </text>
-              <text
-                x="298"
-                y="168"
-                textAnchor="end"
-                fill="#0F172A"
-                fontSize="11.5"
-                fontWeight="700"
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-              >
-                {t.receipt.itemPrice}
-              </text>
-
-              <line
-                x1="60"
-                y1="198"
-                x2="300"
-                y2="198"
-                stroke="#CBD5E1"
-                strokeWidth="1"
-                strokeDasharray="4 4"
-              />
-
-              <text
-                x="64"
-                y="237"
-                fill="#475569"
-                fontSize="12"
-                fontWeight="700"
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-              >
-                {t.receipt.totalLabel}
-              </text>
-              <text
-                x="298"
-                y="237"
-                textAnchor="end"
-                fill="#0F172A"
-                fontSize="14"
-                fontWeight="800"
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-              >
-                {t.receipt.totalValue}
-              </text>
-
-              {/* Optical Scan Band + Laser Beam */}
-              {scanBeamOpacity > 0 && (
-                <g opacity={scanBeamOpacity}>
-                  <rect
-                    x="40"
-                    y={Math.max(26, scanBeamY - 34)}
-                    width="280"
-                    height="34"
-                    fill="url(#scanBandGrad)"
-                  />
-                  <line
-                    x1="40"
-                    y1={scanBeamY}
-                    x2="320"
-                    y2={scanBeamY}
-                    stroke="#0F766E"
-                    strokeWidth="2.5"
-                  />
-                  <line
-                    x1="40"
-                    y1={scanBeamY}
-                    x2="320"
-                    y2={scanBeamY}
-                    stroke="#10B981"
-                    strokeWidth="1"
-                  />
-                </g>
-              )}
-            </g>
-
-            {/* ==================== CENTER CONNECTOR ==================== */}
-            <g>
-              <line
-                x1="340"
-                y1="160"
-                x2="438"
-                y2="160"
-                stroke="#CBD5E1"
-                strokeWidth="2"
-                strokeDasharray="5 5"
-              />
-              <polyline
-                points="431,154 439,160 431,166"
-                fill="none"
-                stroke={flowOpacity > 0.1 ? '#0F766E' : '#94A3B8'}
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              {flowOpacity > 0 && (
-                <g opacity={flowOpacity}>
-                  {[0, 0.2, 0.4].map((offset, idx) => {
-                    const p = clamp01((flowProgress - offset) / 0.6);
-                    const cx = 342 + p * 94;
-                    return (
-                      <circle
-                        key={idx}
-                        cx={cx}
-                        cy="160"
-                        r={idx === 0 ? 4.5 : 3.5}
-                        fill={idx === 0 ? '#0F766E' : '#10B981'}
-                        opacity={p > 0 && p < 1 ? 1 : 0}
-                      />
-                    );
-                  })}
-                </g>
-              )}
-            </g>
+            </div>
 
             {/* ==================== RIGHT STAGE: BIM DIGITAL LEDGER ==================== */}
-            <g filter="url(#ledgerShadow)">
-              <rect
-                x="460"
-                y="26"
-                width="380"
-                height="268"
-                rx="16"
-                fill="#FFFFFF"
-                stroke="#CBD5E1"
-                strokeWidth="1.2"
-              />
-            </g>
+            <div className="self-center rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-[0_10px_30px_-8px_rgba(15,23,42,0.08)] sm:p-6">
+              {/* Top Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+                <span className="text-sm font-bold text-[#0F172A]">
+                  {t.ledger.cardTitle}
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-bold text-[#15803D] transition-all duration-300 ${
+                    showDone ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
+                  }`}
+                >
+                  {t.ledger.syncedBadge}
+                </span>
+              </div>
 
-            {/* Top Bar */}
-            <text
-              x="482"
-              y="58"
-              fill="#0F172A"
-              fontSize="13"
-              fontWeight="700"
-              fontFamily="system-ui, -apple-system, sans-serif"
-            >
-              {t.ledger.cardTitle}
-            </text>
-
-            {/* Synced via Cloud pill */}
-            <g opacity={rowCloudOpacity}>
-              <rect
-                x="690"
-                y="40"
-                width="132"
-                height="26"
-                rx="13"
-                fill="#DCFCE7"
-              />
-              <text
-                x="756"
-                y="57"
-                textAnchor="middle"
-                fill="#15803D"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="system-ui, -apple-system, sans-serif"
+              {/* Supplier, Order # & Date + Total */}
+              <div
+                className={`mt-4 flex flex-wrap items-start justify-between gap-3 transition-all duration-300 ${
+                  showTransfer ? 'translate-x-0 opacity-100' : '-translate-x-2 opacity-40'
+                }`}
               >
-                {t.ledger.syncedBadge}
-              </text>
-            </g>
+                <div className="min-w-0">
+                  <p className="text-base font-bold text-[#0F172A]">
+                    {t.ledger.supplier}
+                  </p>
+                  <p className="mt-0.5 font-mono text-xs font-medium text-[#64748B]">
+                    {t.ledger.orderMeta}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                    {t.ledger.totalLabel}
+                  </p>
+                  <p className="font-mono text-xl font-extrabold text-[#0F172A]">
+                    {t.ledger.total}
+                  </p>
+                </div>
+              </div>
 
-            <line x1="482" y1="78" x2="818" y2="78" stroke="#F1F5F9" strokeWidth="1.5" />
+              {/* Terms & Due Badges */}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center rounded-full bg-[#EFF6FF] px-3 py-1 text-xs font-bold text-[#2B6CB0] transition-all duration-300 ${
+                    showTransfer ? 'opacity-100' : 'opacity-40'
+                  }`}
+                >
+                  {t.ledger.terms}
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-full bg-[#FEF3C7] px-3 py-1 text-xs font-bold text-[#B45309] transition-all duration-300 ${
+                    showDone ? 'scale-100 opacity-100' : 'scale-90 opacity-0'
+                  }`}
+                >
+                  {t.ledger.dueBadge}
+                </span>
+              </div>
 
-            {/* Placeholder Skeletons when not yet populated */}
-            {rowSupplierOpacity < 0.95 && (
-              <g opacity={1 - rowSupplierOpacity}>
-                <rect x="482" y="96" width="210" height="16" rx="6" fill="#F1F5F9" />
-                <rect x="742" y="96" width="76" height="16" rx="6" fill="#F1F5F9" />
-                <rect x="482" y="136" width="140" height="22" rx="11" fill="#F1F5F9" />
-                <rect x="482" y="182" width="336" height="84" rx="12" fill="#F8FAFC" />
-              </g>
-            )}
+              {/* Staggered Extracted Item Rows */}
+              <div className="mt-4 space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:p-3.5">
+                {EXTRACTED_ROWS.map((row, idx) => (
+                  <div
+                    key={row.code}
+                    style={{
+                      transitionDelay: showTransfer ? `${idx * 160}ms` : '0ms',
+                    }}
+                    className={`rounded-lg border border-slate-200/70 bg-white px-3 py-2 transition-all duration-300 ease-out ${
+                      showTransfer
+                        ? 'translate-x-0 opacity-100'
+                        : '-translate-x-2 opacity-0'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs sm:text-[13px]">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="font-mono text-[11px] font-bold text-[#64748B]">
+                          {row.code}
+                        </span>
+                        <span className="truncate font-semibold text-[#0F172A]">
+                          {row.name}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3 font-mono">
+                        <span className="hidden text-[11px] text-[#64748B] sm:inline">
+                          {row.qtyPrice}
+                        </span>
+                        <span className="font-bold text-[#0F172A]">{row.total}</span>
+                      </div>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-2 sm:hidden">
+                      <span className="font-mono text-[11px] text-[#64748B]">
+                        {row.qtyPrice}
+                      </span>
+                    </div>
+                    {row.hasHike && (
+                      <div className="mt-1.5">
+                        <span
+                          className={`inline-flex items-center rounded-full bg-[#FFEDD5] px-2.5 py-0.5 text-[11px] font-bold text-[#C2410C] transition-all duration-300 ${
+                            showDone ? 'scale-100 opacity-100' : 'scale-90 opacity-0'
+                          }`}
+                        >
+                          {t.ledger.alertBadge}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ))}
 
-            {/* Supplier & Total Row */}
-            <g
-              opacity={rowSupplierOpacity}
-              transform={`translate(0, ${(1 - rowSupplierOpacity) * 6})`}
-            >
-              <text
-                x="482"
-                y="110"
-                fill="#0F172A"
-                fontSize="15"
-                fontWeight="700"
-                fontFamily="system-ui, -apple-system, sans-serif"
-              >
-                {t.ledger.supplier}
-              </text>
-              <text
-                x="818"
-                y="110"
-                textAnchor="end"
-                fill="#0F172A"
-                fontSize="16"
-                fontWeight="800"
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-              >
-                {t.ledger.total}
-              </text>
-            </g>
-
-            {/* Terms & Due Pills */}
-            <g
-              opacity={rowTermsOpacity}
-              transform={`translate(0, ${(1 - rowTermsOpacity) * 6})`}
-            >
-              <rect x="482" y="128" width="70" height="24" rx="12" fill="#EFF6FF" />
-              <text
-                x="517"
-                y="144"
-                textAnchor="middle"
-                fill="#2B6CB0"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="system-ui, -apple-system, sans-serif"
-              >
-                {t.ledger.terms}
-              </text>
-
-              <rect x="560" y="128" width="96" height="24" rx="12" fill="#FEF3C7" />
-              <text
-                x="608"
-                y="144"
-                textAnchor="middle"
-                fill="#B45309"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="system-ui, -apple-system, sans-serif"
-              >
-                {t.ledger.dueBadge}
-              </text>
-            </g>
-
-            {/* Line Item + Price-Hike Alert Card */}
-            <g
-              opacity={rowAlertOpacity}
-              transform={`translate(0, ${(1 - rowAlertOpacity) * 6})`}
-            >
-              <rect
-                x="482"
-                y="174"
-                width="336"
-                height="94"
-                rx="12"
-                fill="#F8FAFC"
-                stroke="#E2E8F0"
-                strokeWidth="1"
-              />
-              <text
-                x="498"
-                y="204"
-                fill="#0F172A"
-                fontSize="13.5"
-                fontWeight="600"
-                fontFamily="system-ui, -apple-system, sans-serif"
-              >
-                {t.ledger.itemTitle}
-              </text>
-              <rect x="498" y="220" width="164" height="26" rx="13" fill="#FFEDD5" />
-              <text
-                x="580"
-                y="237"
-                textAnchor="middle"
-                fill="#C2410C"
-                fontSize="11.5"
-                fontWeight="700"
-                fontFamily="system-ui, -apple-system, sans-serif"
-              >
-                {t.ledger.alertBadge}
-              </text>
-            </g>
-          </svg>
+                {/* Muted Summary Row */}
+                <p
+                  style={{
+                    transitionDelay: showTransfer ? `${EXTRACTED_ROWS.length * 160}ms` : '0ms',
+                  }}
+                  className={`truncate whitespace-nowrap pt-1 text-center font-mono text-[10.5px] text-[#64748B] transition-all duration-300 ease-out sm:text-[11px] ${
+                    showTransfer
+                      ? 'translate-x-0 opacity-100'
+                      : '-translate-x-2 opacity-0'
+                  }`}
+                >
+                  {t.ledger.summaryRow}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>

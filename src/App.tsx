@@ -954,7 +954,7 @@ export function App() {
           <>
             {/* Hero Section */}
             <section className="relative overflow-x-clip bg-white bg-grid-slate">
-              <div className="pb-16 pt-12 sm:pb-24 sm:pt-16 lg:py-20">
+              <div className="pb-12 pt-12 sm:pb-16 sm:pt-14 lg:pb-14 lg:pt-16">
                 {/* Subtle steel-blue ambient glow */}
                 <div
                   aria-hidden="true"
