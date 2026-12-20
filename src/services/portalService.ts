@@ -1766,13 +1766,20 @@ export async function recalculateStoreStats(
         await setDoc(doc(db, 'storeStats', cleanStoreId), statsDocPayload);
       } catch (err) {
         const e = err as { code?: string; message?: string };
-        console.error('[SaveSettingsDiag]', {
-          path: `storeStats/${cleanStoreId}`,
-          payload: statsDocPayload,
-          code: e?.code,
-          message: e?.message ?? String(err),
-        });
-        throw err;
+        const errCode = String(e?.code || '');
+        if (
+          errCode !== 'permission-denied' &&
+          errCode !== 'firestore/permission-denied'
+        ) {
+          console.error('[SaveSettingsDiag]', {
+            path: `storeStats/${cleanStoreId}`,
+            payload: statsDocPayload,
+            code: e?.code,
+            message: e?.message ?? String(err),
+          });
+          throw err;
+        }
+        // Server-side syncStoreStatsOnReceiptWrite maintains storeStats when locked read-only.
       }
 
       return nextStats;
