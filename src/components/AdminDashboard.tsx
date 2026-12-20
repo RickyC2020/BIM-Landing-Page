@@ -2742,15 +2742,7 @@ export function AdminDashboard({
       );
       setConfirmPaidInvoice(null);
       setConfirmPaidRef('');
-    } catch (err: unknown) {
-      // [TEMP DEBUG] Surface exact failure details in DevTools Console
-      const fbErr = err as { code?: string; message?: string };
-      console.error('[DEBUG handleConfirmPaidSubmit] failed', {
-        invoiceId: target.id,
-        docPaths: target._docPaths || [],
-        code: fbErr?.code || 'unknown',
-        message: fbErr?.message || String(err),
-      });
+    } catch {
       setConfirmPaidError(l.statusUpdateError);
     } finally {
       setSavingConfirmPaid(false);
@@ -2802,15 +2794,7 @@ export function AdminDashboard({
           : prev,
       );
       setStatusModalInvoice(null);
-    } catch (err: unknown) {
-      // [TEMP DEBUG] Surface exact failure details in DevTools Console
-      const fbErr = err as { code?: string; message?: string };
-      console.error('[DEBUG handleStatusModalSubmit] failed', {
-        invoiceId: target.id,
-        docPaths: target._docPaths || [],
-        code: fbErr?.code || 'unknown',
-        message: fbErr?.message || String(err),
-      });
+    } catch {
       setStatusModalError(l.statusUpdateError);
     } finally {
       setSavingStatusModal(false);
