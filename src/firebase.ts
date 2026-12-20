@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import { getAuth } from 'firebase/auth';
 import { getFirestore, initializeFirestore } from 'firebase/firestore';
 import { getFunctions } from 'firebase/functions';
@@ -14,6 +15,23 @@ const firebaseConfig = {
 };
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+
+// Monitor-mode App Check init: activates only when VITE_FIREBASE_APP_CHECK_SITE_KEY
+// is configured so local/unconfigured builds continue working without disruption.
+const appCheckSiteKey = String(
+  import.meta.env.VITE_FIREBASE_APP_CHECK_SITE_KEY || '',
+).trim();
+if (typeof window !== 'undefined' && appCheckSiteKey) {
+  try {
+    initializeAppCheck(app, {
+      provider: new ReCaptchaV3Provider(appCheckSiteKey),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch {
+    // Non-blocking in monitor mode (e.g., duplicate init during HMR).
+  }
+}
+
 const auth = getAuth(app);
 let db: ReturnType<typeof getFirestore>;
 try {
