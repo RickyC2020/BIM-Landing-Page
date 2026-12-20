@@ -6745,6 +6745,28 @@ export async function updateInvoicePaidStatus(
     }),
   );
 
+  // [TEMP DEBUG] Log per-path rejection details for paid-status troubleshooting
+  const rejectedDetails = updateResults
+    .map((r, idx) => {
+      if (r.status !== 'rejected') return null;
+      const err = r.reason as { code?: string; message?: string };
+      return {
+        path: candidatePaths[idx],
+        code: err?.code || 'unknown',
+        message: err?.message || String(r.reason),
+      };
+    })
+    .filter(Boolean);
+  if (rejectedDetails.length > 0) {
+    console.error('[DEBUG updateInvoicePaidStatus] rejected paths', {
+      invoiceId: cleanId,
+      ownerUid: ownerUid || null,
+      candidatePaths,
+      payloadKeys: Object.keys(patch),
+      rejectedDetails,
+    });
+  }
+
   // Surface permission-denied (or non-not-found) failures even if another
   // candidate path succeeded so optimistic UI state does not diverge from Firestore.
   const hardFailure = updateResults.find((r): r is PromiseRejectedResult => {
@@ -6829,6 +6851,28 @@ export async function dismissDuplicateInvoiceFlag(
     }),
   );
 
+  // [TEMP DEBUG] Log per-path rejection details for paid-status troubleshooting
+  const rejectedDetails = updateResults
+    .map((r, idx) => {
+      if (r.status !== 'rejected') return null;
+      const err = r.reason as { code?: string; message?: string };
+      return {
+        path: candidatePaths[idx],
+        code: err?.code || 'unknown',
+        message: err?.message || String(r.reason),
+      };
+    })
+    .filter(Boolean);
+  if (rejectedDetails.length > 0) {
+    console.error('[DEBUG updateInvoicePaidStatus] rejected paths', {
+      invoiceId: cleanId,
+      ownerUid: ownerUid || null,
+      candidatePaths,
+      payloadKeys: Object.keys(patch),
+      rejectedDetails,
+    });
+  }
+
   // Surface permission-denied (or non-not-found) failures even if another
   // candidate path succeeded so optimistic UI state does not diverge from Firestore.
   const hardFailure = updateResults.find((r): r is PromiseRejectedResult => {
@@ -6878,6 +6922,28 @@ export async function updateInvoiceImageRotation(
       await updateDoc(refDoc, patch);
     }),
   );
+
+  // [TEMP DEBUG] Log per-path rejection details for paid-status troubleshooting
+  const rejectedDetails = updateResults
+    .map((r, idx) => {
+      if (r.status !== 'rejected') return null;
+      const err = r.reason as { code?: string; message?: string };
+      return {
+        path: candidatePaths[idx],
+        code: err?.code || 'unknown',
+        message: err?.message || String(r.reason),
+      };
+    })
+    .filter(Boolean);
+  if (rejectedDetails.length > 0) {
+    console.error('[DEBUG updateInvoicePaidStatus] rejected paths', {
+      invoiceId: cleanId,
+      ownerUid: ownerUid || null,
+      candidatePaths,
+      payloadKeys: Object.keys(patch),
+      rejectedDetails,
+    });
+  }
 
   // Surface permission-denied (or non-not-found) failures even if another
   // candidate path succeeded so optimistic UI state does not diverge from Firestore.
