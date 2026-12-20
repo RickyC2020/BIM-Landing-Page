@@ -1,5 +1,46 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const RATE_LIMIT_MAX_REQUESTS = 5;
+const rateLimitBuckets = new Map<string, number[]>();
+
+function getClientIp(req: IncomingMessage): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(fwd) ? fwd[0] : fwd;
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.split(',')[0].trim();
+  }
+  return String(req.socket?.remoteAddress || 'unknown').trim();
+}
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const recent = (rateLimitBuckets.get(ip) || []).filter((ts) => ts > cutoff);
+  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+    rateLimitBuckets.set(ip, recent);
+    return true;
+  }
+  recent.push(now);
+  rateLimitBuckets.set(ip, recent);
+  if (rateLimitBuckets.size > 500) {
+    for (const [key, timestamps] of rateLimitBuckets.entries()) {
+      const kept = timestamps.filter((ts) => ts > cutoff);
+      if (kept.length === 0) rateLimitBuckets.delete(key);
+      else rateLimitBuckets.set(key, kept);
+    }
+  }
+  return false;
+}
+
+function sanitizeHeaderLine(value: unknown, maxLen: number): string {
+  return String(value || '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
@@ -30,13 +71,21 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return sendJson(res, 200, { ok: true, emailed: false });
     }
 
-    const name = String(body.name || '').trim().slice(0, 120);
-    const email = String(body.email || '').trim().slice(0, 200);
-    const subject = String(body.subject || '').trim().slice(0, 200);
+    const clientIp = getClientIp(req);
+    if (isRateLimited(clientIp)) {
+      return sendJson(res, 429, { error: 'Too many requests. Please try again later.' });
+    }
+
+    const name = sanitizeHeaderLine(body.name, 120);
+    const email = sanitizeHeaderLine(body.email, 200);
+    const subject = sanitizeHeaderLine(body.subject, 200);
     const message = String(body.message || '').trim().slice(0, 5000);
 
     if (!name || !email || !subject || !message) {
       return sendJson(res, 400, { error: 'Missing required fields' });
+    }
+    if (!EMAIL_RE.test(email)) {
+      return sendJson(res, 400, { error: 'Invalid email address' });
     }
 
     const resendKey = String(process.env.RESEND_API_KEY || '').trim();
@@ -65,7 +114,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     });
 
     return sendJson(res, 200, { ok: true, emailed: emailRes.ok });
-  } catch {
-    return sendJson(res, 200, { ok: true, emailed: false });
+  } catch (err) {
+    console.error('[Contact API] Request failed:', err instanceof Error ? err.message : 'unknown');
+    return sendJson(res, 500, { ok: false, error: 'Unable to send message right now.' });
   }
 }

@@ -36,14 +36,25 @@ export function buildStandaloneScanViewerUrl(
   return url.toString();
 }
 
+const RASTER_DATA_IMAGE_RE =
+  /^data:image\/(?:jpeg|jpg|png|webp|gif|heic|heif);base64,/i;
+
 export function isSafeScanImageUrl(raw: string): boolean {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('data:image/')) return true;
+  if (RASTER_DATA_IMAGE_RE.test(trimmed)) return true;
   if (trimmed.startsWith('blob:')) return true;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    if (parsed.protocol === 'https:') return true;
+    if (
+      parsed.protocol === 'http:' &&
+      typeof window !== 'undefined' &&
+      parsed.origin === window.location.origin
+    ) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }

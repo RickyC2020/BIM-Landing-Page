@@ -7186,9 +7186,11 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
 }
 
 function generateStaffCode(): string {
+  const randomValues = new Uint32Array(6);
+  globalThis.crypto.getRandomValues(randomValues);
   let suffix = '';
   for (let i = 0; i < 6; i += 1) {
-    suffix += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    suffix += CODE_ALPHABET[randomValues[i] % CODE_ALPHABET.length];
   }
   return `BIM-${suffix}`;
 }
