@@ -7429,6 +7429,31 @@ export function saveStoredStaffSession(session: StoredStaffSession): void {
   }
 }
 
+export function clearAllPortalLocalCaches(): void {
+  clearStoredStaffSession();
+  const storages: Array<Storage | undefined> = [
+    typeof window !== 'undefined' ? window.localStorage : undefined,
+    typeof window !== 'undefined' ? window.sessionStorage : undefined,
+  ];
+  for (const store of storages) {
+    if (!store) continue;
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const key = store.key(i);
+        if (key && (key.startsWith('bim_') || key.startsWith('BIM_'))) {
+          toRemove.push(key);
+        }
+      }
+      for (const key of toRemove) {
+        store.removeItem(key);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
 export function clearStoredStaffSession(): void {
   for (const key of LEGACY_STAFF_CODE_KEYS) {
     try {
@@ -8034,10 +8059,5 @@ export async function deleteStoreAccountAndData(options?: {
   await signOut(auth).catch(() => { });
 
   // Clear local session & cached BIM storage keys
-  clearStoredStaffSession();
-  try {
-    localStorage.clear();
-  } catch {
-    // Ignore storage errors
-  }
+  clearAllPortalLocalCaches();
 }
