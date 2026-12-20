@@ -392,27 +392,13 @@ export function AdminDashboard({
   });
   const [cachedStaffCodes, setCachedStaffCodes] = useState<StaffCodeRecord[]>(() => {
     try {
-      if (!user?.uid) return [];
-      const raw = localStorage.getItem(`bim_cached_staff_codes_${user.uid}`);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return (parsed as StaffCodeRecord[]).filter((sc) => sc.status !== 'revoked');
+      if (user?.uid) {
+        localStorage.removeItem(`bim_cached_staff_codes_${user.uid}`);
       }
-      if (
-        parsed &&
-        typeof parsed === 'object' &&
-        Array.isArray((parsed as { codes?: unknown }).codes)
-      ) {
-        const entry = parsed as { tier?: unknown; codes: StaffCodeRecord[] };
-        return getMaxStaffCodesForTier(entry.tier) === 0
-          ? []
-          : entry.codes.filter((sc) => sc.status !== 'revoked');
-      }
-      return [];
     } catch {
-      return [];
+      // Ignore storage errors
     }
+    return [];
   });
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -875,14 +861,6 @@ export function AdminDashboard({
       setCachedStaffCodes(res.staffCodes);
       try {
         localStorage.setItem(`bim_cached_tier_${user.uid}`, normalizedTier);
-        localStorage.setItem(
-          `bim_cached_staff_codes_${user.uid}`,
-          JSON.stringify({
-            tier: normalizedTier,
-            codes: res.staffCodes,
-            updatedAt: Date.now(),
-          }),
-        );
       } catch {
         // Ignore storage errors
       }
@@ -1130,18 +1108,6 @@ export function AdminDashboard({
           cloudCodes,
           TIER_LIMITS[prev.tier].maxStaffCodes,
         );
-        try {
-          localStorage.setItem(
-            `bim_cached_staff_codes_${user.uid}`,
-            JSON.stringify({
-              tier: prev.tier,
-              codes: normalized,
-              updatedAt: Date.now(),
-            }),
-          );
-        } catch {
-          // Ignore storage errors
-        }
         return { ...prev, staffCodes: normalized };
       });
     });
@@ -1181,18 +1147,6 @@ export function AdminDashboard({
               return;
             }
             setCachedStaffCodes(refreshed.staffCodes);
-            try {
-              localStorage.setItem(
-                `bim_cached_staff_codes_${user.uid}`,
-                JSON.stringify({
-                  tier: nextTier,
-                  codes: refreshed.staffCodes,
-                  updatedAt: Date.now(),
-                }),
-              );
-            } catch {
-              // Ignore storage errors
-            }
             setData((prev) =>
               prev
                 ? {
@@ -1666,14 +1620,6 @@ export function AdminDashboard({
           activeLimits.maxStaffCodes,
         );
         setCachedStaffCodes(nextCodes);
-        try {
-          localStorage.setItem(
-            `bim_cached_staff_codes_${user.uid}`,
-            JSON.stringify(nextCodes),
-          );
-        } catch {
-          // Ignore storage errors
-        }
         return { ...prev, staffCodes: nextCodes };
       });
       setConfirmRevokeCode(null);
@@ -3682,15 +3628,15 @@ export function AdminDashboard({
                   dismissedDueBannerDateKey !== todayKey && (
                     <div
                       className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 ${ledgerMetrics.overdueCount > 0
-                          ? 'border-rose-200 bg-rose-50/90 text-rose-900'
-                          : 'border-amber-200 bg-amber-50/90 text-amber-950'
+                        ? 'border-rose-200 bg-rose-50/90 text-rose-900'
+                        : 'border-amber-200 bg-amber-50/90 text-amber-950'
                         }`}
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <Bell
                           className={`h-4 w-4 shrink-0 ${ledgerMetrics.overdueCount > 0
-                              ? 'text-rose-600'
-                              : 'text-amber-600'
+                            ? 'text-rose-600'
+                            : 'text-amber-600'
                             }`}
                         />
                         <span className="text-xs font-semibold">
@@ -3708,8 +3654,8 @@ export function AdminDashboard({
                               );
                             }}
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${statusFilter === 'overdue'
-                                ? 'border-rose-600 bg-rose-600 text-white'
-                                : 'border-rose-300 bg-white text-rose-700 hover:bg-rose-100'
+                              ? 'border-rose-600 bg-rose-600 text-white'
+                              : 'border-rose-300 bg-white text-rose-700 hover:bg-rose-100'
                               }`}
                           >
                             <span>
@@ -3732,8 +3678,8 @@ export function AdminDashboard({
                               );
                             }}
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${statusFilter === 'due_today'
-                                ? 'border-orange-600 bg-orange-600 text-white'
-                                : 'border-amber-300 bg-white text-amber-800 hover:bg-amber-100'
+                              ? 'border-orange-600 bg-orange-600 text-white'
+                              : 'border-amber-300 bg-white text-amber-800 hover:bg-amber-100'
                               }`}
                           >
                             <span>
@@ -3818,8 +3764,8 @@ export function AdminDashboard({
                             : 'Open advanced search filters'
                       }
                       className={`relative inline-flex h-[34px] w-[36px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${activeAdvancedFilterCount > 0 || showAdvancedSearchPopover
-                          ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
-                          : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:border-[#CBD5E1] hover:bg-white hover:text-[#0F172A]'
+                        ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                        : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:border-[#CBD5E1] hover:bg-white hover:text-[#0F172A]'
                         }`}
                     >
                       <SlidersHorizontal className="h-4 w-4" />
@@ -3977,8 +3923,8 @@ export function AdminDashboard({
                               }))
                             }
                             className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${advancedFilters.hasAlert
-                                ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
-                                : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] hover:border-[#CBD5E1]'
+                              ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                              : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] hover:border-[#CBD5E1]'
                               }`}
                           >
                             <span className="inline-flex items-center gap-1.5">
@@ -3992,8 +3938,8 @@ export function AdminDashboard({
                             </span>
                             <span
                               className={`inline-flex h-4 w-4 items-center justify-center rounded-full border ${advancedFilters.hasAlert
-                                  ? 'border-white bg-white text-[#3B6E9C]'
-                                  : 'border-slate-300 bg-white text-transparent'
+                                ? 'border-white bg-white text-[#3B6E9C]'
+                                : 'border-slate-300 bg-white text-transparent'
                                 }`}
                             >
                               <Check className="h-3 w-3" />
@@ -4714,8 +4660,8 @@ export function AdminDashboard({
                                           type="button"
                                           onClick={() => toggleDay('daysBeforeDue', opt.day)}
                                           className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${selected
-                                              ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
-                                              : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-slate-100'
+                                            ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                                            : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-slate-100'
                                             }`}
                                         >
                                           {lang === 'zh' ? opt.zh : opt.en}
@@ -4745,8 +4691,8 @@ export function AdminDashboard({
                                             toggleDay('overdueFollowUpDays', opt.day)
                                           }
                                           className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${selected
-                                              ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
-                                              : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-slate-100'
+                                            ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                                            : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-slate-100'
                                             }`}
                                         >
                                           {lang === 'zh' ? opt.zh : opt.en}

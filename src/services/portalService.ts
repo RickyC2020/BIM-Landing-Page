@@ -7363,6 +7363,27 @@ export interface StoredStaffSession {
 
 const STAFF_SESSION_KEY = 'bim_staff_session_v1';
 const LEGACY_STAFF_CODE_KEYS = ['bim_staff_session_v1', 'bim_staff_code', 'staffSession'];
+let inMemoryStaffSession: StoredStaffSession | null = null;
+
+function parseStoredStaffSession(raw: string | null): StoredStaffSession | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredStaffSession>;
+    const code = String(parsed?.code || '').trim().toUpperCase();
+    const adminUid = String(parsed?.adminUid || '').trim();
+    if (code && adminUid) {
+      return {
+        code,
+        adminUid,
+        label: parsed?.label ? String(parsed.label) : undefined,
+        validatedAt: Number(parsed?.validatedAt) || 0,
+      };
+    }
+  } catch {
+    // Ignore malformed storage entry
+  }
+  return null;
+}
 
 export function isStaffCodeRecordActive(
   data: Record<string, unknown> | null | undefined,
@@ -7389,43 +7410,62 @@ export function isStaffCodeRecordActive(
 }
 
 export function getStoredStaffSession(): StoredStaffSession | null {
-  for (const storage of [
-    typeof window !== 'undefined' ? window.localStorage : null,
-    typeof window !== 'undefined' ? window.sessionStorage : null,
-  ]) {
-    if (!storage) continue;
-    try {
-      const raw = storage.getItem(STAFF_SESSION_KEY);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as Partial<StoredStaffSession>;
-      const code = String(parsed?.code || '').trim().toUpperCase();
-      const adminUid = String(parsed?.adminUid || '').trim();
-      if (code && adminUid) {
-        return {
-          code,
-          adminUid,
-          label: parsed?.label ? String(parsed.label) : undefined,
-          validatedAt: Number(parsed?.validatedAt) || 0,
-        };
+  if (inMemoryStaffSession) {
+    return inMemoryStaffSession;
+  }
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const sessionParsed = parseStoredStaffSession(
+      window.sessionStorage.getItem(STAFF_SESSION_KEY),
+    );
+    if (sessionParsed) {
+      inMemoryStaffSession = sessionParsed;
+      try {
+        window.localStorage.removeItem(STAFF_SESSION_KEY);
+      } catch {
+        // Ignore localStorage errors
       }
-    } catch {
-      // Ignore malformed storage entry
+      return sessionParsed;
     }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+  // One-time migration: scrub any legacy localStorage session and move to tab-scoped sessionStorage.
+  try {
+    const legacyRaw = window.localStorage.getItem(STAFF_SESSION_KEY);
+    if (legacyRaw) {
+      window.localStorage.removeItem(STAFF_SESSION_KEY);
+      const legacyParsed = parseStoredStaffSession(legacyRaw);
+      if (legacyParsed) {
+        inMemoryStaffSession = legacyParsed;
+        try {
+          window.sessionStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(legacyParsed));
+        } catch {
+          // Ignore sessionStorage errors
+        }
+        return legacyParsed;
+      }
+    }
+  } catch {
+    // Ignore localStorage errors
   }
   return null;
 }
 
 export function saveStoredStaffSession(session: StoredStaffSession): void {
+  inMemoryStaffSession = session;
   const serialized = JSON.stringify(session);
-  try {
-    window.localStorage.setItem(STAFF_SESSION_KEY, serialized);
-  } catch {
-    // Ignore localStorage errors
-  }
   try {
     window.sessionStorage.setItem(STAFF_SESSION_KEY, serialized);
   } catch {
     // Ignore sessionStorage errors
+  }
+  try {
+    window.localStorage.removeItem(STAFF_SESSION_KEY);
+  } catch {
+    // Ignore localStorage errors
   }
 }
 
@@ -7455,6 +7495,7 @@ export function clearAllPortalLocalCaches(): void {
 }
 
 export function clearStoredStaffSession(): void {
+  inMemoryStaffSession = null;
   for (const key of LEGACY_STAFF_CODE_KEYS) {
     try {
       window.localStorage.removeItem(key);
