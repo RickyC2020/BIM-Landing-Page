@@ -492,7 +492,10 @@ export async function registerAdmin(
   try {
     await sendEmailVerification(cred.user);
   } catch (verifyErr) {
-    console.warn('[Auth] Non-blocking email verification send warning:', verifyErr);
+    console.warn(
+      '[Auth] Non-blocking email verification send warning:',
+      (verifyErr as { code?: unknown } | null)?.code || 'unknown',
+    );
   }
 
   void Promise.all([
