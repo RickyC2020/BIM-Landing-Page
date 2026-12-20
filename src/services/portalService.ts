@@ -7753,6 +7753,11 @@ export function downloadPdfStatement(
 ) {
   const win = window.open('', '_blank', 'width=960,height=740');
   if (!win) return;
+  try {
+    win.opener = null;
+  } catch {
+    // Ignore read-only opener implementations
+  }
 
   const isZh = options?.lang === 'zh';
   const displayCurrency = String(currency || 'JMD').trim().toUpperCase() || 'JMD';
