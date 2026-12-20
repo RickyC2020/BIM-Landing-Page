@@ -1506,9 +1506,20 @@ export async function applyStoreStatsDelta(
     statsPayload.supplierTotals = supplierTotalsPatch;
   }
 
-  await setDoc(doc(db, 'storeStats', cleanStoreId), statsPayload, {
-    merge: true,
-  });
+  try {
+    await setDoc(doc(db, 'storeStats', cleanStoreId), statsPayload, {
+      merge: true,
+    });
+  } catch (err: unknown) {
+    const errCode = String((err as { code?: string })?.code || '');
+    if (
+      errCode !== 'permission-denied' &&
+      errCode !== 'firestore/permission-denied'
+    ) {
+      throw err;
+    }
+    // Server-side syncStoreStatsOnReceiptWrite maintains storeStats when locked read-only.
+  }
 }
 
 function parseStoreStatsDoc(
@@ -1910,9 +1921,7 @@ export function subscribeToStoreStats(
       }
       if (cleanId) {
         paths.add(`receipts/${cleanId}`);
-        paths.add(`invoices/${cleanId}`);
         if (cleanUid) {
-          paths.add(`users/${cleanUid}/receipts/${cleanId}`);
           paths.add(`users/${cleanUid}/invoices/${cleanId}`);
         }
       }
@@ -5618,14 +5627,25 @@ export function subscribeToStoreStats(
     export async function incrementScanUsage(ownerUid: string): Promise<void> {
       const cleanUid = String(ownerUid || '').trim();
       if (!cleanUid) return;
-      await setDoc(
-        doc(db, 'users', cleanUid, 'usage', getCurrentPeriodKey()),
-        {
-          scanCount: increment(1),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
+      try {
+        await setDoc(
+          doc(db, 'users', cleanUid, 'usage', getCurrentPeriodKey()),
+          {
+            scanCount: increment(1),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        );
+      } catch (err: unknown) {
+        const errCode = String((err as { code?: string })?.code || '');
+        if (
+          errCode !== 'permission-denied' &&
+          errCode !== 'firestore/permission-denied'
+        ) {
+          throw err;
+        }
+        // Authoritative usage increments happen server-side in scanInvoiceWithGemini.
+      }
     }
 
     export async function saveScannedInvoiceWithImage(
@@ -6725,6 +6745,17 @@ export async function updateInvoicePaidStatus(
     }),
   );
 
+  // Surface permission-denied (or non-not-found) failures even if another
+  // candidate path succeeded so optimistic UI state does not diverge from Firestore.
+  const hardFailure = updateResults.find((r): r is PromiseRejectedResult => {
+    if (r.status !== 'rejected') return false;
+    const code = String((r.reason as { code?: string })?.code || '');
+    return code !== 'not-found' && code !== 'firestore/not-found';
+  });
+  if (hardFailure) {
+    throw hardFailure.reason;
+  }
+
   const anyUpdated = updateResults.some((r) => r.status === 'fulfilled');
   if (!anyUpdated) {
     const firstRejected = updateResults.find(
@@ -6798,6 +6829,17 @@ export async function dismissDuplicateInvoiceFlag(
     }),
   );
 
+  // Surface permission-denied (or non-not-found) failures even if another
+  // candidate path succeeded so optimistic UI state does not diverge from Firestore.
+  const hardFailure = updateResults.find((r): r is PromiseRejectedResult => {
+    if (r.status !== 'rejected') return false;
+    const code = String((r.reason as { code?: string })?.code || '');
+    return code !== 'not-found' && code !== 'firestore/not-found';
+  });
+  if (hardFailure) {
+    throw hardFailure.reason;
+  }
+
   const anyUpdated = updateResults.some((r) => r.status === 'fulfilled');
   if (!anyUpdated) {
     const firstRejected = updateResults.find(
@@ -6836,6 +6878,17 @@ export async function updateInvoiceImageRotation(
       await updateDoc(refDoc, patch);
     }),
   );
+
+  // Surface permission-denied (or non-not-found) failures even if another
+  // candidate path succeeded so optimistic UI state does not diverge from Firestore.
+  const hardFailure = updateResults.find((r): r is PromiseRejectedResult => {
+    if (r.status !== 'rejected') return false;
+    const code = String((r.reason as { code?: string })?.code || '');
+    return code !== 'not-found' && code !== 'firestore/not-found';
+  });
+  if (hardFailure) {
+    throw hardFailure.reason;
+  }
 
   const anyUpdated = updateResults.some((r) => r.status === 'fulfilled');
   if (!anyUpdated) {
