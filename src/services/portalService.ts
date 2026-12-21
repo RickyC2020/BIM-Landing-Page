@@ -29,9 +29,12 @@ import {
   resolveEffectiveDueDateMs as coreResolveEffectiveDueDateMs,
   resolveInvoicePaymentStatus,
   resolveInvoiceTaxMode,
+  buildCsvDocument,
   formatCsvNumericCell,
   formatCsvTextCell,
+  getFirestoreErrorCode,
   isFirestoreNotFoundError,
+  isFirestorePermissionDeniedError,
   sanitizeExtractionValidation,
   toLegacyInvoiceStatus,
   type ExtractionValidation,
@@ -772,10 +775,9 @@ function isIgnorableLegacyStatsQueryError(
   isPrimary: boolean,
 ): boolean {
   if (isPrimary) return false;
-  const code = String((err as { code?: unknown } | null)?.code ?? '').toLowerCase();
+  const code = getFirestoreErrorCode(err);
   return (
-    code === 'permission-denied' ||
-    code === 'firestore/permission-denied' ||
+    isFirestorePermissionDeniedError(err) ||
     code === 'failed-precondition' ||
     code === 'firestore/failed-precondition'
   );
@@ -6751,8 +6753,7 @@ export async function updateInvoicePaidStatus(
   // candidate path succeeded so optimistic UI state does not diverge from Firestore.
   const hardFailure = updateResults.find((r): r is PromiseRejectedResult => {
     if (r.status !== 'rejected') return false;
-    const code = String((r.reason as { code?: string })?.code || '');
-    return code !== 'not-found' && code !== 'firestore/not-found';
+    return !isFirestoreNotFoundError(r.reason);
   });
   if (hardFailure) {
     throw hardFailure.reason;
@@ -6835,8 +6836,7 @@ export async function dismissDuplicateInvoiceFlag(
   // candidate path succeeded so optimistic UI state does not diverge from Firestore.
   const hardFailure = updateResults.find((r): r is PromiseRejectedResult => {
     if (r.status !== 'rejected') return false;
-    const code = String((r.reason as { code?: string })?.code || '');
-    return code !== 'not-found' && code !== 'firestore/not-found';
+    return !isFirestoreNotFoundError(r.reason);
   });
   if (hardFailure) {
     throw hardFailure.reason;
@@ -6885,8 +6885,7 @@ export async function updateInvoiceImageRotation(
   // candidate path succeeded so optimistic UI state does not diverge from Firestore.
   const hardFailure = updateResults.find((r): r is PromiseRejectedResult => {
     if (r.status !== 'rejected') return false;
-    const code = String((r.reason as { code?: string })?.code || '');
-    return code !== 'not-found' && code !== 'firestore/not-found';
+    return !isFirestoreNotFoundError(r.reason);
   });
   if (hardFailure) {
     throw hardFailure.reason;
@@ -7720,7 +7719,7 @@ export function subscribeToActiveStaffCode(
     },
     (err) => {
       if (disposed || isSigningOut) return;
-      if (err?.code === 'permission-denied') {
+      if (isFirestorePermissionDeniedError(err)) {
         clearStoredStaffSession();
         onRevoked();
       }
@@ -7758,10 +7757,7 @@ export function exportInvoicesCsv(invoices: InvoiceRecord[], storeName: string) 
     formatCsvNumericCell(inv.total),
     escapeCsvCell(inv.currency),
   ]);
-  const csv = [
-    headers.map(escapeCsvCell).join(','),
-    ...rows.map((r) => r.join(',')),
-  ].join('\n');
+  const csv = buildCsvDocument(headers, rows, '\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
