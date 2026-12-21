@@ -109,6 +109,7 @@ import {
   compareSuppliersByForecastDesc,
   formatShortMonthDay,
   getForecastCount,
+  getForecastReadyCount,
   getPriceHikeAckKey,
   getSupplierItemTrackingKey,
   inferTermsFromInvoice,
@@ -1805,6 +1806,8 @@ export function SuppliersTab({
               visibleSelectedCount > 0 && !allVisibleSelected;
             const hikedItems = sup.items.filter((it) => it.hasPriceHike);
             const dueCount = getForecastCount(sup, isItemPaused);
+            const forecastReadyCount =
+              dueCount === 0 ? getForecastReadyCount(sup, isItemPaused) : 0;
 
             return (
               <div
@@ -1958,11 +1961,17 @@ export function SuppliersTab({
                         className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''
                           }`}
                       />
-                      {dueCount > 0 && (
+                      {dueCount > 0 ? (
                         <span className="absolute -right-2 -top-2 z-10 whitespace-nowrap rounded-full bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-extrabold leading-none text-white shadow-xs tabular-nums">
                           {s.dueBadgeShort.replace('{count}', String(dueCount))}
                         </span>
-                      )}
+                      ) : forecastReadyCount > 0 ? (
+                        <span className="absolute -right-2 -top-2 z-10 whitespace-nowrap rounded-full bg-sky-600 px-1.5 py-0.5 font-mono text-[10px] font-extrabold leading-none text-white shadow-xs tabular-nums">
+                          {lang === 'zh'
+                            ? `${forecastReadyCount} 预测`
+                            : `${forecastReadyCount} forecast`}
+                        </span>
+                      ) : null}
                     </button>
                   </div>
                 </div>

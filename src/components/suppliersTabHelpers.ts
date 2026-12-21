@@ -143,13 +143,35 @@ export function getForecastCount(
   return count;
 }
 
+export function getForecastReadyCount(
+  sup: Pick<MergedSupplier, 'name' | 'items'> | null | undefined,
+  isItemPaused?: (supplierName: string, itemKey: string) => boolean,
+): number {
+  const items = sup?.items;
+  if (!Array.isArray(items) || items.length === 0) return 0;
+  const supName = String(sup?.name || '');
+  let count = 0;
+  for (const it of items) {
+    if (isItemPaused && isItemPaused(supName, it.key)) continue;
+    const fc = it?.forecast;
+    if (fc?.meetsForecastThreshold && !isForecastBadgeUrgency(fc.restockUrgency)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function compareSuppliersByForecastDesc(
   a: Pick<MergedSupplier, 'name' | 'items'> | null | undefined,
   b: Pick<MergedSupplier, 'name' | 'items'> | null | undefined,
   isItemPaused?: (supplierName: string, itemKey: string) => boolean,
 ): number {
-  const countA = getForecastCount(a, isItemPaused);
-  const countB = getForecastCount(b, isItemPaused);
-  if (countA === countB) return 0;
-  return countB - countA;
+  const dueDiff =
+    getForecastCount(b, isItemPaused) - getForecastCount(a, isItemPaused);
+  if (dueDiff !== 0) return dueDiff;
+  const readyDiff =
+    getForecastReadyCount(b, isItemPaused) -
+    getForecastReadyCount(a, isItemPaused);
+  if (readyDiff !== 0) return readyDiff;
+  return 0;
 }
