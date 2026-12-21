@@ -728,7 +728,7 @@ export function InvoiceDetailModal({
                 <div>
                   <dt className="text-[#64748B]">{c.scannedBy}</dt>
                   <dd className="mt-0.5 font-medium text-[#0F172A]">
-                    {invoice.scannedByActor?.trim() || 'Admin'}
+                    {invoice.scannedByActor?.trim() || (lang === 'zh' ? '管理员' : 'Admin')}
                   </dd>
                 </div>
                 <div>
@@ -861,7 +861,7 @@ export function InvoiceDetailModal({
                             <td className="px-3 py-2 font-medium text-[#0F172A]">
                               <div className="flex flex-col gap-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span>{lang === 'zh' ? it.nameZh : it.nameEn}</span>
+                                  <span>{lang === 'zh' ? (it.nameZh || it.nameEn) : it.nameEn}</span>
                                   {(it.sku || it.itemCode) && (
                                     <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#64748B]">
                                       {it.sku || it.itemCode}

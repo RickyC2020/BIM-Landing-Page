@@ -143,7 +143,164 @@ interface AdminDashboardProps {
   hasPaddleCustomer?: boolean;
 }
 
-import { CURRENCIES, portalCopy } from './adminDashboardCopy';
+const CURRENCIES = ['USD', 'JMD', 'CAD', 'GBP', 'EUR', 'CNY'] as const;
+
+const portalCopy = {
+  en: {
+    backToHome: 'Back to Landing Page',
+    portalTitle: 'Web Portal',
+    portalSub: 'Live synced with your BIM mobile & tablet workspace',
+    permanentRoleNote:
+      'Invoice scanning happens in the BIM mobile app. This portal is for viewing & exporting ledgers.',
+    quickInstallLabel: 'Install the mobile app to scan:',
+    onboardingBannerTitle: 'Ready to scan your first invoice?',
+    onboardingBannerDesc:
+      'Invoice scanning is done in the BIM mobile app. Use this web portal to view synced records, manage store & staff settings, and download PDF/CSV ledgers.',
+    dismissBanner: 'Dismiss',
+    refreshBtn: 'Refresh',
+    loading: 'Loading store workspace…',
+    profileTitle: 'Business Profile',
+    profileModalTitle: 'Store Profile & Account',
+    signOutBtn: 'Sign Out',
+    storeNameLabel: 'Business Name',
+    emailLabel: 'Admin Email',
+    currencyLabel: 'Default Currency',
+    taxRateLabel: 'Local Tax Rate (%)',
+    languageLabel: 'Default Language',
+    saveSettingsBtn: 'Save',
+    savedBadge: 'Store profile saved',
+    planTitle: 'Plan & Usage',
+    tierNames: {
+      starter: 'Starter',
+      pro: 'Shop Pro',
+      wholesale: 'Wholesale & Multi-Store',
+    },
+    scansThisMonth: 'Monthly Invoice Scans',
+    devicesAllowed: 'Total Devices Allowed',
+    staffCodesAllowed: 'Staff Access Codes',
+    upgradeBtn: 'Upgrade Plan',
+    managePlanBtn: 'Manage Plan',
+    manageBillingLink: 'Manage Billing',
+    renewsPrefix: 'Renews',
+    endsPrefix: 'Ends',
+    canceledSuffix: '(Canceled)',
+    intervalMonth: 'mo',
+    intervalYear: 'yr',
+    staffTitle: 'Staff Access Codes',
+    staffSub: 'Issue code-only credentials for staff or revoke device access anytime.',
+    staffPlaceholder: 'Label (e.g. Loading Bay iPad)',
+    issueCodeBtn: 'Issue Code',
+    starterStaffNote: 'Upgrade to Shop Pro or Wholesale to issue Staff Access Codes.',
+    noStaffCodes: 'No staff codes issued yet.',
+    revokeBtn: 'Revoke',
+    statusActive: 'Available',
+    statusClaimed: 'Assigned',
+    statusRevoked: 'Revoked',
+    ledgerTitle: 'Ledger & Accountant Exports',
+    searchPlaceholder: 'Search supplier or invoice #…',
+    filters: ['All', 'Overdue', 'Due', 'Paid'],
+    pdfBtn: 'Download PDF Statement',
+    csvBtn: 'Export CSV',
+    csvWholesaleOnly: 'Wholesale Tier',
+    csvMenuQbTitle: 'QuickBooks Online CSV',
+    csvMenuQbSub: 'ISO dates (YYYY-MM-DD), Vendor, Bill Date, Due Date & Subtotal',
+    csvMenuStdTitle: 'Standard CSV / Excel',
+    csvMenuStdSub: 'General spreadsheet view with Date, Supplier & Currency',
+    colDate: 'Date',
+    colDateAdded: 'Date Added',
+    colSupplier: 'Supplier',
+    colInvoice: 'Invoice #',
+    colStatus: 'Status',
+    colPaymentRef: 'Payment Ref#',
+    colScannedBy: 'Scanned by',
+    colTotal: 'Total',
+    colEdit: 'Edit',
+    colViewInvoice: 'View Invoice',
+    colItems: 'Items',
+    viewInvoiceBtn: 'View Invoice',
+    noInvoices: 'No synced invoices found for this store yet.',
+    statusLabels: {
+      paid: 'Paid',
+      due: 'Due',
+      overdue: 'Overdue',
+    },
+  },
+  zh: {
+    backToHome: '返回官网首页',
+    portalTitle: '网页端门户',
+    portalSub: '与您的 BIM 手机及平板工作区实时云端同步',
+    permanentRoleNote:
+      '发票拍照扫描请在 BIM 手机应用中完成，网页端用于查看与导出对账单。',
+    quickInstallLabel: '下载手机应用开始扫描：',
+    onboardingBannerTitle: '准备好扫描您的第一张发票了吗？',
+    onboardingBannerDesc:
+      '发票扫描请在 BIM 手机应用中完成；网页端用于查看已同步记录、管理门店与员工权限以及下载 PDF/CSV 对账单。',
+    dismissBanner: '不再提示',
+    refreshBtn: '刷新数据',
+    loading: '正在加载门店数据…',
+    profileTitle: '企业资料',
+    profileModalTitle: '门店资料与账户设置',
+    signOutBtn: '退出登录',
+    storeNameLabel: '企业名称',
+    emailLabel: '管理员邮箱',
+    currencyLabel: '默认货币',
+    taxRateLabel: '本地税率 (%)',
+    languageLabel: '默认语言',
+    saveSettingsBtn: '保存',
+    savedBadge: '门店资料已保存',
+    planTitle: '套餐与用量',
+    tierNames: {
+      starter: '入门免费版',
+      pro: '门店专业版',
+      wholesale: '批发与多店版',
+    },
+    scansThisMonth: '本月发票扫描用量',
+    devicesAllowed: '允许设备总数',
+    staffCodesAllowed: '员工访问码额度',
+    upgradeBtn: '升级套餐',
+    managePlanBtn: '管理方案',
+    manageBillingLink: '管理账单',
+    renewsPrefix: '续费日期',
+    endsPrefix: '到期日期',
+    canceledSuffix: '（已取消）',
+    intervalMonth: '月',
+    intervalYear: '年',
+    staffTitle: '员工访问码',
+    staffSub: '发放仅限录单的员工邀请码，或随时撤销设备访问权限。',
+    staffPlaceholder: '设备备注（如：仓库 iPad）',
+    issueCodeBtn: '生成邀请码',
+    starterStaffNote: '升级至门店专业版或批发版即可发放员工邀请码。',
+    noStaffCodes: '暂未生成员工邀请码。',
+    revokeBtn: '撤销',
+    statusActive: '可用',
+    statusClaimed: '已分配',
+    statusRevoked: '已撤销',
+    ledgerTitle: '发票账本与会计导出',
+    searchPlaceholder: '搜索供应商或发票号…',
+    filters: ['全部', '已逾期', '待付', '已付'],
+    pdfBtn: '下载 PDF 对账单',
+    csvBtn: '导出 CSV / Excel',
+    csvWholesaleOnly: '批发版专属',
+    colDate: '日期',
+    colDateAdded: '添加时间',
+    colSupplier: '供应商',
+    colInvoice: '发票号',
+    colStatus: '状态',
+    colPaymentRef: '付款参考号',
+    colScannedBy: '扫描人',
+    colTotal: '金额',
+    colEdit: '编辑',
+    colViewInvoice: '查看发票',
+    colItems: '商品明细',
+    viewInvoiceBtn: '查看发票',
+    noInvoices: '该门店暂无已同步的发票记录。',
+    statusLabels: {
+      paid: '已付',
+      due: '待付',
+      overdue: '已逾期',
+    },
+  },
+} as const;
 
 export function AdminDashboard({
   user,
@@ -832,31 +989,31 @@ export function AdminDashboard({
           prev.length === 0
             ? prev
             : prev.map((item) => {
-                const liveInv = liveById.get(item.id);
-                return liveInv
-                  ? { ...item, extractionValidation: liveInv.extractionValidation }
-                  : item;
-              }),
+              const liveInv = liveById.get(item.id);
+              return liveInv
+                ? { ...item, extractionValidation: liveInv.extractionValidation }
+                : item;
+            }),
         );
         setOpenUnpaidInvoices((prev) =>
           prev.length === 0
             ? prev
             : prev.map((item) => {
-                const liveInv = liveById.get(item.id);
-                return liveInv
-                  ? { ...item, extractionValidation: liveInv.extractionValidation }
-                  : item;
-              }),
+              const liveInv = liveById.get(item.id);
+              return liveInv
+                ? { ...item, extractionValidation: liveInv.extractionValidation }
+                : item;
+            }),
         );
         setOlderInvoices((prev) =>
           prev.length === 0
             ? prev
             : prev.map((item) => {
-                const liveInv = liveById.get(item.id);
-                return liveInv
-                  ? { ...item, extractionValidation: liveInv.extractionValidation }
-                  : item;
-              }),
+              const liveInv = liveById.get(item.id);
+              return liveInv
+                ? { ...item, extractionValidation: liveInv.extractionValidation }
+                : item;
+            }),
         );
         setSelectedInvoice((prev) => {
           if (!prev) return prev;
@@ -1473,7 +1630,9 @@ export function AdminDashboard({
       setEditingStaffCodeId(null);
       setEditingStaffCodeLabel('');
     } catch {
-      setStaffCodeError('Failed to update device label.');
+      setStaffCodeError(
+        lang === 'zh' ? '更新设备标签失败。' : 'Failed to update device label.',
+      );
     } finally {
       setSavingStaffCodeLabel(false);
     }
@@ -2610,7 +2769,11 @@ export function AdminDashboard({
     if (!confirmPaidInvoice || savingConfirmPaid) return;
     const trimmedRef = normalizePaymentRef(confirmPaidRef) || '';
     if (!trimmedRef) {
-      setConfirmPaidError('Please enter a Confirmation # / Payment Ref#.');
+      setConfirmPaidError(
+        lang === 'zh'
+          ? '请输入确认号 / 付款参考号。'
+          : 'Please enter a Confirmation # / Payment Ref#.',
+      );
       return;
     }
 
@@ -2660,7 +2823,11 @@ export function AdminDashboard({
     const nextPaid = statusModalTarget === 'paid';
     const trimmedRef = normalizePaymentRef(statusModalRef) || '';
     if (nextPaid && !trimmedRef) {
-      setStatusModalError('Please enter a Confirmation # / Payment Ref#.');
+      setStatusModalError(
+        lang === 'zh'
+          ? '请输入确认号 / 付款参考号。'
+          : 'Please enter a Confirmation # / Payment Ref#.',
+      );
       return;
     }
 
@@ -4907,7 +5074,7 @@ export function AdminDashboard({
                                 onClick={() => handleSaveStaffCodeLabel(sc)}
                                 className="rounded-md bg-[#1C608C] px-2 py-1 text-[11px] font-bold text-white hover:bg-[#164d70] cursor-pointer disabled:opacity-50"
                               >
-                                Save
+                                {lang === 'zh' ? '保存' : 'Save'}
                               </button>
                               <button
                                 type="button"
@@ -4918,7 +5085,7 @@ export function AdminDashboard({
                                 }}
                                 className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-semibold text-[#64748B] hover:bg-[#F8FAFC] cursor-pointer"
                               >
-                                Cancel
+                                {lang === 'zh' ? '取消' : 'Cancel'}
                               </button>
                             </div>
                           ) : (

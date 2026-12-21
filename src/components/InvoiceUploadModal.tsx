@@ -2002,7 +2002,9 @@ export function InvoiceUploadModal({
                   type="button"
                   disabled={saving}
                   onClick={() => setPriceCheckPrompt(null)}
-                  aria-label="Close price check alert"
+                  aria-label={
+                    lang === 'zh' ? '关闭核价提醒' : 'Close price check alert'
+                  }
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] transition hover:bg-[#E2E8F0] cursor-pointer disabled:opacity-50"
                 >
                   <X className="h-4 w-4" />

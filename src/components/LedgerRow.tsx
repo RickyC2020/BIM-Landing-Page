@@ -254,7 +254,9 @@ export const LedgerRow = memo(function LedgerRow({
                   title={
                     lang === 'zh' ? '忽略涨价提醒' : 'Dismiss price hike alert'
                   }
-                  aria-label="Dismiss price hike alert"
+                  aria-label={
+                    lang === 'zh' ? '忽略涨价提醒' : 'Dismiss price hike alert'
+                  }
                   className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-rose-600 transition-colors hover:bg-rose-200/70 hover:text-rose-900 cursor-pointer"
                 >
                   <X className="h-2.5 w-2.5" />
@@ -280,7 +282,9 @@ export const LedgerRow = memo(function LedgerRow({
                       ? '忽略核对提醒'
                       : 'Dismiss price check alert'
                   }
-                  aria-label="Dismiss price check alert"
+                  aria-label={
+                    lang === 'zh' ? '忽略核对提醒' : 'Dismiss price check alert'
+                  }
                   className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-amber-700 transition-colors hover:bg-amber-200/70 hover:text-amber-950 cursor-pointer"
                 >
                   <X className="h-2.5 w-2.5" />
@@ -351,7 +355,11 @@ export const LedgerRow = memo(function LedgerRow({
                   e.stopPropagation();
                   onOpenStatus(inv);
                 }}
-                title="Click to update payment status or Payment Ref#"
+                title={
+                  lang === 'zh'
+                    ? '点击更新付款状态或参考号'
+                    : 'Click to update payment status or Payment Ref#'
+                }
                 className="inline-flex min-w-[58px] items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-center text-[10px] font-bold text-emerald-700 transition-colors hover:border-emerald-300 hover:bg-emerald-100 cursor-pointer"
               >
                 {statusLabels.paid}

@@ -2189,10 +2189,16 @@ export function SuppliersTab({
                                                 </button>
                                                 {isCodOrCbd && trimmedConf && (
                                                   <span
-                                                    title={`Conf #${trimmedConf}`}
+                                                    title={
+                                                      lang === 'zh'
+                                                        ? `确认号 #${trimmedConf}`
+                                                        : `Conf #${trimmedConf}`
+                                                    }
                                                     className="inline-block max-w-[140px] truncate rounded-md border border-emerald-200/80 bg-emerald-50/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 tabular-nums"
                                                   >
-                                                    Conf #{trimmedConf}
+                                                    {lang === 'zh'
+                                                      ? `确认号 #${trimmedConf}`
+                                                      : `Conf #${trimmedConf}`}
                                                   </span>
                                                 )}
                                               </>
@@ -2219,10 +2225,16 @@ export function SuppliersTab({
                                                 </button>
                                                 {isCodOrCbd && trimmedConf && (
                                                   <span
-                                                    title={`Conf #${trimmedConf}`}
+                                                    title={
+                                                      lang === 'zh'
+                                                        ? `确认号 #${trimmedConf}`
+                                                        : `Conf #${trimmedConf}`
+                                                    }
                                                     className="inline-block max-w-[140px] truncate rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 tabular-nums"
                                                   >
-                                                    Conf #{trimmedConf}
+                                                    {lang === 'zh'
+                                                      ? `确认号 #${trimmedConf}`
+                                                      : `Conf #${trimmedConf}`}
                                                   </span>
                                                 )}
                                               </>

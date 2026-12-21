@@ -1002,12 +1002,12 @@ export function InvoiceEditModal({
                   <option value="">{lang === 'zh' ? '选择账期' : 'Select Credit Terms'}</option>
                   <option value="COD">COD</option>
                   <option value="CBD">CBD</option>
-                  <option value="7 Days">7 Days</option>
-                  <option value="14 Days">14 Days</option>
-                  <option value="21 Days">21 Days</option>
-                  <option value="30 Days">30 Days</option>
-                  <option value="45 Days">45 Days</option>
-                  <option value="60 Days">60 Days</option>
+                  <option value="7 Days">{lang === 'zh' ? '7天' : '7 Days'}</option>
+                  <option value="14 Days">{lang === 'zh' ? '14天' : '14 Days'}</option>
+                  <option value="21 Days">{lang === 'zh' ? '21天' : '21 Days'}</option>
+                  <option value="30 Days">{lang === 'zh' ? '30天' : '30 Days'}</option>
+                  <option value="45 Days">{lang === 'zh' ? '45天' : '45 Days'}</option>
+                  <option value="60 Days">{lang === 'zh' ? '60天' : '60 Days'}</option>
                   <option value="Custom">{lang === 'zh' ? '自定义天数' : 'Custom'}</option>
                 </select>
                 {creditTerms === 'Custom' && (
@@ -1380,7 +1380,7 @@ export function InvoiceEditModal({
                                           type="number"
                                           min="2"
                                           step="1"
-                                          placeholder="Qty"
+                                          placeholder={lang === 'zh' ? '数量' : 'Qty'}
                                           value={splitQtyDrafts[idx] ?? ''}
                                           onChange={(e) =>
                                             setSplitQtyDrafts((prev) => ({
@@ -1398,7 +1398,7 @@ export function InvoiceEditModal({
                                           }
                                           className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[10.5px] font-bold text-amber-900 transition hover:bg-amber-200/60 disabled:opacity-40 cursor-pointer"
                                         >
-                                          ÷ Qty
+                                          {lang === 'zh' ? '÷ 数量' : '÷ Qty'}
                                         </button>
                                       </div>
                                     )
