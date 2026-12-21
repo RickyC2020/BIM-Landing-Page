@@ -6,6 +6,23 @@ export {
   sanitizeCsvCell,
 } from './csv';
 export {
+  DEFAULT_CURRENCY,
+  DEFAULT_USD_RATES,
+  DEFAULT_USD_TO_JMD_RATE,
+  EXCHANGE_RATE_API_URL,
+  SUPPORTED_CURRENCY_CODES,
+  convertCurrency,
+  normalizeCurrencyCode,
+} from './currency';
+export {
+  MAX_ITEM_ALIASES,
+  MAX_PROMPT_SUPPLIERS,
+  MAX_SUPPLIER_ALIASES,
+  normalizeExtractionAliasKey,
+  sanitizeAliasMap,
+} from './extractionMemory';
+export type { SanitizedAliasMapResult } from './extractionMemory';
+export {
   getFirestoreErrorCode,
   isFirestoreNotFoundError,
   isFirestorePermissionDeniedError,
