@@ -43,6 +43,7 @@ import {
   resolveInvoicePaymentStatus,
   type ReminderSettings,
 } from '@bim/ledger-core';
+import { DatePickerField, formatLocalISODate } from './DatePickerField';
 const PriceTiersModal = lazy(() =>
   import('./PriceTiersModal').then((m) => ({ default: m.PriceTiersModal })),
 );
@@ -3949,30 +3950,83 @@ export function AdminDashboard({
                               {lang === 'zh' ? '发票日期区间' : 'Invoice Date Range'}
                             </label>
                             <div className="mt-1 grid grid-cols-2 gap-2">
-                              <input
-                                type="date"
-                                aria-label={lang === 'zh' ? '开始日期' : 'Date From'}
+                              <DatePickerField
                                 value={advancedFilters.dateFrom}
-                                onChange={(e) =>
+                                placeholder={lang === 'zh' ? '开始日期' : 'From'}
+                                ariaLabel={lang === 'zh' ? '开始日期' : 'Date From'}
+                                lang={lang}
+                                align="left"
+                                onChange={(nextFrom) =>
                                   setAdvancedFilters((prev) => ({
                                     ...prev,
-                                    dateFrom: e.target.value,
+                                    dateFrom: nextFrom,
+                                    dateTo:
+                                      nextFrom && prev.dateTo && nextFrom > prev.dateTo
+                                        ? nextFrom
+                                        : prev.dateTo,
                                   }))
                                 }
-                                className="w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-1.5 text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                               />
-                              <input
-                                type="date"
-                                aria-label={lang === 'zh' ? '结束日期' : 'Date To'}
+                              <DatePickerField
                                 value={advancedFilters.dateTo}
-                                onChange={(e) =>
+                                placeholder={lang === 'zh' ? '结束日期' : 'To'}
+                                ariaLabel={lang === 'zh' ? '结束日期' : 'Date To'}
+                                lang={lang}
+                                align="right"
+                                onChange={(nextTo) =>
                                   setAdvancedFilters((prev) => ({
                                     ...prev,
-                                    dateTo: e.target.value,
+                                    dateTo: nextTo,
+                                    dateFrom:
+                                      nextTo && prev.dateFrom && nextTo < prev.dateFrom
+                                        ? nextTo
+                                        : prev.dateFrom,
                                   }))
                                 }
-                                className="w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-1.5 text-xs text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                               />
+                            </div>
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {[
+                                { id: '30d', label: lang === 'zh' ? '近30天' : 'Last 30d' },
+                                { id: 'quarter', label: lang === 'zh' ? '本季度' : 'This Quarter' },
+                                { id: '6m', label: lang === 'zh' ? '近6月' : 'Last 6M' },
+                                { id: '12m', label: lang === 'zh' ? '近12月' : 'Last 12M' },
+                                { id: 'ytd', label: lang === 'zh' ? '今年至今' : 'YTD' },
+                                { id: 'clear', label: lang === 'zh' ? '清除' : 'Clear' },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const now = new Date();
+                                    const todayIso = formatLocalISODate(now);
+                                    if (preset.id === 'clear') {
+                                      setAdvancedFilters((prev) => ({ ...prev, dateFrom: '', dateTo: '' }));
+                                      return;
+                                    }
+                                    let start = now;
+                                    if (preset.id === '30d') {
+                                      start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
+                                    } else if (preset.id === 'quarter') {
+                                      start = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1);
+                                    } else if (preset.id === '6m') {
+                                      start = new Date(now.getFullYear(), now.getMonth() - 6, now.getDate());
+                                    } else if (preset.id === '12m') {
+                                      start = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+                                    } else if (preset.id === 'ytd') {
+                                      start = new Date(now.getFullYear(), 0, 1);
+                                    }
+                                    setAdvancedFilters((prev) => ({
+                                      ...prev,
+                                      dateFrom: formatLocalISODate(start),
+                                      dateTo: todayIso,
+                                    }));
+                                  }}
+                                  className="rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-semibold text-[#475569] transition hover:border-[#3B6E9C] hover:bg-[#EFF6FF] hover:text-[#1C608C] cursor-pointer"
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
                             </div>
                           </div>
 
