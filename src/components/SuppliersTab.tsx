@@ -1501,41 +1501,8 @@ export function SuppliersTab({
           )}
         </div>
 
-        <div className="flex w-full flex-wrap items-center justify-between gap-2 lg:w-auto lg:justify-end">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(['all', 'owing', 'overdue', 'settled'] as const).map(
-              (filterKey, idx) => (
-                <button
-                  key={filterKey}
-                  type="button"
-                  onClick={() => setBalanceFilter(filterKey)}
-                  className={`inline-flex h-8 items-center whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold transition cursor-pointer ${balanceFilter === filterKey
-                    ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white shadow-2xs'
-                    : 'border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#CBD5E1] hover:text-[#0F172A]'
-                    }`}
-                >
-                  {s.filters[idx]}
-                </button>
-              ),
-            )}
-            {(hiddenSuppliersList.length > 0 || balanceFilter === 'hidden') && (
-              <button
-                key="hidden"
-                type="button"
-                onClick={() => setBalanceFilter('hidden')}
-                className={`inline-flex h-8 items-center whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold transition cursor-pointer ${balanceFilter === 'hidden'
-                  ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white shadow-2xs'
-                  : 'border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#CBD5E1] hover:text-[#0F172A]'
-                  }`}
-              >
-                {lang === 'zh'
-                  ? `已隐藏 (${hiddenSuppliersList.length})`
-                  : `Hidden (${hiddenSuppliersList.length})`}
-              </button>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5 sm:border-l sm:border-[#E2E8F0] sm:pl-2">
+        <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:w-auto">
+          <div className="flex shrink-0 items-center gap-1.5">
             <div className="relative inline-flex items-center">
               <select
                 value={sortField}
