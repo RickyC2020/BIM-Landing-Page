@@ -5688,6 +5688,8 @@ export function AdminDashboard({
           lang={lang}
           displayCurrency={settingsForm.currency}
           usdRates={usdRates}
+          supplierTermsMap={supplierTermsByKey}
+          todayKey={todayKey}
           isDuplicate={Boolean(
             selectedInvoice && duplicateInvoiceIds.has(selectedInvoice.id),
           )}

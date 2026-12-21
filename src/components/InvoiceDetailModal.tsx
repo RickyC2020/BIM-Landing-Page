@@ -28,7 +28,12 @@ import {
 } from '../utils/priceCheck';
 import { CheckPriceBadge } from './CheckPriceBadge';
 import { buildStandaloneScanViewerUrl } from './StandaloneImageViewer';
-import { formatExtractionValidationReasonMessage } from '@bim/ledger-core';
+import {
+  formatExtractionValidationReasonMessage,
+  isSettledOrNonPayable,
+  resolveEffectiveDueDateMs,
+  resolveInvoicePaymentStatus,
+} from '@bim/ledger-core';
 
 interface InvoiceDetailModalProps {
   invoice: InvoiceRecord | null;
@@ -37,6 +42,8 @@ interface InvoiceDetailModalProps {
   displayCurrency?: string;
   defaultMinMarkupPercent?: number;
   usdRates?: Record<string, number>;
+  supplierTermsMap?: Map<string, string>;
+  todayKey?: string;
   isDuplicate?: boolean;
   onDismissDuplicate?: (invoice: InvoiceRecord) => void;
   onMarkReviewed?: (invoice: InvoiceRecord) => Promise<void> | void;
@@ -142,6 +149,8 @@ export function InvoiceDetailModal({
   lang,
   displayCurrency,
   usdRates = DEFAULT_USD_RATES,
+  supplierTermsMap,
+  todayKey,
   isDuplicate = false,
   onDismissDuplicate,
   onMarkReviewed,
@@ -725,17 +734,80 @@ export function InvoiceDetailModal({
                 <div>
                   <dt className="text-[#64748B]">{c.status}</dt>
                   <dd className="mt-0.5">
-                    <span
-                      className={`inline-block rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${
-                        invoice.status === 'paid'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          : invoice.status === 'due'
-                            ? 'border-amber-200 bg-amber-50 text-amber-700'
-                            : 'border-rose-200 bg-rose-50 text-rose-700'
-                      }`}
-                    >
-                      {c.statusLabels[invoice.status]}
-                    </span>
+                    {(() => {
+                      const isNonPayableOrPaid =
+                        invoice.status === 'paid' || isSettledOrNonPayable(invoice);
+                      const resolvedPaymentStatus = isNonPayableOrPaid
+                        ? 'paid'
+                        : resolveInvoicePaymentStatus(invoice, {
+                            supplierTermsMap,
+                            dueSoonDays: 7,
+                          });
+                      const effectiveDueMs = !isNonPayableOrPaid
+                        ? resolveEffectiveDueDateMs(invoice, { supplierTermsMap })
+                        : null;
+                      const daysUntilDue = (() => {
+                        if (effectiveDueMs === null) return null;
+                        const now = new Date();
+                        const todayStart = new Date(
+                          now.getFullYear(),
+                          now.getMonth(),
+                          now.getDate(),
+                        ).getTime();
+                        return Math.round((effectiveDueMs - todayStart) / 86_400_000);
+                      })();
+                      void todayKey;
+
+                      let badgeLabel: string = c.statusLabels.due;
+                      let badgeClassName =
+                        'border-amber-200 bg-amber-50/70 text-amber-700';
+
+                      if (
+                        isNonPayableOrPaid ||
+                        resolvedPaymentStatus === 'paid' ||
+                        resolvedPaymentStatus === 'settled'
+                      ) {
+                        badgeLabel = c.statusLabels.paid;
+                        badgeClassName =
+                          'border-emerald-200 bg-emerald-50 text-emerald-700';
+                      } else if (resolvedPaymentStatus === 'overdue') {
+                        const overdueDays =
+                          daysUntilDue !== null && daysUntilDue < 0
+                            ? Math.abs(daysUntilDue)
+                            : null;
+                        badgeLabel =
+                          lang === 'zh'
+                            ? overdueDays
+                              ? `已逾期 ${overdueDays}天`
+                              : c.statusLabels.overdue
+                            : overdueDays
+                              ? `Overdue ${overdueDays}d`
+                              : c.statusLabels.overdue;
+                        badgeClassName =
+                          'border-rose-200 bg-rose-50 text-rose-700';
+                      } else if (resolvedPaymentStatus === 'due_today') {
+                        badgeLabel = lang === 'zh' ? '今日到期' : 'Due Today';
+                        badgeClassName =
+                          'border-orange-300 bg-orange-50 text-orange-800';
+                      } else if (resolvedPaymentStatus === 'due_soon') {
+                        const d =
+                          daysUntilDue !== null && daysUntilDue > 0
+                            ? daysUntilDue
+                            : 1;
+                        badgeLabel =
+                          lang === 'zh' ? `${d}天后到期` : `Due in ${d}d`;
+                        badgeClassName =
+                          'border-amber-300 bg-amber-50 text-amber-800';
+                      }
+
+                      return (
+                        <span
+                          className={`inline-block rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${badgeClassName}`}
+                        >
+                          {badgeLabel}
+                        </span>
+                      );
+                    })()}
                   </dd>
                 </div>
                 {(invoice.status === 'paid' || normalizePaymentRef(invoice.paymentConfirmationNumber)) && (
