@@ -20,17 +20,36 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 // is configured so local/unconfigured builds continue working without disruption.
 const appCheckSiteKey = String(
   import.meta.env.VITE_FIREBASE_APP_CHECK_SITE_KEY || '',
-).trim();
-if (typeof window !== 'undefined' && appCheckSiteKey) {
+)
+  .trim()
+  .replace(/^["']|["']$/g, '');
+
+const isLocalhost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1');
+
+const appCheckGlobal = globalThis as typeof globalThis & {
+  __bimAppCheckInitialized?: boolean;
+  FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string;
+};
+
+if (
+  typeof window !== 'undefined' &&
+  appCheckSiteKey &&
+  !appCheckGlobal.__bimAppCheckInitialized &&
+  (!isLocalhost || import.meta.env.DEV)
+) {
   try {
     if (import.meta.env.DEV) {
       // Allows registering a local debug token in Firebase Console → App Check.
-      (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string }).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+      appCheckGlobal.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
     }
     initializeAppCheck(app, {
       provider: new ReCaptchaV3Provider(appCheckSiteKey),
       isTokenAutoRefreshEnabled: true,
     });
+    appCheckGlobal.__bimAppCheckInitialized = true;
   } catch {
     // Non-blocking in monitor mode (e.g., duplicate init during HMR).
   }
