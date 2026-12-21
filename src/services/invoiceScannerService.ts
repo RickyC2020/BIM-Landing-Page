@@ -64,84 +64,6 @@ export interface PreparedReceiptImage {
   previewUrl: string;
 }
 
-const OCR_LINE_ITEM_RULES =
-  'CRITICAL LINE-ITEM RULES FOR WHOLESALE INVOICES (e.g. Jamaica Biscuit Co. / Excelsior, Wisynco, Confectionery & Snacks Jamaica Limited): ' +
-  '(a) Multi-column quantities (e.g. "Cases | Packs | Singles" such as "24  0  0", "5  0  0", "15  0  0", or hand-circled case counts): ALWAYS extract the leading case quantity (24, 5, 15) as quantity—NEVER default quantity to 1 when a case count is printed or circled in the Quantity column. ' +
-  '(b) Math-first quantity selection: Always extract the quantity column whose number satisfies quantity * unitPrice = totalPrice (within rounding). On invoices like Confectionery & Snacks Jamaica Limited where Unit Price is per single unit/pack on some lines (e.g., 4 cases × 12 = 48 units @ 55.65 = 2,671.20) and per case on other lines (e.g., 1 case @ 1,168.80 = 1,168.80), always choose the quantity that multiplies by unitPrice to equal totalPrice. ' +
-  '(c) NEVER put the line Subtotal / extended total into unitPrice. Distinguish between per-pack Unit price, per-case unitPrice (= lineTotal / quantity when Unit is priced per individual pack inside a 12x/24x/30x case), and totalPrice (the line Subtotal such as 50688.00, 13200.00, 32868.00). Ensure quantity * unitPrice equals totalPrice (e.g. 24 * 2112.00 = 50688.00, 5 * 2640.00 = 13200.00, 15 * 2191.20 = 32868.00). ' +
-  '(d) For SAMPLES, FREE, BONUS, or $0.00 promotional lines, set unitPrice: 0, totalPrice: 0, price: 0.';
-
-const RECEIPT_OCR_PROMPT =
-  'Extract the following fields from this invoice or receipt image: ' +
-  '1) companyName (company or vendor name), ' +
-  '2) accountNumber (customer/account number printed on the invoice if shown; empty string if not shown), ' +
-  '3) invoiceNumber (invoice or receipt number; empty string if not shown), ' +
-  '3) invoiceDate (invoice or purchase date), ' +
-  '4) creditTerms (credit or payment terms as a number of days, e.g. 30, or COD / CBD; empty string if not shown), ' +
-  '5) dueDate (payment due date; empty string if not shown), ' +
-  '6) currency (3-letter ISO currency code printed or clearly indicated on the receipt, e.g. USD, JMD, CAD, GBP, EUR, CNY; empty string if not shown), ' +
-  '7) total (final tax-inclusive grand total = subtotal + tax, NEVER the pre-tax subtotal), ' +
-  '8) taxAmount (total tax amount printed on the receipt for Tax, VAT, GST, GCT, HST, or Sales Tax as a number; 0 if no tax line is printed), ' +
-  '9) taxLabel (the tax label printed on the receipt such as Tax, VAT, GST, GCT, or Sales Tax; empty string if not shown), ' +
-  '10) taxRate (tax percentage printed on the receipt as a number, e.g. 15 for 15%; 0 if not shown), and ' +
-  '11) items (array of line items where each item has itemCode: supplier item code or SKU printed on the receipt (empty string if not shown), nameEn: original English item name, nameZh: Simplified Chinese translation of the item name, quantity: numeric case/unit quantity purchased (default 1 only if not shown), unitPrice: per-unit/per-case price as a number (0 if not shown or sample), totalPrice: line subtotal/total amount as a number, and price: same as totalPrice). ' +
-  OCR_LINE_ITEM_RULES;
-
-const RECEIPT_RESPONSE_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    companyName: { type: 'STRING' },
-    accountNumber: { type: 'STRING' },
-    invoiceNumber: { type: 'STRING' },
-    invoiceDate: { type: 'STRING' },
-    creditTerms: { type: 'STRING' },
-    dueDate: { type: 'STRING' },
-    currency: { type: 'STRING' },
-    total: { type: 'NUMBER' },
-    taxAmount: { type: 'NUMBER' },
-    taxLabel: { type: 'STRING' },
-    taxRate: { type: 'NUMBER' },
-    items: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          itemCode: { type: 'STRING' },
-          nameEn: { type: 'STRING' },
-          nameZh: { type: 'STRING' },
-          quantity: { type: 'NUMBER' },
-          uom: { type: 'STRING' },
-          unitPrice: { type: 'NUMBER' },
-          totalPrice: { type: 'NUMBER' },
-          price: { type: 'NUMBER' },
-        },
-        required: [
-          'itemCode',
-          'nameEn',
-          'nameZh',
-          'quantity',
-          'unitPrice',
-          'totalPrice',
-          'price',
-        ],
-      },
-    },
-  },
-  required: [
-    'companyName',
-    'invoiceNumber',
-    'invoiceDate',
-    'creditTerms',
-    'dueDate',
-    'currency',
-    'total',
-    'taxAmount',
-    'taxLabel',
-    'taxRate',
-    'items',
-  ],
-};
-
 function normalizeExtractedDate(raw: string): {
   isoDate: string;
   usedFallbackToday: boolean;
@@ -373,30 +295,13 @@ export async function extractInvoiceFromImage(
     throw new DOMException('Aborted', 'AbortError');
   }
 
-  const promptText = options?.knownSuppliersHint
-    ? `${RECEIPT_OCR_PROMPT}${options.knownSuppliersHint}`
-    : RECEIPT_OCR_PROMPT;
-
   const requestPayload = {
-    contents: [
+    images: [
       {
-        parts: [
-          { text: promptText },
-          {
-            inline_data: {
-              mime_type: prepared.mimeType,
-              data: prepared.base64,
-            },
-          },
-        ],
+        mimeType: prepared.mimeType,
+        data: prepared.base64,
       },
     ],
-    generationConfig: {
-      responseMimeType: 'application/json',
-      responseSchema: RECEIPT_RESPONSE_SCHEMA,
-      maxOutputTokens: 8192,
-      temperature: 0.1,
-    },
     defaultCurrency,
     ...(Array.isArray(options?.knownSuppliers) && options.knownSuppliers.length > 0
       ? { knownSuppliers: options.knownSuppliers }
