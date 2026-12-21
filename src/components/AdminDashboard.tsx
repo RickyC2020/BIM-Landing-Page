@@ -984,6 +984,37 @@ export function AdminDashboard({
             invoices: Array.from(byId.values()),
           };
         });
+        const liveById = new Map(liveInvoices.map((inv) => [inv.id, inv]));
+        setAllAlertInvoices((prev) =>
+          prev.length === 0
+            ? prev
+            : prev.map((item) => {
+                const liveInv = liveById.get(item.id);
+                return liveInv
+                  ? { ...item, extractionValidation: liveInv.extractionValidation }
+                  : item;
+              }),
+        );
+        setOpenUnpaidInvoices((prev) =>
+          prev.length === 0
+            ? prev
+            : prev.map((item) => {
+                const liveInv = liveById.get(item.id);
+                return liveInv
+                  ? { ...item, extractionValidation: liveInv.extractionValidation }
+                  : item;
+              }),
+        );
+        setOlderInvoices((prev) =>
+          prev.length === 0
+            ? prev
+            : prev.map((item) => {
+                const liveInv = liveById.get(item.id);
+                return liveInv
+                  ? { ...item, extractionValidation: liveInv.extractionValidation }
+                  : item;
+              }),
+        );
         setSelectedInvoice((prev) => {
           if (!prev) return prev;
           if (isInvoiceDeleted(prev.id)) return null;
@@ -1776,12 +1807,35 @@ export function AdminDashboard({
         prev?.id === inv.id ? { ...prev, ...patch } : prev,
       );
       try {
-        await markInvoiceExtractionReviewed(inv);
+        const savedValidation = await markInvoiceExtractionReviewed(inv, user.uid);
+        const savedPatch = { extractionValidation: savedValidation };
+        setOlderInvoices((prev) =>
+          prev.map((item) => (item.id === inv.id ? { ...item, ...savedPatch } : item)),
+        );
+        setAllAlertInvoices((prev) =>
+          prev.map((item) => (item.id === inv.id ? { ...item, ...savedPatch } : item)),
+        );
+        setOpenUnpaidInvoices((prev) =>
+          prev.map((item) => (item.id === inv.id ? { ...item, ...savedPatch } : item)),
+        );
+        setData((prev) =>
+          prev
+            ? {
+              ...prev,
+              invoices: prev.invoices.map((item) =>
+                item.id === inv.id ? { ...item, ...savedPatch } : item,
+              ),
+            }
+            : prev,
+        );
+        setSelectedInvoice((prev) =>
+          prev?.id === inv.id ? { ...prev, ...savedPatch } : prev,
+        );
       } catch {
         setLedgerError(l.statusUpdateError);
       }
     },
-    [l.statusUpdateError],
+    [l.statusUpdateError, user.uid],
   );
 
   const handleDismissDuplicate = useCallback(

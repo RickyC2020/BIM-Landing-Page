@@ -6094,6 +6094,9 @@ export function subscribeToStoreStats(
             staffLabelByCode,
           );
           const scannedDate = formatDocDate(data.scannedAt || data.createdAt);
+          const sanitizedValidation = sanitizeExtractionValidation(
+            data.extractionValidation as ExtractionValidation | undefined,
+          );
           const sortMs =
             toMillis(data.createdAt) ||
             toMillis(data.addedAt) ||
@@ -6187,6 +6190,9 @@ export function subscribeToStoreStats(
                 ? String(data.mergedFromSupplierKey).trim()
                 : null,
               _docPaths: recordKnownInvoiceDocPaths(docId, docPaths),
+              ...(sanitizedValidation
+                ? { extractionValidation: sanitizedValidation }
+                : {}),
               items,
             },
           });
