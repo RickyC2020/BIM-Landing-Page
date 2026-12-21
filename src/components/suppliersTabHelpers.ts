@@ -118,3 +118,38 @@ export const getPriceHikeAckKey = (
   itemKey: string,
   rawLatestUnitPrice: number,
 ) => `${supKey}::${itemKey}::${Number(rawLatestUnitPrice || 0).toFixed(2)}`;
+
+const isForecastBadgeUrgency = (urgency: string | undefined): boolean =>
+  urgency === 'overdue' ||
+  urgency === 'due_today' ||
+  urgency === 'due_soon' ||
+  urgency === 'running_low';
+
+export function getForecastCount(
+  sup: Pick<MergedSupplier, 'name' | 'items'> | null | undefined,
+  isItemPaused?: (supplierName: string, itemKey: string) => boolean,
+): number {
+  const items = sup?.items;
+  if (!Array.isArray(items) || items.length === 0) return 0;
+  const supName = String(sup?.name || '');
+  let count = 0;
+  for (const it of items) {
+    if (isItemPaused && isItemPaused(supName, it.key)) continue;
+    const fc = it?.forecast;
+    if (fc?.meetsForecastThreshold && isForecastBadgeUrgency(fc.restockUrgency)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function compareSuppliersByForecastDesc(
+  a: Pick<MergedSupplier, 'name' | 'items'> | null | undefined,
+  b: Pick<MergedSupplier, 'name' | 'items'> | null | undefined,
+  isItemPaused?: (supplierName: string, itemKey: string) => boolean,
+): number {
+  const countA = getForecastCount(a, isItemPaused);
+  const countB = getForecastCount(b, isItemPaused);
+  if (countA === countB) return 0;
+  return countB - countA;
+}

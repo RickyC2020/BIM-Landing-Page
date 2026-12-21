@@ -106,7 +106,9 @@ interface ItemPriceEntry {
 }
 
 import {
+  compareSuppliersByForecastDesc,
   formatShortMonthDay,
+  getForecastCount,
   getPriceHikeAckKey,
   getSupplierItemTrackingKey,
   inferTermsFromInvoice,
@@ -813,7 +815,10 @@ export function SuppliersTab({
       );
     });
 
-    return [...list].sort((a, b) => {
+    const isPausedForSort = (supplierName: string, itemKey: string) =>
+      Boolean(pausedRestockItems[getSupplierItemTrackingKey(supplierName, itemKey)]);
+
+    const sorted = [...list].sort((a, b) => {
       let diff = 0;
       if (sortField === 'name') {
         diff = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
@@ -825,7 +830,18 @@ export function SuppliersTab({
       if (diff !== 0) return sortDirection === 'desc' ? -diff : diff;
       return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
     });
-  }, [mergedSuppliers, searchQuery, balanceFilter, sortField, sortDirection]);
+
+    return [...sorted].sort((a, b) =>
+      compareSuppliersByForecastDesc(a, b, isPausedForSort),
+    );
+  }, [
+    mergedSuppliers,
+    searchQuery,
+    balanceFilter,
+    sortField,
+    sortDirection,
+    pausedRestockItems,
+  ]);
 
   const hiddenSuppliersList = useMemo(() => {
     const keys = Array.from(
@@ -1788,17 +1804,7 @@ export function SuppliersTab({
             const someVisibleSelected =
               visibleSelectedCount > 0 && !allVisibleSelected;
             const hikedItems = sup.items.filter((it) => it.hasPriceHike);
-            const dueCount = sup.items.filter((it) => {
-              if (isItemPaused(sup.name, it.key)) return false;
-              const fc = it.forecast;
-              return (
-                fc.meetsForecastThreshold &&
-                (fc.restockUrgency === 'overdue' ||
-                  fc.restockUrgency === 'due_today' ||
-                  fc.restockUrgency === 'due_soon' ||
-                  fc.restockUrgency === 'running_low')
-              );
-            }).length;
+            const dueCount = getForecastCount(sup, isItemPaused);
 
             return (
               <div
