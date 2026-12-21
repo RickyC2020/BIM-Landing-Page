@@ -413,6 +413,7 @@ export function AdminDashboard({
   }, [searchQuery]);
   const [advancedFilters, setAdvancedFilters] = useState<{
     accountNumber: string;
+    customerName: string;
     itemKeyword: string;
     minAmount: string;
     maxAmount: string;
@@ -421,6 +422,7 @@ export function AdminDashboard({
     hasAlert: boolean;
   }>({
     accountNumber: '',
+    customerName: '',
     itemKeyword: '',
     minAmount: '',
     maxAmount: '',
@@ -431,12 +433,15 @@ export function AdminDashboard({
   const [showAdvancedSearchPopover, setShowAdvancedSearchPopover] = useState(false);
   const advancedSearchPopoverRef = useRef<HTMLDivElement | null>(null);
   const activeAdvancedFilterCount = useMemo(
-    () => countActiveAdvancedLedgerFilters(advancedFilters),
+    () =>
+      countActiveAdvancedLedgerFilters(advancedFilters) +
+      (advancedFilters.customerName.trim() ? 1 : 0),
     [advancedFilters],
   );
   const clearAdvancedFilters = useCallback(() => {
     setAdvancedFilters({
       accountNumber: '',
+      customerName: '',
       itemKeyword: '',
       minAmount: '',
       maxAmount: '',
@@ -2209,6 +2214,28 @@ export function AdminDashboard({
                   ? paymentStatus === 'overdue'
                   : normalizedStatus === statusFilter);
       if (!matchesStatus) return false;
+      if (advancedFilters.customerName.trim()) {
+        const needle = advancedFilters.customerName.trim().toLowerCase();
+        const rawInv = inv as unknown as Record<string, unknown>;
+        const customerObj =
+          rawInv.customer && typeof rawInv.customer === 'object'
+            ? (rawInv.customer as Record<string, unknown>)
+            : null;
+        const candidates = [
+          rawInv.customerName,
+          rawInv.buyerName,
+          rawInv.clientName,
+          rawInv.billToName,
+          rawInv.billTo,
+          customerObj?.name,
+          rawInv.receiverName,
+          rawInv.recipientName,
+        ];
+        const matchesCustomer = candidates.some(
+          (v) => typeof v === 'string' && v.trim().toLowerCase().includes(needle),
+        );
+        if (!matchesCustomer) return false;
+      }
       if (!combinedFilters) return true;
       return matchesLedgerSearch(inv, combinedFilters, {
         priceHikeCount: alertSummary?.priceHikeCount ?? 0,
@@ -3396,6 +3423,11 @@ export function AdminDashboard({
                             `${lang === 'zh' ? '账号' : 'Account #'}: ${advancedFilters.accountNumber.trim()}`,
                           );
                         }
+                        if (advancedFilters.customerName.trim()) {
+                          filterSummaryParts.push(
+                            `${lang === 'zh' ? '客户' : 'Customer'}: ${advancedFilters.customerName.trim()}`,
+                          );
+                        }
                         if (advancedFilters.itemKeyword.trim()) {
                           filterSummaryParts.push(
                             `${lang === 'zh' ? '商品/SKU' : 'Item/SKU'}: ${advancedFilters.itemKeyword.trim()}`,
@@ -3898,6 +3930,28 @@ export function AdminDashboard({
                                 }))
                               }
                               placeholder={lang === 'zh' ? '例如：AC-8821' : 'e.g. AC-8821'}
+                              className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#334155]">
+                              {lang === 'zh' ? '客户名称' : 'Customer Name'}
+                            </label>
+                            <input
+                              type="text"
+                              value={advancedFilters.customerName}
+                              onChange={(e) =>
+                                setAdvancedFilters((prev) => ({
+                                  ...prev,
+                                  customerName: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                lang === 'zh'
+                                  ? '例如：王先生 / 公司名'
+                                  : 'e.g. Customer or buyer name'
+                              }
                               className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                             />
                           </div>
