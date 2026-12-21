@@ -1,0 +1,17 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "2245QBA957.com.ricky91.ReceiptScannerApp"
+        ],
+        "components": [
+          {
+            "/": "/ledger*",
+            "comment": "Open BIM Ledger tab directly from email CTAs"
+          }
+        ]
+      }
+    ]
+  }
+}
