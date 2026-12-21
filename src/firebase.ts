@@ -23,6 +23,10 @@ const appCheckSiteKey = String(
 ).trim();
 if (typeof window !== 'undefined' && appCheckSiteKey) {
   try {
+    if (import.meta.env.DEV) {
+      // Allows registering a local debug token in Firebase Console → App Check.
+      (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string }).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+    }
     initializeAppCheck(app, {
       provider: new ReCaptchaV3Provider(appCheckSiteKey),
       isTokenAutoRefreshEnabled: true,
