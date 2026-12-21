@@ -4135,12 +4135,13 @@ export function AdminDashboard({
                         }
                         title={lang === 'zh' ? '涨价提醒' : 'Price Hike Alerts'}
                         aria-label={lang === 'zh' ? '涨价提醒' : 'Price Hike Alerts'}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === 'priceHike'
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === 'priceHike'
                           ? 'border-red-600 bg-red-600 text-white'
                           : 'border-red-200 bg-red-100 text-red-700 hover:bg-red-200/70'
                           }`}
                       >
                         <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                        <span>{lang === 'zh' ? '涨价' : 'Price Hikes'}</span>
                         <span
                           className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${statusFilter === 'priceHike'
                             ? 'bg-white/25 text-white'
@@ -4167,7 +4168,7 @@ export function AdminDashboard({
                             ? `待核对，共 ${verifySummary.total} 条（${verifySummary.priceCount} 项核价，${verifySummary.reviewCount} 项审核）`
                             : `Verify, ${verifySummary.total} invoices (${verifySummary.priceCount} price, ${verifySummary.reviewCount} review)`
                         }
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === 'priceCheck'
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === 'priceCheck'
                           ? 'border-amber-600 bg-amber-600 text-white'
                           : 'border-amber-200 bg-amber-100 text-amber-800 hover:bg-amber-200/70'
                           }`}
