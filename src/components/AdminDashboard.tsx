@@ -2140,13 +2140,26 @@ export function AdminDashboard({
   const {
     alertsByReceiptId: priceAlertsByInvoiceId,
     priceIncreaseCount: totalPriceHikeAlerts,
-    warningCount: totalPriceCheckAlerts,
   } = useMemo(() => {
     return evaluateLedgerAlerts(allInvoicesForAlerts, {
       lang,
       skuAliasesBySupplier,
     });
   }, [allInvoicesForAlerts, lang, skuAliasesBySupplier]);
+
+  const verifySummary = useMemo(() => {
+    let total = 0;
+    let priceCount = 0;
+    let reviewCount = 0;
+    for (const inv of data?.invoices ?? []) {
+      const hasPrice = (priceAlertsByInvoiceId.get(inv.id)?.priceCheckCount ?? 0) > 0;
+      const hasReview = inv.extractionValidation?.needsReview === true;
+      if (hasPrice) priceCount += 1;
+      if (hasReview) reviewCount += 1;
+      if (hasPrice || hasReview) total += 1;
+    }
+    return { total, priceCount, reviewCount };
+  }, [data?.invoices, priceAlertsByInvoiceId]);
 
   const filteredInvoices = useMemo(() => {
     if (!data?.invoices) return [];
@@ -2180,12 +2193,14 @@ export function AdminDashboard({
           supplierTermsMap: supplierTermsByKey,
           dueSoonDays: 7,
         });
+      const hasPriceCheck = (alertSummary?.priceCheckCount ?? 0) > 0;
+      const needsReview = inv.extractionValidation?.needsReview === true;
       const matchesStatus =
         statusFilter === 'all' ||
         (statusFilter === 'priceHike'
           ? (alertSummary?.priceHikeCount ?? 0) > 0
           : statusFilter === 'priceCheck'
-            ? (alertSummary?.priceCheckCount ?? 0) > 0
+            ? hasPriceCheck || needsReview
             : statusFilter === 'due_soon'
               ? paymentStatus === 'due_today' || paymentStatus === 'due_soon'
               : statusFilter === 'due_today'
@@ -3347,8 +3362,8 @@ export function AdminDashboard({
                               : 'Price Hikes'
                             : statusFilter === 'priceCheck'
                               ? lang === 'zh'
-                                ? '核对单价'
-                                : 'Check Price'
+                                ? '待核对'
+                                : 'Verify'
                               : statusFilter === 'due_soon'
                                 ? lang === 'zh'
                                   ? '即将到期'
@@ -4142,21 +4157,30 @@ export function AdminDashboard({
                             prev === 'priceCheck' ? 'all' : 'priceCheck',
                           )
                         }
-                        title={lang === 'zh' ? '核对单价提醒' : 'Check Price Alerts'}
-                        aria-label={lang === 'zh' ? '核对单价提醒' : 'Check Price Alerts'}
+                        title={
+                          lang === 'zh'
+                            ? `待核对 (${verifySummary.priceCount} 项核价 · ${verifySummary.reviewCount} 项审核)`
+                            : `Verify (${verifySummary.priceCount} price · ${verifySummary.reviewCount} review)`
+                        }
+                        aria-label={
+                          lang === 'zh'
+                            ? `待核对，共 ${verifySummary.total} 条（${verifySummary.priceCount} 项核价，${verifySummary.reviewCount} 项审核）`
+                            : `Verify, ${verifySummary.total} invoices (${verifySummary.priceCount} price, ${verifySummary.reviewCount} review)`
+                        }
                         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${statusFilter === 'priceCheck'
                           ? 'border-amber-600 bg-amber-600 text-white'
                           : 'border-amber-200 bg-amber-100 text-amber-800 hover:bg-amber-200/70'
                           }`}
                       >
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>{lang === 'zh' ? '待核对' : 'Verify'}</span>
                         <span
                           className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${statusFilter === 'priceCheck'
                             ? 'bg-white/25 text-white'
                             : 'bg-amber-200/80 text-amber-900'
                             }`}
                         >
-                          {totalPriceCheckAlerts}
+                          {verifySummary.total}
                         </span>
                       </button>
                     </div>
@@ -4234,8 +4258,8 @@ export function AdminDashboard({
                                   : 'Price Hike Alerts'
                                 : statusFilter === 'priceCheck'
                                   ? lang === 'zh'
-                                    ? '核对单价'
-                                    : 'Check Price Alerts'
+                                    ? `待核对 (${verifySummary.priceCount} 项核价 · ${verifySummary.reviewCount} 项审核)`
+                                    : `Verify (${verifySummary.priceCount} price · ${verifySummary.reviewCount} review)`
                                   : statusFilter === 'due_soon'
                                     ? lang === 'zh'
                                       ? '即将到期'
