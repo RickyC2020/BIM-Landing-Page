@@ -35,3 +35,18 @@ export function formatCsvNumericCell(value: unknown, decimals = 2): string {
   // Normalize -0.00 to 0.00
   return /^-\s*0+(?:\.0+)?$/.test(fixed) ? (0).toFixed(safeDecimals) : fixed;
 }
+
+/**
+ * Joins a CSV header row and pre-formatted cell rows into a single string.
+ * Headers are sanitized and RFC-4180 quoted; callers format data cells via
+ * `formatCsvTextCell` or `formatCsvNumericCell`.
+ */
+export function buildCsvDocument(
+  headers: readonly string[],
+  rows: readonly (readonly string[])[],
+  lineEnding = '\r\n',
+): string {
+  const headerLine = headers.map((h) => formatCsvTextCell(h)).join(',');
+  const dataLines = rows.map((row) => row.join(','));
+  return [headerLine, ...dataLines].join(lineEnding);
+}

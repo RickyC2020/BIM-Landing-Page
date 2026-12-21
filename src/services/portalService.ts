@@ -31,6 +31,7 @@ import {
   resolveInvoiceTaxMode,
   formatCsvNumericCell,
   formatCsvTextCell,
+  isFirestoreNotFoundError,
   sanitizeExtractionValidation,
   toLegacyInvoiceStatus,
   type ExtractionValidation,
@@ -5608,8 +5609,7 @@ export function subscribeToStoreStats(
         );
         const hardFailure = mirrorResults.find((r): r is PromiseRejectedResult => {
           if (r.status !== 'rejected') return false;
-          const code = String((r.reason as { code?: string })?.code || '');
-          return code !== 'not-found' && code !== 'firestore/not-found';
+          return !isFirestoreNotFoundError(r.reason);
         });
         if (hardFailure) {
           throw hardFailure.reason;

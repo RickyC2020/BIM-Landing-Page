@@ -1,9 +1,15 @@
 export { LEDGER_RULES } from './rules';
 export {
+  buildCsvDocument,
   formatCsvNumericCell,
   formatCsvTextCell,
   sanitizeCsvCell,
 } from './csv';
+export {
+  getFirestoreErrorCode,
+  isFirestoreNotFoundError,
+  isFirestorePermissionDeniedError,
+} from './errors';
 export type {
   ActiveCheckPriceItemAlert,
   ActivePriceHikeItemAlert,
