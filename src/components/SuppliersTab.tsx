@@ -1479,7 +1479,11 @@ export function SuppliersTab({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={s.searchPlaceholder}
+            placeholder={
+              lang === 'zh'
+                ? `搜索 ${Number.isFinite(mergedSuppliers.length) && mergedSuppliers.length > 0 ? mergedSuppliers.length : 0} 个供应商`
+                : `Search ${Number.isFinite(mergedSuppliers.length) && mergedSuppliers.length > 0 ? mergedSuppliers.length : 0} Suppliers`
+            }
             className="h-8 w-full min-w-0 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8.5 pr-9 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
           />
           {searchQuery.length > 0 && (
