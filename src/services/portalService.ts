@@ -1506,20 +1506,10 @@ export async function applyStoreStatsDelta(
     statsPayload.supplierTotals = supplierTotalsPatch;
   }
 
-  try {
-    await setDoc(doc(db, 'storeStats', cleanStoreId), statsPayload, {
-      merge: true,
-    });
-  } catch (err: unknown) {
-    const errCode = String((err as { code?: string })?.code || '');
-    if (
-      errCode !== 'permission-denied' &&
-      errCode !== 'firestore/permission-denied'
-    ) {
-      throw err;
-    }
-    // Server-side syncStoreStatsOnReceiptWrite maintains storeStats when locked read-only.
-  }
+  // Retired: storeStats/{storeId} is read-only for clients and maintained
+  // server-side by syncStoreStatsOnReceiptWrite / refreshDailyStorePaymentStats.
+  void statsPayload;
+  return;
 }
 
 function parseStoreStatsDoc(
@@ -1762,26 +1752,9 @@ export async function recalculateStoreStats(
         updatedAt: serverTimestamp(),
       };
 
-      try {
-        await setDoc(doc(db, 'storeStats', cleanStoreId), statsDocPayload);
-      } catch (err) {
-        const e = err as { code?: string; message?: string };
-        const errCode = String(e?.code || '');
-        if (
-          errCode !== 'permission-denied' &&
-          errCode !== 'firestore/permission-denied'
-        ) {
-          console.error('[SaveSettingsDiag]', {
-            path: `storeStats/${cleanStoreId}`,
-            payload: statsDocPayload,
-            code: e?.code,
-            message: e?.message ?? String(err),
-          });
-          throw err;
-        }
-        // Server-side syncStoreStatsOnReceiptWrite maintains storeStats when locked read-only.
-      }
-
+      // Retired: storeStats/{storeId} is read-only for clients and maintained
+      // server-side by syncStoreStatsOnReceiptWrite / refreshDailyStorePaymentStats.
+      void statsDocPayload;
       return nextStats;
 }
 
@@ -5632,27 +5605,11 @@ export function subscribeToStoreStats(
     }
 
     export async function incrementScanUsage(ownerUid: string): Promise<void> {
-      const cleanUid = String(ownerUid || '').trim();
-      if (!cleanUid) return;
-      try {
-        await setDoc(
-          doc(db, 'users', cleanUid, 'usage', getCurrentPeriodKey()),
-          {
-            scanCount: increment(1),
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true },
-        );
-      } catch (err: unknown) {
-        const errCode = String((err as { code?: string })?.code || '');
-        if (
-          errCode !== 'permission-denied' &&
-          errCode !== 'firestore/permission-denied'
-        ) {
-          throw err;
-        }
-        // Authoritative usage increments happen server-side in scanInvoiceWithGemini.
-      }
+      void ownerUid;
+      // Retired: users/{uid}/usage/{periodKey} is read-only for clients.
+      // Authoritative quota checks and transactional increments run server-side
+      // inside scanInvoiceWithGemini (checkAndConsumeMonthlyScanQuota).
+      return;
     }
 
     export async function saveScannedInvoiceWithImage(
