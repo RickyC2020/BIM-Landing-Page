@@ -5563,6 +5563,7 @@ export function subscribeToStoreStats(
 
     export async function markInvoiceExtractionReviewed(
       invoice: InvoiceRecord,
+      ownerUid?: string,
     ): Promise<ExtractionValidation> {
       const reviewedAt = new Date().toISOString();
       const nextValidation: ExtractionValidation =
@@ -5579,11 +5580,42 @@ export function subscribeToStoreStats(
           reviewedAt,
         };
 
-      const receiptRef = doc(db, 'receipts', invoice.id);
-      await updateDoc(receiptRef, {
+      const cleanId = String(invoice.id || '').trim();
+      const patch = {
         extractionValidation: nextValidation,
         updatedAt: serverTimestamp(),
-      });
+      };
+
+      const receiptRef = doc(db, 'receipts', cleanId);
+      await updateDoc(receiptRef, patch);
+
+      const mirrorPaths = buildInvoiceCandidatePaths(
+        cleanId,
+        ownerUid,
+        invoice._docPaths,
+      ).filter((p) => p !== `receipts/${cleanId}`);
+
+      if (mirrorPaths.length > 0) {
+        const mirrorResults = await Promise.allSettled(
+          mirrorPaths.map(async (p) => {
+            const segments = p.split('/').filter(Boolean);
+            if (segments.length % 2 !== 0) {
+              throw new Error(`Invalid path: ${p}`);
+            }
+            const mirrorRef = doc(db, segments[0], ...segments.slice(1));
+            await updateDoc(mirrorRef, patch);
+          }),
+        );
+        const hardFailure = mirrorResults.find((r): r is PromiseRejectedResult => {
+          if (r.status !== 'rejected') return false;
+          const code = String((r.reason as { code?: string })?.code || '');
+          return code !== 'not-found' && code !== 'firestore/not-found';
+        });
+        if (hardFailure) {
+          throw hardFailure.reason;
+        }
+      }
+
       return nextValidation;
     }
 
