@@ -1446,20 +1446,20 @@ export function SuppliersTab({
           aria-pressed={balanceFilter === 'all'}
           className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
             balanceFilter === 'all'
-              ? 'border-amber-400 bg-amber-100/80 ring-2 ring-amber-300'
-              : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1]'
+              ? 'border-indigo-400 bg-indigo-100/80 ring-2 ring-indigo-300'
+              : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-indigo-300'
           }`}
         >
           <p
             className={`text-[11px] font-semibold ${
-              balanceFilter === 'all' ? 'text-amber-900' : 'text-[#64748B]'
+              balanceFilter === 'all' ? 'text-indigo-800' : 'text-[#64748B]'
             }`}
           >
             {s.totalSuppliersLabel}
           </p>
           <p
             className={`mt-0.5 font-mono text-base font-extrabold tabular-nums ${
-              balanceFilter === 'all' ? 'text-amber-950' : 'text-[#0F172A]'
+              balanceFilter === 'all' ? 'text-indigo-950' : 'text-[#0F172A]'
             }`}
           >
             {summaryMetrics.supplierCount}
