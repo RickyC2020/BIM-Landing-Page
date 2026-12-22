@@ -1313,6 +1313,12 @@ export function AdminDashboard({
 
   const isOwnerAdmin = !user?.isAnonymous && !getStoredStaffSession();
   const activeAuthUser = auth.currentUser ?? user;
+  const currentAuthUid = String(auth.currentUser?.uid || '').trim();
+  const isCurrentAuthOwner =
+    isOwnerAdmin &&
+    Boolean(currentAuthUid) &&
+    !auth.currentUser?.isAnonymous &&
+    currentAuthUid === user.uid;
   const isPasswordAccount = Boolean(
     activeAuthUser?.providerData?.some((p) => p?.providerId === 'password'),
   );
@@ -1549,6 +1555,16 @@ export function AdminDashboard({
 
   const handleToggleWeeklyDigest = async (nextValue: boolean) => {
     if (weeklyDigestSaving) return;
+    if (!isCurrentAuthOwner || !currentAuthUid) {
+      setWeeklyDigestFeedback({
+        type: 'error',
+        message:
+          lang === 'zh'
+            ? '仅当前登录的门店主账号可修改每周摘要邮件偏好。'
+            : 'Only the signed-in store owner can update weekly digest preferences.',
+      });
+      return;
+    }
     if (weeklyDigestTimerRef.current) {
       clearTimeout(weeklyDigestTimerRef.current);
       weeklyDigestTimerRef.current = null;
@@ -1558,7 +1574,7 @@ export function AdminDashboard({
     setWeeklyDigestSaving(true);
     setWeeklyDigestFeedback(null);
     try {
-      const saved = await updateWeeklyDigestPreference(user.uid, nextValue);
+      const saved = await updateWeeklyDigestPreference(currentAuthUid, nextValue);
       setWeeklyDigestEnabled(saved);
       setWeeklyDigestFeedback({
         type: 'success',
@@ -5029,11 +5045,17 @@ export function AdminDashboard({
                             : 'Receive a weekly email summary of upcoming due and overdue bills.'}
                         </p>
                       </div>
-                      <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] cursor-pointer">
+                      <label
+                        className={`inline-flex shrink-0 items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] ${
+                          !isCurrentAuthOwner || weeklyDigestSaving || savingSettings
+                            ? 'opacity-60 cursor-not-allowed'
+                            : 'cursor-pointer'
+                        }`}
+                      >
                         <input
                           type="checkbox"
                           checked={weeklyDigestEnabled}
-                          disabled={weeklyDigestSaving || savingSettings}
+                          disabled={!isCurrentAuthOwner || weeklyDigestSaving || savingSettings}
                           onChange={(e) => void handleToggleWeeklyDigest(e.target.checked)}
                           className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#3B6E9C] focus:ring-[#3B6E9C] disabled:opacity-50"
                         />
