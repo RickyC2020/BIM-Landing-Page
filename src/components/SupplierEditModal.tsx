@@ -127,7 +127,10 @@ export function SupplierEditModal({
     setSaving(true);
     setError(null);
     try {
-      const targetId = supplier.id ? String(supplier.id) : `sup-${Date.now()}`;
+      const targetId =
+        supplier.id && !String(supplier.id).startsWith('sup-auto-')
+          ? String(supplier.id)
+          : `sup-${Date.now()}`;
       const previousLogoUrl = String(supplier.logoUrl || '').trim();
       const cleanTerms = creditTerms.trim();
       let normalizedCreditTerms = '';

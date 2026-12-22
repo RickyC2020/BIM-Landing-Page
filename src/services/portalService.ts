@@ -5101,7 +5101,8 @@ export function subscribeToStoreStats(
         sourceSupplier.id,
         sourceSupplier.name,
         {
-          accountNumber: sourceSupplier.accountCode || '',
+          accountNumber:
+            sourceSupplier.accountNumber || sourceSupplier.accountCode || '',
           creditTerms: sourceSupplier.creditTerms || '',
           category: sourceSupplier.category || '',
           migratedReceipts: Array.from(matchedSnapshotsByPath.values()),

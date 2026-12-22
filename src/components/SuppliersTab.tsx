@@ -1223,6 +1223,9 @@ export function SuppliersTab({
     const targetKey = normalizeSupplierKey(hiddenSup.key);
     if (!targetKey) return;
     setRestoringSupplierKey(targetKey);
+    setDeleteError(null);
+    const prevDeleted = [...deletedSuppliers];
+    const prevFilter = balanceFilter;
     if (onDeletedSuppliersChange) {
       const next = deletedSuppliers.filter(
         (k) => normalizeSupplierKey(k) !== targetKey,
@@ -1240,8 +1243,18 @@ export function SuppliersTab({
         receipts: invoices,
       });
       onSupplierRestored?.(result);
-    } catch {
-      // Keep optimistic UI state intact
+    } catch (err) {
+      onDeletedSuppliersChange?.(prevDeleted);
+      setBalanceFilter(prevFilter);
+      setDeleteError(
+        formatFriendlyErrorMessage(
+          err,
+          lang === 'zh'
+            ? '恢复供应商失败，请重试。'
+            : 'Failed to restore supplier. Please try again.',
+          lang,
+        ),
+      );
     } finally {
       setRestoringSupplierKey(null);
     }
@@ -1353,6 +1366,7 @@ export function SuppliersTab({
 
     setUploadingLogoKey(sup.key);
     try {
+      const previousLogoUrl = String(sup.logoUrl || '').trim();
       const targetId =
         sup.id && !String(sup.id).startsWith('sup-auto-')
           ? sup.id
@@ -1374,6 +1388,9 @@ export function SuppliersTab({
         logoUrl: uploadedUrl,
         colorCode: sup.colorCode || getSupplierColorCode(sup.name),
       });
+      if (previousLogoUrl && previousLogoUrl !== uploadedUrl.trim()) {
+        void deleteSupplierLogoFile(previousLogoUrl);
+      }
       handleSavedSupplier(saved);
     } catch (err) {
       console.error('[SuppliersTab] Failed to upload supplier logo:', err);
