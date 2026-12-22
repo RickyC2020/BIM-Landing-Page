@@ -1109,7 +1109,11 @@ export async function fetchAllStoreReceiptsForAlerts(
         query(collection(db, 'receipts'), where('ownerUid', '==', cleanUid)),
       ).catch(() => null),
       getDocs(
-        query(collection(db, 'receipts'), where('userId', '==', cleanUid)),
+        query(
+          collection(db, 'receipts'),
+          where('uid', '==', cleanUid),
+          where('userId', '==', cleanUid),
+        ),
       ).catch(() => null),
       getDocs(
         query(collection(db, 'receipts'), where('adminUid', '==', cleanUid)),
@@ -1598,7 +1602,11 @@ export async function recalculateStoreStats(
   const queries = [
     query(collection(db, 'receipts'), where('uid', '==', cleanStoreId)),
     query(collection(db, 'receipts'), where('ownerUid', '==', cleanStoreId)),
-    query(collection(db, 'receipts'), where('userId', '==', cleanStoreId)),
+    query(
+      collection(db, 'receipts'),
+      where('uid', '==', cleanStoreId),
+      where('userId', '==', cleanStoreId),
+    ),
     query(collection(db, 'receipts'), where('adminUid', '==', cleanStoreId)),
   ];
   const [suppliersSnap, userSettingsSnap, ...queryResults] = await Promise.all([
@@ -2856,12 +2864,14 @@ export function subscribeToStoreStats(
             getDocsWithOrderedFallback(
               query(
                 collection(db, 'receipts'),
+                where('adminUid', '==', uid),
                 where('scannedByCode', 'in', batch),
                 orderBy('createdAt', 'desc'),
                 limit(INITIAL_INVOICE_QUERY_LIMIT),
               ),
               query(
                 collection(db, 'receipts'),
+                where('adminUid', '==', uid),
                 where('scannedByCode', 'in', batch),
                 limit(INITIAL_INVOICE_QUERY_LIMIT),
               ),
@@ -4484,11 +4494,16 @@ export function subscribeToStoreStats(
               query(collection(db, 'receipts'), where('uid', '==', safeUid)),
             ).catch(() => null),
             getDocs(
-              query(collection(db, 'receipts'), where('userId', '==', safeUid)),
+              query(
+                collection(db, 'receipts'),
+                where('uid', '==', safeUid),
+                where('userId', '==', safeUid),
+              ),
             ).catch(() => null),
             getDocs(
               query(
                 collection(db, 'receipts'),
+                where('uid', '==', safeUid),
                 where('mergedFromSupplierKey', '==', cleanKey),
               ),
             ).catch(() => null),
