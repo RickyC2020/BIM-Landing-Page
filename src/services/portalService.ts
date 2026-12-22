@@ -89,6 +89,7 @@ export interface StoreSettings {
   defaultMinMarkupPercent: string;
   language: 'en' | 'zh';
   reminderSettings?: ReminderSettings;
+  weeklyDigestEnabled?: boolean;
 }
 
 const REMINDER_SETTINGS_CACHE_PREFIX = 'bim_reminder_settings_v1_';
@@ -2639,6 +2640,15 @@ export function subscribeToStoreStats(
       }
 
       const settingsData = settingsSnap?.exists() ? settingsSnap.data() || {} : {};
+      const isStaffUserDoc =
+        String(userData.role || '').trim().toLowerCase() === 'staff';
+      const rawEmailPrefs =
+        !isStaffUserDoc &&
+        userData.emailPreferences &&
+        typeof userData.emailPreferences === 'object'
+          ? (userData.emailPreferences as Record<string, unknown>)
+          : null;
+      const weeklyDigestEnabled = rawEmailPrefs?.weeklyDigest !== false;
       const resolvedBusinessName = resolveStoreNameFromProfile(
         settingsData,
         userData,
@@ -2660,6 +2670,7 @@ export function subscribeToStoreStats(
           settingsData.reminderSettings && typeof settingsData.reminderSettings === 'object'
             ? normalizeReminderSettings(settingsData.reminderSettings)
             : readCachedReminderSettings(uid) || normalizeReminderSettings(undefined),
+        weeklyDigestEnabled,
       };
 
       const usageData = usageSnap?.exists() ? usageSnap.data() || {} : {};
@@ -7233,6 +7244,42 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
       }
     })();
   }
+}
+
+export async function updateWeeklyDigestPreference(
+  uid: string,
+  weeklyDigest: boolean,
+): Promise<boolean> {
+  const requestedUid = String(uid || '').trim();
+  const authUid = String(auth.currentUser?.uid || '').trim();
+  if (!authUid) {
+    throw new Error('You must be signed in to update email preferences.');
+  }
+  if (auth.currentUser?.isAnonymous) {
+    throw new Error('Only the store owner account can update email preferences.');
+  }
+  if (requestedUid && requestedUid !== authUid) {
+    throw new Error('Authenticated user ID mismatch when updating email preferences.');
+  }
+  const userRef = doc(db, 'users', authUid);
+  const userSnap = await getDoc(userRef);
+  if (userSnap.exists()) {
+    const role = String(userSnap.data()?.role || '').trim().toLowerCase();
+    if (role === 'staff') {
+      throw new Error('Staff accounts cannot modify owner email digest preferences.');
+    }
+  }
+  await setDoc(
+    userRef,
+    {
+      emailPreferences: {
+        weeklyDigest: Boolean(weeklyDigest),
+      },
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+  return Boolean(weeklyDigest);
 }
 
 function generateStaffCode(): string {

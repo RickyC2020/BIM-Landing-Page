@@ -63,6 +63,7 @@ import {
   dismissInvoicePriceAlert,
   downloadPdfStatement,
   markInvoiceExtractionReviewed,
+  updateWeeklyDigestPreference,
   exportInvoicesCsv,
   exportQuickBooksCsv,
   fetchAllStoreReceiptsForAlerts,
@@ -335,6 +336,13 @@ export function AdminDashboard({
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [weeklyDigestEnabled, setWeeklyDigestEnabled] = useState(true);
+  const [weeklyDigestSaving, setWeeklyDigestSaving] = useState(false);
+  const [weeklyDigestFeedback, setWeeklyDigestFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const weeklyDigestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settingsSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -882,6 +890,7 @@ export function AdminDashboard({
           : resolvedName || prev.businessName,
         reminderSettings: normalizeReminderSettings(res.settings?.reminderSettings),
       }));
+      setWeeklyDigestEnabled(res.settings?.weeklyDigestEnabled !== false);
       if (resolvedName && onStoreNameLoaded) {
         onStoreNameLoaded(resolvedName);
       }
@@ -1535,6 +1544,49 @@ export function AdminDashboard({
       }
     } finally {
       setLinkingApple(false);
+    }
+  };
+
+  const handleToggleWeeklyDigest = async (nextValue: boolean) => {
+    if (weeklyDigestSaving) return;
+    if (weeklyDigestTimerRef.current) {
+      clearTimeout(weeklyDigestTimerRef.current);
+      weeklyDigestTimerRef.current = null;
+    }
+    const prevValue = weeklyDigestEnabled;
+    setWeeklyDigestEnabled(nextValue);
+    setWeeklyDigestSaving(true);
+    setWeeklyDigestFeedback(null);
+    try {
+      const saved = await updateWeeklyDigestPreference(user.uid, nextValue);
+      setWeeklyDigestEnabled(saved);
+      setWeeklyDigestFeedback({
+        type: 'success',
+        message: saved
+          ? lang === 'zh'
+            ? '已重新订阅每周应付款摘要邮件。'
+            : 'Subscribed to Weekly Payables Digest.'
+          : lang === 'zh'
+            ? '已退订每周应付款摘要邮件。'
+            : 'Unsubscribed from Weekly Payables Digest.',
+      });
+      weeklyDigestTimerRef.current = setTimeout(() => {
+        setWeeklyDigestFeedback(null);
+        weeklyDigestTimerRef.current = null;
+      }, 3500);
+    } catch (err) {
+      setWeeklyDigestEnabled(prevValue);
+      setWeeklyDigestFeedback({
+        type: 'error',
+        message: formatFriendlyErrorMessage(
+          err,
+          lang === 'zh'
+            ? '更新每周摘要邮件偏好失败，请重试。'
+            : 'Failed to update weekly digest preference. Please try again.',
+        ),
+      });
+    } finally {
+      setWeeklyDigestSaving(false);
     }
   };
 
@@ -4963,6 +5015,55 @@ export function AdminDashboard({
                       {settingsError}
                     </div>
                   )}
+
+                  {/* Weekly Payables Digest Subscription Toggle */}
+                  <div className="mt-5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-[#0F172A]">
+                          {lang === 'zh' ? '每周应付款摘要邮件' : 'Weekly Payables Digest'}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-[#64748B]">
+                          {lang === 'zh'
+                            ? '每周通过邮件接收即将到期与已逾期应付账单汇总。'
+                            : 'Receive a weekly email summary of upcoming due and overdue bills.'}
+                        </p>
+                      </div>
+                      <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={weeklyDigestEnabled}
+                          disabled={weeklyDigestSaving || savingSettings}
+                          onChange={(e) => void handleToggleWeeklyDigest(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#3B6E9C] focus:ring-[#3B6E9C] disabled:opacity-50"
+                        />
+                        <span>
+                          {weeklyDigestSaving
+                            ? lang === 'zh'
+                              ? '更新中…'
+                              : 'Updating…'
+                            : weeklyDigestEnabled
+                              ? lang === 'zh'
+                                ? '已订阅'
+                                : 'Subscribed'
+                              : lang === 'zh'
+                                ? '已退订'
+                                : 'Unsubscribed'}
+                        </span>
+                      </label>
+                    </div>
+                    {weeklyDigestFeedback && (
+                      <p
+                        className={`mt-2 text-[11px] font-semibold ${
+                          weeklyDigestFeedback.type === 'success'
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                        }`}
+                      >
+                        {weeklyDigestFeedback.message}
+                      </p>
+                    )}
+                  </div>
 
                   <div className="mt-5 flex justify-end">
                     <button
