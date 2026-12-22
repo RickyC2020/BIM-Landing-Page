@@ -145,7 +145,7 @@ export function SuppliersTab({
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [balanceFilter, setBalanceFilter] = useState<
-    'all' | 'owing' | 'overdue' | 'settled' | 'hidden'
+    'all' | 'owing' | 'overdue' | 'settled' | 'reorder' | 'hidden'
   >('all');
   const [sortField, setSortField] = useState<
     'owing' | 'total' | 'invoices' | 'name'
@@ -804,10 +804,19 @@ export function SuppliersTab({
 
   const filteredSuppliers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const isPausedForSort = (supplierName: string, itemKey: string) =>
+      Boolean(pausedRestockItems[getSupplierItemTrackingKey(supplierName, itemKey)]);
+
     const list = mergedSuppliers.filter((sup) => {
       if (balanceFilter === 'owing' && sup.unpaidBalance <= 0) return false;
       if (balanceFilter === 'overdue' && sup.overdueCount === 0) return false;
       if (balanceFilter === 'settled' && sup.unpaidBalance > 0) return false;
+      if (
+        balanceFilter === 'reorder' &&
+        getForecastCount(sup, isPausedForSort) === 0
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         sup.name.toLowerCase().includes(q) ||
@@ -816,9 +825,6 @@ export function SuppliersTab({
         sup.accountCode.toLowerCase().includes(q)
       );
     });
-
-    const isPausedForSort = (supplierName: string, itemKey: string) =>
-      Boolean(pausedRestockItems[getSupplierItemTrackingKey(supplierName, itemKey)]);
 
     const sorted = [...list].sort((a, b) => {
       let diff = 0;
@@ -1440,13 +1446,13 @@ export function SuppliersTab({
           aria-pressed={balanceFilter === 'all'}
           className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
             balanceFilter === 'all'
-              ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-200'
+              ? 'border-amber-400 bg-amber-100/80 ring-2 ring-amber-300'
               : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1]'
           }`}
         >
           <p
             className={`text-[11px] font-semibold ${
-              balanceFilter === 'all' ? 'text-amber-800' : 'text-[#64748B]'
+              balanceFilter === 'all' ? 'text-amber-900' : 'text-[#64748B]'
             }`}
           >
             {s.totalSuppliersLabel}
@@ -1464,10 +1470,11 @@ export function SuppliersTab({
           onClick={() =>
             setBalanceFilter((prev) => (prev === 'owing' ? 'all' : 'owing'))
           }
+          aria-pressed={balanceFilter === 'owing'}
           className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
             balanceFilter === 'owing'
-              ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-200'
-              : 'border-amber-200/80 bg-amber-50/50 hover:border-amber-300'
+              ? 'border-amber-400 bg-amber-100/80 ring-2 ring-amber-300'
+              : 'border-amber-200/80 bg-amber-50/40 hover:border-amber-300'
           }`}
         >
           <p className="text-[11px] font-semibold text-amber-800">
@@ -1490,10 +1497,11 @@ export function SuppliersTab({
           onClick={() =>
             setBalanceFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'))
           }
+          aria-pressed={balanceFilter === 'overdue'}
           className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
             balanceFilter === 'overdue'
-              ? 'border-rose-400 bg-rose-50 ring-2 ring-rose-200'
-              : 'border-rose-200/80 bg-rose-50/50 hover:border-rose-300'
+              ? 'border-rose-400 bg-rose-100/80 ring-2 ring-rose-300'
+              : 'border-rose-200/80 bg-rose-50/40 hover:border-rose-300'
           }`}
         >
           <p className="text-[11px] font-semibold text-rose-700">
@@ -1509,20 +1517,31 @@ export function SuppliersTab({
             )}
           </p>
         </button>
-        <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/70 px-4 py-3 text-left">
-          <p className="text-[11px] font-semibold text-[#3B6E9C]">
+        <button
+          type="button"
+          onClick={() =>
+            setBalanceFilter((prev) => (prev === 'reorder' ? 'all' : 'reorder'))
+          }
+          aria-pressed={balanceFilter === 'reorder'}
+          className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
+            balanceFilter === 'reorder'
+              ? 'border-sky-400 bg-sky-100/80 ring-2 ring-sky-300'
+              : 'border-sky-200/90 bg-sky-50/50 hover:border-sky-300'
+          }`}
+        >
+          <p className="text-[11px] font-semibold text-sky-800">
             {s.itemsReadyToReorderLabel}
           </p>
-          <p className="mt-0.5 whitespace-nowrap font-mono text-base font-extrabold text-[#0F172A] tabular-nums">
+          <p className="mt-0.5 whitespace-nowrap font-mono text-base font-extrabold text-sky-950 tabular-nums">
             {summaryMetrics.itemsReadyToReorder}
           </p>
-          <p className="mt-0.5 text-[10.5px] font-medium text-[#475569] tabular-nums">
+          <p className="mt-0.5 text-[10.5px] font-medium text-sky-800 tabular-nums">
             {s.acrossSuppliersSub.replace(
               '{count}',
               String(summaryMetrics.suppliersWithReorderItems),
             )}
           </p>
-        </div>
+        </button>
       </div>
 
       {/* Search, Filter & Sort Row */}
