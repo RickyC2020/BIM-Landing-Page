@@ -50,7 +50,6 @@ import {
   arrayRemove,
   arrayUnion,
   collection,
-  collectionGroup,
   deleteDoc,
   deleteField,
   doc,
@@ -2021,9 +2020,40 @@ export function subscribeToStoreStats(
         refsByPath.set(refDoc.path, { refDoc, snapData: null });
       }
 
-      // Try to read existing snapshot data for stats delta (never gate deleteDoc on getDoc)
+      // Read primary snapshot and run tenant-scoped alternate-key lookups in parallel
+      // (never issue unscoped root/collectionGroup queries that stall or fail security rules).
       const primaryRef = doc(db, 'receipts', cleanId);
-      const primarySnap = await getDoc(primaryRef).catch(() => null);
+      const cleanUidGuess = String(ownerUid || '').trim();
+      const queriedExplicitPaths = new Set<string>();
+      const scopedQueries = cleanUidGuess
+        ? [
+          ...(['id', 'clientId', 'receiptId'] as const).map((fieldName) =>
+            query(
+              collection(db, 'receipts'),
+              where('uid', '==', cleanUidGuess),
+              where(fieldName, '==', cleanId),
+            ),
+          ),
+          ...(['id', 'clientId', 'receiptId'] as const).map((fieldName) =>
+            query(
+              collection(db, 'users', cleanUidGuess, 'invoices'),
+              where(fieldName, '==', cleanId),
+            ),
+          ),
+          ...(['id', 'clientId', 'receiptId'] as const).map((fieldName) =>
+            query(
+              collection(db, 'users', cleanUidGuess, 'receipts'),
+              where(fieldName, '==', cleanId),
+            ),
+          ),
+        ]
+        : [];
+
+      const [primarySnap, ...scopedSnaps] = await Promise.all([
+        getDoc(primaryRef).catch(() => null),
+        ...scopedQueries.map((qRef) => getDocs(qRef).catch(() => null)),
+      ]);
+
       if (primarySnap && primarySnap.exists()) {
         refsByPath.set(primaryRef.path, {
           refDoc: primaryRef,
@@ -2031,46 +2061,19 @@ export function subscribeToStoreStats(
         });
       }
 
-      // Also query by `id` and `receiptId` fields across collections and collectionGroups in case doc.id is an auto-ID
-      const cleanUidGuess = String(ownerUid || '').trim();
-      const queryTargets = [
-        collection(db, 'receipts'),
-        collection(db, 'invoices'),
-        collectionGroup(db, 'receipts'),
-        collectionGroup(db, 'invoices'),
-        ...(cleanUidGuess
-          ? [
-            collection(db, 'users', cleanUidGuess, 'receipts'),
-            collection(db, 'users', cleanUidGuess, 'invoices'),
-          ]
-          : []),
-      ];
-
-      const queriedExplicitPaths = new Set<string>();
-      await Promise.all(
-        queryTargets.flatMap((colRef) =>
-          (['id', 'clientId', 'receiptId'] as const).map(async (fieldName) => {
-            try {
-              const qSnap = await getDocs(
-                query(colRef, where(fieldName, '==', cleanId)),
-              ).catch(() => null);
-              if (!qSnap) return;
-              qSnap.docs.forEach((d) => {
-                localIdsToMark.add(d.id);
-                queriedExplicitPaths.add(d.ref.path);
-                if (!refsByPath.has(d.ref.path)) {
-                  refsByPath.set(d.ref.path, {
-                    refDoc: d.ref,
-                    snapData: (d.data() || {}) as Record<string, unknown>,
-                  });
-                }
-              });
-            } catch {
-              // Ignore query permission/index issues on unused collections
-            }
-          }),
-        ),
-      );
+      for (const qSnap of scopedSnaps) {
+        if (!qSnap) continue;
+        qSnap.docs.forEach((d) => {
+          localIdsToMark.add(d.id);
+          queriedExplicitPaths.add(d.ref.path);
+          if (!refsByPath.has(d.ref.path)) {
+            refsByPath.set(d.ref.path, {
+              refDoc: d.ref,
+              snapData: (d.data() || {}) as Record<string, unknown>,
+            });
+          }
+        });
+      }
 
       const entriesToDelete = Array.from(refsByPath.entries());
       const prevRaw =
@@ -2119,35 +2122,29 @@ export function subscribeToStoreStats(
             } else {
               console.warn('[BIM Delete Error]', p, res.reason);
             }
+            // Only fall back to soft-delete tombstone / server verification on rejected explicit paths
+            if (explicitPaths.has(p)) {
+              tombstoneOps.push(
+                (async () => {
+                  const ok = await setDoc(refDoc, tombstonePayload, { merge: true })
+                    .then(() => true)
+                    .catch(() => false);
+                  if (ok) {
+                    tombstonedCount += 1;
+                  } else {
+                    const serverSnap = await getDocFromServer(refDoc).catch(() => null);
+                    if (serverSnap && !serverSnap.exists()) {
+                      confirmedGoneCount += 1;
+                    }
+                  }
+                })(),
+              );
+            }
           } else if (deletedPaths.includes(p)) {
             confirmedGoneCount += 1;
             const deletedId = p.split('/').pop();
             if (deletedId) localIdsToMark.add(deletedId);
           }
-          if (!explicitPaths.has(p) && res.status === 'fulfilled' && !deletedPaths.includes(p)) {
-            return;
-          }
-          tombstoneOps.push(
-            (async () => {
-              try {
-                const serverSnap = await getDocFromServer(refDoc);
-                if (!serverSnap.exists()) {
-                  confirmedGoneCount += 1;
-                } else {
-                  await setDoc(refDoc, tombstonePayload, { merge: true });
-                  tombstonedCount += 1;
-                }
-              } catch {
-                // If server read is blocked or doc is gone, write tombstone on rejection
-                if (res.status === 'rejected' && explicitPaths.has(p)) {
-                  const ok = await setDoc(refDoc, tombstonePayload, { merge: true })
-                    .then(() => true)
-                    .catch(() => false);
-                  if (ok) tombstonedCount += 1;
-                }
-              }
-            })(),
-          );
         });
         if (tombstoneOps.length > 0) {
           await Promise.allSettled(tombstoneOps);
@@ -3213,7 +3210,7 @@ export function subscribeToStoreStats(
           }
           return;
         }
-        if (d.id === '__dismissed_price_hikes__') {
+        if (d.id === 'dismissed_price_hikes' || d.id === '__dismissed_price_hikes__') {
           const cloudHikes = data.items;
           if (cloudHikes && typeof cloudHikes === 'object') {
             dismissedPriceHikes = cloudHikes as Record<string, number>;
@@ -3228,7 +3225,7 @@ export function subscribeToStoreStats(
           }
           return;
         }
-        if (d.id === '__deleted_suppliers__') {
+        if (d.id === 'deleted_suppliers' || d.id === '__deleted_suppliers__') {
           addDeletedSupplierKeys(data.keys);
           addDeletedSupplierKeys(data.deletedSuppliers);
           addDeletedSupplierKeys(data.hiddenSuppliers);
@@ -3428,7 +3425,7 @@ export function subscribeToStoreStats(
       } catch {
         // Ignore localStorage write errors
       }
-      await setDoc(doc(db, 'users', safeUid, 'suppliers', '__dismissed_price_hikes__'), {
+      await setDoc(doc(db, 'users', safeUid, 'suppliers', 'dismissed_price_hikes'), {
         uid: safeUid,
         ownerUid: safeUid,
         storeId: safeUid,
@@ -3940,7 +3937,7 @@ export function subscribeToStoreStats(
       const savedKey = normalizeSupplierLookupKey(clean.name);
       if (savedKey) {
         void setDoc(
-          doc(db, 'users', uid, 'suppliers', '__deleted_suppliers__'),
+          doc(db, 'users', uid, 'suppliers', 'deleted_suppliers'),
           {
             keys: arrayRemove(savedKey),
             deletedSuppliers: arrayRemove(savedKey),
@@ -4081,8 +4078,10 @@ export function subscribeToStoreStats(
           const matchingDeletes: Array<Promise<void>> = [];
           snap.forEach((d) => {
             if (
+              d.id === 'deleted_suppliers' ||
               d.id === '__deleted_suppliers__' ||
               d.id === 'paused_restock' ||
+              d.id === 'dismissed_price_hikes' ||
               d.id === '__dismissed_price_hikes__' ||
               d.id === supplierId
             ) {
@@ -4122,7 +4121,7 @@ export function subscribeToStoreStats(
           'users',
           safeUid,
           'suppliers',
-          '__deleted_suppliers__',
+          'deleted_suppliers',
         );
         let nextMeta: Record<string, DeletedSupplierMeta> = {
           [deletedKey]: preservedMeta,
@@ -4244,7 +4243,7 @@ export function subscribeToStoreStats(
         'users',
         safeUid,
         'suppliers',
-        '__deleted_suppliers__',
+        'deleted_suppliers',
       );
       const userSettingsRef = doc(db, 'userSettings', safeUid);
 
@@ -4321,8 +4320,10 @@ export function subscribeToStoreStats(
         const aliasUpdates: Array<Promise<void>> = [];
         suppliersSnap.forEach((d) => {
           if (
+            d.id === 'deleted_suppliers' ||
             d.id === '__deleted_suppliers__' ||
             d.id === 'paused_restock' ||
+            d.id === 'dismissed_price_hikes' ||
             d.id === '__dismissed_price_hikes__'
           ) {
             return;
@@ -4661,7 +4662,7 @@ export function subscribeToStoreStats(
         { merge: true },
       );
 
-      // Step 4: Remove key from __deleted_suppliers__ (plus supplierMeta.{cleanKey}) & userSettings/{uid}
+      // Step 4: Remove key from deleted_suppliers (plus supplierMeta.{cleanKey}) & userSettings/{uid}
       const removeList = Array.from(variantsToRemove);
       await Promise.allSettled([
         setDoc(
@@ -4714,7 +4715,12 @@ export function subscribeToStoreStats(
         const supSnap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
         const cleanupPromises: Promise<unknown>[] = [];
         supSnap.forEach((d) => {
-          if (d.id === '__deleted_suppliers__' || d.id === '__dismissed_price_hikes__') {
+          if (
+            d.id === 'deleted_suppliers' ||
+            d.id === '__deleted_suppliers__' ||
+            d.id === 'dismissed_price_hikes' ||
+            d.id === '__dismissed_price_hikes__'
+          ) {
             return;
           }
           if (d.id === 'paused_restock') {
@@ -6457,7 +6463,7 @@ export function subscribeToStoreSuppliers(
 
       snap.forEach((d) => {
         const data = (d.data() || {}) as Record<string, unknown>;
-        if (d.id === '__deleted_suppliers__') {
+        if (d.id === 'deleted_suppliers' || d.id === '__deleted_suppliers__') {
           hasCloudDeletedDoc = true;
           const lists = [data.keys, data.deletedSuppliers, data.hiddenSuppliers];
           for (const rawList of lists) {
@@ -6469,7 +6475,11 @@ export function subscribeToStoreSuppliers(
           }
           return;
         }
-        if (d.id === 'paused_restock' || d.id === '__dismissed_price_hikes__') {
+        if (
+          d.id === 'paused_restock' ||
+          d.id === 'dismissed_price_hikes' ||
+          d.id === '__dismissed_price_hikes__'
+        ) {
           return;
         }
         const name = String(data.name || '').trim();
@@ -6685,7 +6695,7 @@ export function subscribeToDeletedSuppliers(
   activeDeletedSupplierEmitters.add(emitAuthoritative);
 
   const unsubDeletedDoc = onSnapshot(
-    doc(db, 'users', safeUid, 'suppliers', '__deleted_suppliers__'),
+    doc(db, 'users', safeUid, 'suppliers', 'deleted_suppliers'),
     (snap) => {
       if (!snap.metadata.fromCache) {
         hasServerDeletedDoc = true;
@@ -7100,6 +7110,8 @@ export async function updateInvoiceRecord(
         snap.forEach((d) => {
           if (
             d.id === 'paused_restock' ||
+            d.id === 'dismissed_price_hikes' ||
+            d.id === 'deleted_suppliers' ||
             d.id === '__dismissed_price_hikes__' ||
             d.id === '__deleted_suppliers__'
           ) {

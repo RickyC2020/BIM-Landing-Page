@@ -1503,6 +1503,26 @@ export function SuppliersTab({
 
         <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:w-auto">
           <div className="flex shrink-0 items-center gap-1.5">
+            {hiddenSuppliersList.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setBalanceFilter((prev) => (prev === 'hidden' ? 'all' : 'hidden'))
+                }
+                aria-pressed={balanceFilter === 'hidden'}
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold transition cursor-pointer ${
+                  balanceFilter === 'hidden'
+                    ? 'border-[#3B6E9C] bg-[#3B6E9C] text-white'
+                    : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]'
+                }`}
+              >
+                <span>
+                  {lang === 'zh'
+                    ? `已隐藏 (${hiddenSuppliersList.length})`
+                    : `Hidden (${hiddenSuppliersList.length})`}
+                </span>
+              </button>
+            )}
             <div className="relative inline-flex items-center">
               <select
                 value={sortField}
