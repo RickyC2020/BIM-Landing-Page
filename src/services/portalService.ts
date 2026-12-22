@@ -6586,6 +6586,9 @@ export function subscribeToStoreSuppliers(
           // Ignore storage errors
         }
       }
+      pendingDeletedSupplierKeys.forEach((k) => {
+        if (k) deletedSet.add(k);
+      });
 
       const suppliers = Array.from(byNameKey.values())
         .filter((sup) => {
