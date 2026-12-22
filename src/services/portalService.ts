@@ -3928,6 +3928,7 @@ export function subscribeToStoreStats(
         {
           ...clean,
           accountNumber: clean.accountCode,
+          ...(clean.accountCode ? {} : { code: '' }),
           ...(clean.logoUrl ? {} : { avatarUrl: '' }),
           updatedAt: serverTimestamp(),
         },
@@ -3935,6 +3936,49 @@ export function subscribeToStoreStats(
       );
 
       const savedKey = normalizeSupplierLookupKey(clean.name);
+      if (savedKey) {
+        try {
+          const dupSnap = await getDocs(collection(db, 'users', uid, 'suppliers'));
+          const dupOps: Array<Promise<void>> = [];
+          dupSnap.forEach((d) => {
+            if (
+              d.id === id ||
+              d.id === 'deleted_suppliers' ||
+              d.id === '__deleted_suppliers__' ||
+              d.id === 'paused_restock' ||
+              d.id === 'dismissed_price_hikes' ||
+              d.id === '__dismissed_price_hikes__'
+            ) {
+              return;
+            }
+            const docName = String((d.data() || {}).name || '').trim();
+            if (normalizeSupplierLookupKey(docName) !== savedKey) return;
+            if (d.id.startsWith('sup-auto-')) {
+              dupOps.push(
+                deleteDoc(doc(db, 'users', uid, 'suppliers', d.id)).catch(() => undefined),
+              );
+            } else {
+              dupOps.push(
+                setDoc(
+                  doc(db, 'users', uid, 'suppliers', d.id),
+                  {
+                    accountCode: clean.accountCode,
+                    accountNumber: clean.accountCode,
+                    ...(clean.accountCode ? {} : { code: '' }),
+                    updatedAt: serverTimestamp(),
+                  },
+                  { merge: true },
+                ).catch(() => undefined),
+              );
+            }
+          });
+          if (dupOps.length > 0) {
+            await Promise.allSettled(dupOps);
+          }
+        } catch {
+          // Best-effort duplicate sync
+        }
+      }
       if (savedKey) {
         void setDoc(
           doc(db, 'users', uid, 'suppliers', 'deleted_suppliers'),
@@ -6470,7 +6514,7 @@ export function subscribeToStoreSuppliers(
       const deletedSet = new Set<string>();
       const byNameKey = new Map<
         string,
-        SupplierProfileRecord & { _updatedMs: number }
+        SupplierProfileRecord & { _updatedMs: number; _hasExplicitAcct?: boolean }
       >();
       let hasCloudDeletedDoc = false;
 
@@ -6511,12 +6555,18 @@ export function subscribeToStoreSuppliers(
               ? (rawUpdated as { seconds: number }).seconds * 1000
               : Number(new Date((rawUpdated as string | number) || 0).getTime()) || 0;
 
+        const hasExplicitAcct = 'accountCode' in data || 'accountNumber' in data;
         const rawAcctNum = String(data.accountNumber || '').trim();
-        const rawAcctCode = String(data.accountCode || data.code || '').trim();
+        const rawAcctCode = String(
+          'accountCode' in data ? (data.accountCode || '') : (data.code || ''),
+        ).trim();
         const resolvedAcct =
           rawAcctNum ||
           (rawAcctCode && rawAcctCode.toUpperCase() !== 'AUTO' ? rawAcctCode : '');
-        const mapped: SupplierProfileRecord & { _updatedMs: number } = {
+        const mapped: SupplierProfileRecord & {
+          _updatedMs: number;
+          _hasExplicitAcct?: boolean;
+        } = {
           id: d.id,
           name,
           category: String(data.category || ''),
@@ -6542,6 +6592,7 @@ export function subscribeToStoreSuppliers(
               ? (data.skuAliases as Record<string, string>)
               : {},
           _updatedMs: updatedMs,
+          _hasExplicitAcct: hasExplicitAcct,
         };
 
         const existing = byNameKey.get(key);
@@ -6553,6 +6604,9 @@ export function subscribeToStoreSuppliers(
             (existing.id.startsWith('sup-auto-') && !mapped.id.startsWith('sup-auto-'));
           const primary = preferNew ? mapped : existing;
           const secondary = preferNew ? existing : mapped;
+          const mergedAcct = primary._hasExplicitAcct
+            ? primary.accountCode
+            : primary.accountCode || secondary.accountCode || '';
           byNameKey.set(key, {
             ...secondary,
             ...primary,
@@ -6560,7 +6614,11 @@ export function subscribeToStoreSuppliers(
             phone: primary.phone || secondary.phone || '',
             whatsapp: primary.whatsapp || secondary.whatsapp || '',
             category: primary.category || secondary.category || '',
-            accountCode: primary.accountCode || secondary.accountCode || '',
+            accountCode: mergedAcct,
+            accountNumber: mergedAcct || undefined,
+            _hasExplicitAcct: Boolean(
+              primary._hasExplicitAcct || secondary._hasExplicitAcct,
+            ),
             notes: primary.notes || secondary.notes || '',
             logoUrl: primary.logoUrl || secondary.logoUrl || '',
             colorCode: primary.colorCode || secondary.colorCode || '',
@@ -6596,7 +6654,7 @@ export function subscribeToStoreSuppliers(
           const key = normalizeSupplierLookupKey(sup.name);
           return key && !deletedSet.has(key);
         })
-        .map(({ _updatedMs: _ignored, ...rest }) => rest);
+        .map(({ _updatedMs: _ignored, _hasExplicitAcct: _ignoredAcct, ...rest }) => rest);
 
       const deletedSuppliers = Array.from(deletedSet);
       try {
