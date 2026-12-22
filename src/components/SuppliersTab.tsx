@@ -169,6 +169,7 @@ export function SuppliersTab({
   const [editingSupplier, setEditingSupplier] =
     useState<Partial<SupplierProfileRecord> | null>(null);
   const [pausedSyncError, setPausedSyncError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [uploadingLogoKey, setUploadingLogoKey] = useState<string | null>(null);
   const [deletingSupplierKey, setDeletingSupplierKey] = useState<string | null>(
     null,
@@ -1117,20 +1118,30 @@ export function SuppliersTab({
     }
   };
 
-  const handleDeletedSupplier = (deletedId: string, deletedName?: string) => {
+  const handleDeletedSupplier = (
+    deletedId: string,
+    deletedName?: string,
+    extraKeys: string[] = [],
+  ) => {
     const deletedKey = normalizeSupplierKey(deletedName || '');
+    const keySet = new Set(
+      [
+        deletedKey,
+        ...extraKeys.map((k) => normalizeSupplierKey(k)).filter(Boolean),
+      ].filter(Boolean),
+    );
     onSuppliersChange(
       savedSuppliers.filter(
         (item) =>
           item.id !== deletedId &&
-          (!deletedKey || normalizeSupplierKey(item.name) !== deletedKey),
+          !keySet.has(normalizeSupplierKey(item.name)),
       ),
     );
-    if (deletedKey && onDeletedSuppliersChange) {
+    if (keySet.size > 0 && onDeletedSuppliersChange) {
       const next = Array.from(
         new Set([
           ...deletedSuppliers.map((k) => normalizeSupplierKey(k)).filter(Boolean),
-          deletedKey,
+          ...Array.from(keySet),
         ]),
       );
       onDeletedSuppliersChange(next);
@@ -1139,15 +1150,31 @@ export function SuppliersTab({
 
   const handleDeleteSupplierRow = (sup: MergedSupplier) => {
     if (deletingSupplierKey) return;
+    setDeleteError(null);
     setPendingDeleteSupplier(sup);
   };
 
   const handleConfirmDeleteSupplier = async () => {
     const sup = pendingDeleteSupplier;
     if (!sup || deletingSupplierKey) return;
+    const prevSavedSuppliers = savedSuppliers;
+    const prevDeletedSuppliers = deletedSuppliers;
+    const extraKeys = Array.from(
+      new Set(
+        [
+          sup.key,
+          normalizeSupplierKey(sup.name),
+          ...(Array.isArray(sup.aliases) ? sup.aliases : []).map((a) =>
+            normalizeSupplierKey(a),
+          ),
+          ...sup.invoices.map((inv) => normalizeSupplierKey(inv.supplier)),
+        ].filter(Boolean),
+      ),
+    );
+    setDeleteError(null);
     setDeletingSupplierKey(sup.key);
     setPendingDeleteSupplier(null);
-    handleDeletedSupplier(sup.id, sup.name);
+    handleDeletedSupplier(sup.id, sup.name, extraKeys);
     if (sup.logoUrl) {
       void deleteSupplierLogoFile(sup.logoUrl);
     }
@@ -1156,9 +1183,20 @@ export function SuppliersTab({
         accountNumber: sup.accountCode || '',
         creditTerms: sup.creditTerms || '',
         category: sup.category || '',
+        aliases: extraKeys,
       });
-    } catch {
-      // Keep UI state intact if delete fails
+    } catch (err) {
+      onSuppliersChange(prevSavedSuppliers);
+      if (onDeletedSuppliersChange) {
+        onDeletedSuppliersChange(prevDeletedSuppliers);
+      }
+      setDeleteError(
+        err instanceof Error && err.message
+          ? err.message
+          : lang === 'zh'
+            ? '删除供应商失败，请重试。'
+            : 'Failed to delete supplier. Please try again.',
+      );
     } finally {
       setDeletingSupplierKey(null);
     }
@@ -1581,6 +1619,18 @@ export function SuppliersTab({
       </div>
 
       {/* Suppliers List */}
+      {deleteError && (
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+          <span>{deleteError}</span>
+          <button
+            type="button"
+            onClick={() => setDeleteError(null)}
+            className="shrink-0 rounded-md p-1 text-rose-700 hover:bg-rose-100 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {pausedSyncError && (
         <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
           <span>

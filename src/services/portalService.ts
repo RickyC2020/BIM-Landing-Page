@@ -4018,6 +4018,7 @@ export function subscribeToStoreStats(
         accountNumber?: string;
         creditTerms?: string;
         category?: string;
+        aliases?: string[];
         migratedReceipts?: MigratedReceiptSnapshot[];
       },
     ): Promise<void> {
@@ -4025,6 +4026,17 @@ export function subscribeToStoreStats(
       if (!safeUid) return;
       const cleanName = String(supplierName || '').trim();
       const deletedKey = normalizeSupplierLookupKey(cleanName);
+      const allDeletedKeys = Array.from(
+        new Set(
+          [
+            deletedKey,
+            ...(Array.isArray(supplierMeta?.aliases) ? supplierMeta.aliases : [])
+              .map((a) => normalizeSupplierLookupKey(String(a || '')))
+              .filter(Boolean),
+          ].filter(Boolean),
+        ),
+      );
+      const allDeletedSet = new Set(allDeletedKeys);
 
       const preservedMeta: DeletedSupplierMeta = {
         name: cleanName,
@@ -4038,9 +4050,11 @@ export function subscribeToStoreStats(
           : {}),
       };
 
-      if (deletedKey) {
-        pendingDeletedSupplierKeys.add(deletedKey);
-        if (cleanName) {
+      if (allDeletedKeys.length > 0) {
+        for (const k of allDeletedKeys) {
+          pendingDeletedSupplierKeys.add(k);
+        }
+        if (deletedKey && cleanName) {
           pendingDeletedSupplierMeta.set(deletedKey, preservedMeta);
         }
         try {
@@ -4052,10 +4066,10 @@ export function subscribeToStoreStats(
                 ...existing
                   .map((entry) => normalizeSupplierLookupKey(String(entry || '')))
                   .filter(Boolean),
-                deletedKey,
+                ...allDeletedKeys,
               ]),
             )
-            : [deletedKey];
+            : allDeletedKeys;
           localStorage.setItem('bim_deleted_suppliers_v1', JSON.stringify(next));
         } catch {
           // Ignore storage errors
@@ -4064,16 +4078,74 @@ export function subscribeToStoreStats(
       }
 
       try {
+        if (allDeletedKeys.length > 0) {
+          const deletedDocRef = doc(
+            db,
+            'users',
+            safeUid,
+            'suppliers',
+            'deleted_suppliers',
+          );
+          let nextMeta: Record<string, DeletedSupplierMeta> = deletedKey
+            ? { [deletedKey]: preservedMeta }
+            : {};
+          try {
+            const existingDeletedSnap = await getDoc(deletedDocRef).catch(() => null);
+            if (existingDeletedSnap?.exists()) {
+              const existingData = (existingDeletedSnap.data() || {}) as Record<
+                string,
+                unknown
+              >;
+              if (
+                existingData.supplierMeta &&
+                typeof existingData.supplierMeta === 'object'
+              ) {
+                nextMeta = {
+                  ...(existingData.supplierMeta as Record<string, DeletedSupplierMeta>),
+                  ...(deletedKey ? { [deletedKey]: preservedMeta } : {}),
+                };
+              }
+            }
+          } catch {
+            // Fallback to single-entry meta map
+          }
+
+          // Persist tombstone first so supplier snapshot updates never resurrect the row
+          await setDoc(
+            deletedDocRef,
+            {
+              keys: arrayUnion(...allDeletedKeys),
+              deletedSuppliers: arrayUnion(...allDeletedKeys),
+              hiddenSuppliers: arrayUnion(...allDeletedKeys),
+              supplierMeta: nextMeta,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+
+          await setDoc(
+            doc(db, 'userSettings', safeUid),
+            {
+              deletedSuppliers: arrayUnion(...allDeletedKeys),
+              hiddenSuppliers: arrayUnion(...allDeletedKeys),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          ).catch(() => undefined);
+        }
+
         if (supplierId && !String(supplierId).startsWith('sup-auto-')) {
           try {
             await deleteDoc(doc(db, 'users', safeUid, 'suppliers', supplierId));
-          } catch {
-            // Ignore if supplier doc does not exist
+          } catch (err: unknown) {
+            const code = String((err as { code?: string })?.code || '');
+            if (code !== 'not-found' && code !== 'firestore/not-found') {
+              throw err;
+            }
           }
         }
-        if (!deletedKey) return;
 
-        try {
+        if (allDeletedKeys.length > 0) {
           const snap = await getDocs(collection(db, 'users', safeUid, 'suppliers'));
           const matchingDeletes: Array<Promise<void>> = [];
           snap.forEach((d) => {
@@ -4090,88 +4162,28 @@ export function subscribeToStoreStats(
             const docData = (d.data() || {}) as Record<string, unknown>;
             const docName = String(docData.name || '').trim();
             const docKey = normalizeSupplierLookupKey(docName);
-            if (docKey && docKey === deletedKey) {
-              if (!preservedMeta.accountNumber) {
-                preservedMeta.accountNumber = String(
-                  docData.accountNumber || docData.accountCode || '',
-                ).trim();
-              }
-              if (!preservedMeta.creditTerms) {
-                preservedMeta.creditTerms = String(docData.creditTerms || '').trim();
-              }
-              if (!preservedMeta.category) {
-                preservedMeta.category = String(docData.category || '').trim();
-              }
+            if (docKey && allDeletedSet.has(docKey)) {
               matchingDeletes.push(
                 deleteDoc(doc(db, 'users', safeUid, 'suppliers', d.id)).catch(
-                  () => undefined,
+                  (err: unknown) => {
+                    const code = String((err as { code?: string })?.code || '');
+                    if (code !== 'not-found' && code !== 'firestore/not-found') {
+                      throw err;
+                    }
+                  },
                 ),
               );
             }
           });
           if (matchingDeletes.length > 0) {
-            await Promise.allSettled(matchingDeletes);
+            await Promise.all(matchingDeletes);
           }
-        } catch {
-          // Ignore secondary cleanup errors
         }
-
-        const deletedDocRef = doc(
-          db,
-          'users',
-          safeUid,
-          'suppliers',
-          'deleted_suppliers',
-        );
-        let nextMeta: Record<string, DeletedSupplierMeta> = {
-          [deletedKey]: preservedMeta,
-        };
-        try {
-          const existingDeletedSnap = await getDoc(deletedDocRef).catch(() => null);
-          if (existingDeletedSnap?.exists()) {
-            const existingData = (existingDeletedSnap.data() || {}) as Record<
-              string,
-              unknown
-            >;
-            if (
-              existingData.supplierMeta &&
-              typeof existingData.supplierMeta === 'object'
-            ) {
-              nextMeta = {
-                ...(existingData.supplierMeta as Record<string, DeletedSupplierMeta>),
-                [deletedKey]: preservedMeta,
-              };
-            }
-          }
-        } catch {
-          // Fallback to single-entry meta map
-        }
-
-        await Promise.allSettled([
-          setDoc(
-            deletedDocRef,
-            {
-              keys: arrayUnion(deletedKey),
-              deletedSuppliers: arrayUnion(deletedKey),
-              hiddenSuppliers: arrayUnion(deletedKey),
-              supplierMeta: nextMeta,
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true },
-          ),
-          setDoc(
-            doc(db, 'userSettings', safeUid),
-            {
-              deletedSuppliers: arrayUnion(deletedKey),
-              hiddenSuppliers: arrayUnion(deletedKey),
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true },
-          ),
-        ]);
       } finally {
+        for (const k of allDeletedKeys) {
+          pendingDeletedSupplierKeys.delete(k);
+        }
         if (deletedKey) {
-          pendingDeletedSupplierKeys.delete(deletedKey);
           pendingDeletedSupplierMeta.delete(deletedKey);
         }
       }
