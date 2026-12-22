@@ -3936,28 +3936,76 @@ export function subscribeToStoreStats(
       );
 
       const savedKey = normalizeSupplierLookupKey(clean.name);
-      if (savedKey) {
+      const targetKey = savedKey;
+      if (!targetKey) {
+        console.warn('[portalService] saveSupplierProfile skipped duplicate-doc scan: empty targetKey', {
+          docId: id,
+          name: clean.name,
+        });
+      } else {
+        const RESERVED_SUPPLIER_DOC_IDS = new Set([
+          'deleted_suppliers',
+          'paused_restock',
+          'dismissed_price_hikes',
+          'supplier_aliases',
+        ]);
         try {
           const dupSnap = await getDocs(collection(db, 'users', uid, 'suppliers'));
           const dupOps: Array<Promise<void>> = [];
           dupSnap.forEach((d) => {
-            if (
-              d.id === id ||
-              d.id === 'deleted_suppliers' ||
-              d.id === '__deleted_suppliers__' ||
-              d.id === 'paused_restock' ||
-              d.id === 'dismissed_price_hikes' ||
-              d.id === '__dismissed_price_hikes__'
-            ) {
+            if (d.id === id) return;
+            if (RESERVED_SUPPLIER_DOC_IDS.has(d.id) || /^__.*__$/.test(d.id)) {
+              console.warn('[portalService] saveSupplierProfile sibling skipped:', {
+                docId: d.id,
+                targetKey,
+                docKey: '',
+                reason: 'reserved-or-metadata-doc',
+              });
               return;
             }
-            const docName = String((d.data() || {}).name || '').trim();
-            if (normalizeSupplierLookupKey(docName) !== savedKey) return;
-            if (d.id.startsWith('sup-auto-')) {
+            const docData = (d.data() || {}) as Record<string, unknown>;
+            const rawDocName =
+              typeof docData.name === 'string' && docData.name.trim()
+                ? docData.name.trim()
+                : typeof docData.supplierName === 'string' && docData.supplierName.trim()
+                  ? docData.supplierName.trim()
+                  : '';
+            if (!rawDocName) {
+              console.warn('[portalService] saveSupplierProfile sibling skipped:', {
+                docId: d.id,
+                targetKey,
+                docKey: '',
+                reason: 'non-supplier-or-missing-name',
+              });
+              return;
+            }
+            const docKey = normalizeSupplierLookupKey(rawDocName);
+            if (!docKey || docKey !== targetKey) {
+              console.warn('[portalService] saveSupplierProfile sibling skipped:', {
+                docId: d.id,
+                targetKey,
+                docKey,
+                reason: 'normalized-name-mismatch',
+              });
+              return;
+            }
+            if (d.id.startsWith('sup-auto-') && d.id !== id && docKey === targetKey) {
+              console.warn('[portalService] saveSupplierProfile sibling delete:', {
+                docId: d.id,
+                targetKey,
+                docKey,
+                reason: 'stale-sup-auto-exact-name-match',
+              });
               dupOps.push(
                 deleteDoc(doc(db, 'users', uid, 'suppliers', d.id)).catch(() => undefined),
               );
             } else {
+              console.warn('[portalService] saveSupplierProfile sibling sync:', {
+                docId: d.id,
+                targetKey,
+                docKey,
+                reason: 'exact-name-match-sync-account',
+              });
               dupOps.push(
                 setDoc(
                   doc(db, 'users', uid, 'suppliers', d.id),
