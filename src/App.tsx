@@ -346,14 +346,25 @@ export function App() {
         }
         try {
           const snap = await getDoc(doc(db, 'userSettings', u.uid));
-          if (snap.exists()) {
-            const name = String(snap.data()?.businessName || '').trim();
-            if (name) {
-              setStoreName(name);
-              writeCachedStoreProfile(u.uid, name);
-            } else {
-              setStoreName('');
-            }
+          const settingsData = snap.exists() ? snap.data() : null;
+          let name = String(
+            settingsData?.businessName || settingsData?.storeName || '',
+          ).trim();
+          if (!name) {
+            const userSnap = await getDoc(doc(db, 'users', u.uid));
+            const userData = userSnap.exists() ? userSnap.data() : null;
+            name = String(
+              userData?.businessName ||
+                userData?.storeName ||
+                u.displayName ||
+                '',
+            ).trim();
+          }
+          if (name) {
+            setStoreName(name);
+            writeCachedStoreProfile(u.uid, name);
+          } else {
+            setStoreName('');
           }
         } catch {
           // Ignore settings preload error

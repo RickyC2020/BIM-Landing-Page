@@ -7218,7 +7218,7 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
     throw err;
   }
 
-  if (cleanBusinessName) {
+  if (cleanBusinessName && !auth.currentUser?.isAnonymous) {
     const userPath = `users/${targetUid}`;
     const userRef = doc(db, 'users', targetUid);
     const userNamePatch = {
@@ -7226,23 +7226,27 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
       storeName: cleanBusinessName,
       updatedAt: serverTimestamp(),
     };
-    void (async () => {
-      try {
-        const userSnap = await getDoc(userRef);
+    try {
+      const userSnap = await getDoc(userRef);
+      const existingRole = userSnap.exists()
+        ? String(userSnap.data()?.role || '').trim().toLowerCase()
+        : '';
+      if (existingRole !== 'staff') {
         if (userSnap.exists()) {
           await updateDoc(userRef, userNamePatch);
         } else {
           await setDoc(userRef, userNamePatch, { merge: true });
         }
-      } catch (err) {
-        const e = err as { code?: string; message?: string };
-        console.warn('[SaveSettingsDiag] Non-blocking users storeName sync warning:', {
-          path: userPath,
-          code: e?.code,
-          message: e?.message ?? String(err),
-        });
       }
-    })();
+    } catch (err) {
+      const e = err as { code?: string; message?: string };
+      console.error('[SaveSettingsDiag] Failed to sync storeName to users doc:', {
+        path: userPath,
+        code: e?.code,
+        message: e?.message ?? String(err),
+      });
+      throw err;
+    }
   }
 }
 

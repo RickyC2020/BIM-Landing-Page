@@ -1634,8 +1634,9 @@ export function AdminDashboard({
         new Promise((resolve) => setTimeout(resolve, 400)),
       ]);
 
-      if (settingsForm.businessName && onStoreNameLoaded) {
-        onStoreNameLoaded(settingsForm.businessName);
+      hasEditedStoreNameRef.current = false;
+      if (safeBusinessName && onStoreNameLoaded) {
+        onStoreNameLoaded(safeBusinessName);
       }
       if (settingsForm.language !== lang) {
         onToggleLang(settingsForm.language);
