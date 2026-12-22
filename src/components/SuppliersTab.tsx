@@ -1396,14 +1396,31 @@ export function SuppliersTab({
 
       {/* Summary Metrics */}
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
-          <p className="text-[11px] font-semibold text-[#64748B]">
+        <button
+          type="button"
+          onClick={() => setBalanceFilter('all')}
+          aria-pressed={balanceFilter === 'all'}
+          className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
+            balanceFilter === 'all'
+              ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-200'
+              : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1]'
+          }`}
+        >
+          <p
+            className={`text-[11px] font-semibold ${
+              balanceFilter === 'all' ? 'text-amber-800' : 'text-[#64748B]'
+            }`}
+          >
             {s.totalSuppliersLabel}
           </p>
-          <p className="mt-0.5 font-mono text-base font-extrabold text-[#0F172A] tabular-nums">
+          <p
+            className={`mt-0.5 font-mono text-base font-extrabold tabular-nums ${
+              balanceFilter === 'all' ? 'text-amber-950' : 'text-[#0F172A]'
+            }`}
+          >
             {summaryMetrics.supplierCount}
           </p>
-        </div>
+        </button>
         <button
           type="button"
           onClick={() =>
