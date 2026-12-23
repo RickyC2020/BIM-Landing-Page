@@ -1589,6 +1589,10 @@ function parseStoreStatsDoc(
   };
 }
 
+const RECALC_COOLDOWN_MS = 15000;
+const inFlightRecalcByStore = new Map<string, Promise<StoreStats>>();
+const lastRecalcByStore = new Map<string, { at: number; stats: StoreStats }>();
+
 export async function recalculateStoreStats(
   storeId: string,
   minMarkupPct = DEFAULT_MIN_MARKUP_PCT,
@@ -1597,7 +1601,15 @@ export async function recalculateStoreStats(
   if (!cleanStoreId) {
     throw new Error('Store ID is required to recalculate KPIs.');
   }
+  const cacheKey = `${cleanStoreId}:${minMarkupPct}`;
+  const inFlight = inFlightRecalcByStore.get(cacheKey);
+  if (inFlight) return inFlight;
+  const cached = lastRecalcByStore.get(cacheKey);
+  if (cached && Date.now() - cached.at < RECALC_COOLDOWN_MS) {
+    return cached.stats;
+  }
 
+  const runPromise = (async () => {
   const queries = [
     query(collection(db, 'receipts'), where('uid', '==', cleanStoreId)),
     query(collection(db, 'receipts'), where('ownerUid', '==', cleanStoreId)),
@@ -1633,7 +1645,12 @@ export async function recalculateStoreStats(
   const supplierList: SupplierProfileRecord[] = [];
   if (suppliersSnap) {
     suppliersSnap.docs.forEach((d) => {
-      if (d.id.startsWith('__')) return;
+      if (
+        d.id.startsWith('__') ||
+        d.id === 'deleted_suppliers' ||
+        d.id === 'dismissed_price_hikes' ||
+        d.id === 'paused_restock'
+      ) return;
       const sd = (d.data() || {}) as Record<string, unknown>;
       supplierList.push({
         id: d.id,
@@ -1759,7 +1776,15 @@ export async function recalculateStoreStats(
       // Retired: storeStats/{storeId} is read-only for clients and maintained
       // server-side by syncStoreStatsOnReceiptWrite / refreshDailyStorePaymentStats.
       void statsDocPayload;
+      lastRecalcByStore.set(cacheKey, { at: Date.now(), stats: nextStats });
       return nextStats;
+  })();
+  inFlightRecalcByStore.set(cacheKey, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inFlightRecalcByStore.delete(cacheKey);
+  }
 }
 
 export function subscribeToStoreStats(
@@ -7314,7 +7339,6 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
       ? settings.reminderSettings
       : readCachedReminderSettings(targetUid) ?? undefined,
   );
-  writeCachedReminderSettings(targetUid, normalizedReminders);
 
   const payload: Record<string, unknown> = {
     ...(cleanBusinessName ? { businessName: cleanBusinessName } : {}),
@@ -7344,18 +7368,9 @@ export async function saveStoreSettings(uid: string, settings: StoreSettings) {
     }
   };
   try {
-    try {
-      await writeSettingsPayload(payload);
-    } catch (innerErr) {
-      const code = String((innerErr as { code?: string })?.code || '');
-      if (code.includes('permission-denied')) {
-        const { reminderSettings: _omit, ...fallbackPayload } = payload;
-        void _omit;
-        await writeSettingsPayload(fallbackPayload);
-      } else {
-        throw innerErr;
-      }
-    }
+    await writeSettingsPayload(payload);
+    // Write local cache only after Firestore commit succeeds (F-21).
+    writeCachedReminderSettings(targetUid, normalizedReminders);
   } catch (err) {
     const e = err as { code?: string; message?: string };
     console.error('[SaveSettingsDiag]', {
