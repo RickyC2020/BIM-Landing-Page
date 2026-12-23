@@ -2966,7 +2966,7 @@ export function processDocumentAiInvoice(
         unitPrice: absUnit,
         totalAmount: absTotal,
       });
-      const quantity = qtyNorm.quantity;
+      let quantity = qtyNorm.quantity;
       const unitPrice =
         absUnit > 0
           ? absUnit
@@ -2979,6 +2979,22 @@ export function processDocumentAiInvoice(
           : quantity > 0 && unitPrice > 0
             ? round2(quantity * unitPrice)
             : 0;
+      let resolvedUom = line.uom;
+      let displacedCaseQty: number | undefined;
+      if (quantity > 0 && unitPrice > 0 && totalPrice > 0) {
+        const dualFixed = reconcileDualQuantityColumn({
+          quantity,
+          unitPrice,
+          totalPrice,
+          uom: resolvedUom,
+          nameEn: line.description,
+        });
+        if (dualFixed.quantity !== quantity) {
+          quantity = dualFixed.quantity;
+          resolvedUom = dualFixed.uom || resolvedUom;
+          displacedCaseQty = dualFixed.caseQty;
+        }
+      }
       return {
         itemCode: line.code,
         nameEn: line.description,
@@ -2987,7 +3003,8 @@ export function processDocumentAiInvoice(
         unitPrice,
         totalPrice,
         price: totalPrice,
-        ...(line.uom ? { uom: line.uom } : {}),
+        ...(resolvedUom ? { uom: resolvedUom } : {}),
+        ...(displacedCaseQty !== undefined ? { caseQty: displacedCaseQty } : {}),
         isReturn: true,
       };
     },
@@ -4092,17 +4109,23 @@ export function normalizeExtractedInvoicePayload(
     const nameZh = String(it.nameZh || nameEn).trim();
     const itemCode = String(it.itemCode ?? it.sku ?? it.code ?? '').trim();
     const uom = String(it.uom ?? it.unit ?? '').trim();
-    const rawQty = parseFuzzyNumber(it.quantity ?? it.qty);
+    const rawQtyInput = it.quantity ?? it.qty;
+    const rawQty = parseFuzzyNumber(rawQtyInput);
     const rawUnit = parseFuzzyNumber(it.unitPrice);
     const rawTotal = parseFuzzyNumber(it.totalPrice ?? it.price);
     const absUnit = rawUnit !== null ? round2(Math.abs(rawUnit)) : 0;
     const absTotal = rawTotal !== null ? round2(Math.abs(rawTotal)) : 0;
     const qtyNorm = normalizeQuantityValue({
-      rawQuantity: rawQty !== null ? Math.abs(rawQty) : 1,
+      rawQuantity:
+        typeof rawQtyInput === 'string' && rawQtyInput.trim()
+          ? rawQtyInput.trim().replace(/^[+-]\s*|\s*-\s*$/g, '')
+          : rawQty !== null
+            ? Math.abs(rawQty)
+            : 1,
       unitPrice: absUnit,
       totalAmount: absTotal,
     });
-    const quantity = qtyNorm.quantity;
+    let quantity = qtyNorm.quantity;
     const unitPrice =
       absUnit > 0
         ? absUnit
@@ -4115,6 +4138,22 @@ export function normalizeExtractedInvoicePayload(
         : quantity > 0 && unitPrice > 0
           ? round2(quantity * unitPrice)
           : 0;
+    let resolvedUom = uom;
+    let displacedCaseQty: number | undefined;
+    if (quantity > 0 && unitPrice > 0 && totalPrice > 0) {
+      const dualFixed = reconcileDualQuantityColumn({
+        quantity,
+        unitPrice,
+        totalPrice,
+        uom: resolvedUom,
+        nameEn,
+      });
+      if (dualFixed.quantity !== quantity) {
+        quantity = dualFixed.quantity;
+        resolvedUom = dualFixed.uom || resolvedUom;
+        displacedCaseQty = dualFixed.caseQty;
+      }
+    }
     returnedItems.push({
       itemCode,
       nameEn,
@@ -4123,7 +4162,8 @@ export function normalizeExtractedInvoicePayload(
       unitPrice,
       totalPrice,
       price: totalPrice,
-      ...(uom ? { uom } : {}),
+      ...(resolvedUom ? { uom: resolvedUom } : {}),
+      ...(displacedCaseQty !== undefined ? { caseQty: displacedCaseQty } : {}),
       isReturn: true,
     });
   };

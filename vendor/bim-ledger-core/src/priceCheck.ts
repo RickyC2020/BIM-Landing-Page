@@ -617,12 +617,17 @@ export function getLineItemCheckDetails({
     qty > 1 &&
     Math.abs(unitPrice - prevPrice * qty) <= Math.max(1.0, prevPrice * qty * 0.08);
 
+  const isUomTransition =
+    !qtyMultipliedUnitError &&
+    isPackCaseUomTransition(unitPrice, prevPrice, rawName, historyEntry?.nameNorm);
+
   const priceVariance =
-    lowPriceAnomaly ||
-    highOutlier ||
-    extremeIncrease ||
-    significantDrop ||
-    qtyMultipliedUnitError;
+    !isUomTransition &&
+    (lowPriceAnomaly ||
+      highOutlier ||
+      extremeIncrease ||
+      significantDrop ||
+      qtyMultipliedUnitError);
 
   if (priceVariance && prevPrice > 0) {
     const pct = Math.round(((unitPrice - prevPrice) / prevPrice) * 100);
@@ -1217,7 +1222,7 @@ export function buildAllInvoicesPriceAlertMap(
 
         if (allEntries && allEntries.length > 0) {
           const otherPrices: number[] = [];
-          let latestOther: { price: number; date: string } | undefined;
+          let latestOther: { price: number; date: string; rawName?: string } | undefined;
           for (const e of allEntries) {
             if (!isPriorEntry(e)) continue;
             if (
@@ -1234,7 +1239,9 @@ export function buildAllInvoicesPriceAlertMap(
               continue;
             }
             if (!areDescriptionsCompatible(currName, e.rawName)) continue;
-            if (!latestOther) latestOther = { price: e.price, date: e.date };
+            if (!latestOther) {
+              latestOther = { price: e.price, date: e.date, rawName: e.rawName };
+            }
             otherPrices.push(e.price);
             matchedPriorHist.push({
               invoiceId: e.invoiceId,
@@ -1253,6 +1260,7 @@ export function buildAllInvoicesPriceAlertMap(
               median,
               prevPrice: latestOther?.price ?? median,
               prevDate: latestOther?.date ?? '',
+              nameNorm: latestOther?.rawName,
             };
           }
         }
