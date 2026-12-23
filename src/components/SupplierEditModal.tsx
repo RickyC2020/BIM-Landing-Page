@@ -5,10 +5,13 @@ import { translations, type Language } from '../i18n/translations';
 import {
   deleteSupplierLogoFile,
   deleteSupplierProfile,
+  normalizeSupplierLookupKey,
   saveSupplierProfile,
   uploadSupplierLogo,
+  type InvoiceRecord,
   type SupplierProfileRecord,
 } from '../services/portalService';
+import { formatFriendlyErrorMessage } from '../utils/friendlyErrors';
 import {
   getSupplierColorCode,
   resizeSupplierLogoFile,
@@ -19,6 +22,9 @@ interface SupplierEditModalProps {
   uid: string;
   supplier: Partial<SupplierProfileRecord> | null;
   lang: Language;
+  invoices?: InvoiceRecord[];
+  savedSuppliers?: SupplierProfileRecord[];
+  deletedSuppliers?: string[];
   onClose: () => void;
   onSaved: (saved: SupplierProfileRecord) => void;
   onDeleted?: (deletedId: string, deletedName?: string) => void;
@@ -28,6 +34,9 @@ export function SupplierEditModal({
   uid,
   supplier,
   lang,
+  invoices = [],
+  savedSuppliers = [],
+  deletedSuppliers = [],
   onClose,
   onSaved,
   onDeleted,
@@ -44,10 +53,17 @@ export function SupplierEditModal({
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reconnectPrompt, setReconnectPrompt] = useState<{
+    supplierName: string;
+    matchingInvoiceIds: string[];
+    hasSavedMatch: boolean;
+    hasHiddenMatch: boolean;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const s = translations[lang].portalSuppliers;
   const isNew = !supplier?.id || String(supplier.id).startsWith('sup-auto-');
+  const isCreatingNew = !supplier?.id && !supplier?.name;
 
   useEffect(() => {
     if (!supplier) return;
@@ -74,6 +90,7 @@ export function SupplierEditModal({
     setUploadingLogo(false);
     setError(null);
     setSaving(false);
+    setReconnectPrompt(null);
   }, [supplier]);
 
   useEffect(() => {
@@ -121,9 +138,8 @@ export function SupplierEditModal({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (saving || uploadingLogo || !name.trim()) return;
+  const executeSave = async (mode: 'default' | 'separate' | 'reconnect') => {
+    if (!supplier || saving || uploadingLogo || !name.trim()) return;
     setSaving(true);
     setError(null);
     try {
@@ -144,28 +160,71 @@ export function SupplierEditModal({
           ? String(Math.max(0, parseInt(digits, 10) || 0))
           : '';
       }
-      const saved = await saveSupplierProfile(uid, {
-        id: targetId,
-        name,
-        category,
-        phone,
-        whatsapp,
-        accountCode,
-        creditTerms: normalizedCreditTerms,
-        notes,
-        logoUrl,
-        colorCode: colorCode || getSupplierColorCode(name),
-      });
+      const isSeparate = mode === 'separate';
+      const saved = await saveSupplierProfile(
+        uid,
+        {
+          id: targetId,
+          name,
+          category,
+          phone,
+          whatsapp,
+          accountCode,
+          creditTerms: normalizedCreditTerms,
+          notes,
+          logoUrl,
+          colorCode: colorCode || getSupplierColorCode(name),
+          ...(isSeparate ? { separateAccount: true } : mode === 'reconnect' ? { separateAccount: false } : {}),
+        },
+        mode === 'separate'
+          ? { unhide: false }
+          : mode === 'reconnect'
+            ? {
+                unhide: true,
+                linkInvoiceIds: reconnectPrompt?.matchingInvoiceIds || [],
+              }
+            : undefined,
+      );
       if (previousLogoUrl && previousLogoUrl !== logoUrl.trim()) {
         void deleteSupplierLogoFile(previousLogoUrl);
       }
       onSaved(saved);
       onClose();
-    } catch {
-      setError(s.saveError);
+    } catch (err) {
+      setError(formatFriendlyErrorMessage(err, s.saveError, lang));
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving || uploadingLogo || !name.trim()) return;
+    if (isCreatingNew) {
+      const targetKey = normalizeSupplierLookupKey(name);
+      if (targetKey) {
+        const matchingInvoiceIds = invoices
+          .filter((inv) => normalizeSupplierLookupKey(inv.supplier) === targetKey)
+          .map((inv) => inv.id)
+          .filter(Boolean);
+        const hasSavedMatch = savedSuppliers.some(
+          (sup) => normalizeSupplierLookupKey(sup.name) === targetKey,
+        );
+        const hasHiddenMatch = deletedSuppliers.some(
+          (k) => normalizeSupplierLookupKey(k) === targetKey,
+        );
+        if (matchingInvoiceIds.length > 0 || hasSavedMatch || hasHiddenMatch) {
+          setReconnectPrompt({
+            supplierName: name.trim(),
+            matchingInvoiceIds,
+            hasSavedMatch,
+            hasHiddenMatch,
+          });
+          return;
+        }
+      }
+    }
+    await executeSave('default');
   };
 
   return createPortal(
@@ -201,6 +260,55 @@ export function SupplierEditModal({
             {error && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
                 {error}
+              </div>
+            )}
+
+            {reconnectPrompt && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950">
+                <p className="font-bold text-amber-900">
+                  {lang === 'zh'
+                    ? `检测到与“${reconnectPrompt.supplierName}”匹配的记录`
+                    : `Existing records found for "${reconnectPrompt.supplierName}"`}
+                </p>
+                <p className="mt-1 leading-relaxed text-amber-800">
+                  {lang === 'zh'
+                    ? `发现 ${reconnectPrompt.matchingInvoiceIds.length} 张关联发票${reconnectPrompt.hasHiddenMatch ? '及已隐藏供应商记录' : reconnectPrompt.hasSavedMatch ? '及现有供应商档案' : ''}。请选择关联现有记录并取消隐藏，或作为独立账户保存。`
+                    : `Found ${reconnectPrompt.matchingInvoiceIds.length} matching invoice(s)${reconnectPrompt.hasHiddenMatch ? ' and a hidden supplier record' : reconnectPrompt.hasSavedMatch ? ' and an existing supplier profile' : ''}. Choose whether to reconnect & unhide, or save as a separate account.`}
+                </p>
+                <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={onClose}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                  >
+                    {s.cancelBtn}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      void executeSave('separate');
+                    }}
+                    className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100 cursor-pointer disabled:opacity-50"
+                  >
+                    {lang === 'zh' ? '单独建档' : 'Separate Account'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      void executeSave('reconnect');
+                    }}
+                    className="rounded-lg bg-[#3B6E9C] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#2F5A82] cursor-pointer disabled:opacity-50"
+                  >
+                    {saving
+                      ? s.savingBtn
+                      : lang === 'zh'
+                        ? '关联并保存'
+                        : 'Reconnect & Save'}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -259,7 +367,10 @@ export function SupplierEditModal({
                   type="text"
                   required
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (reconnectPrompt) setReconnectPrompt(null);
+                  }}
                   className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
                 />
               </div>

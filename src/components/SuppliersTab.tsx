@@ -265,10 +265,11 @@ export function SuppliersTab({
 
     savedSuppliers.forEach((sup) => {
       const key = normalizeSupplierKey(sup.name) || sup.id;
-      if (deletedSet.has(key)) return;
+      if (!sup.separateAccount && deletedSet.has(key)) return;
+      const entryKey = sup.separateAccount ? (sup.id || `${key}::separate`) : key;
       const entry: MergedSupplier = {
         id: sup.id,
-        key,
+        key: entryKey,
         name: sup.name,
         category: sup.category,
         phone: sup.phone,
@@ -295,11 +296,11 @@ export function SuppliersTab({
         invoices: [],
         items: [],
       };
-      byKey.set(key, entry);
+      byKey.set(entryKey, entry);
       if (sup.id) {
         byId.set(sup.id, entry);
       }
-      if (Array.isArray(sup.aliases)) {
+      if (!sup.separateAccount && Array.isArray(sup.aliases)) {
         sup.aliases.forEach((rawAlias) => {
           const aliasKey = normalizeSupplierKey(rawAlias);
           if (aliasKey && !byAliasKey.has(aliasKey)) {
@@ -307,7 +308,7 @@ export function SuppliersTab({
           }
         });
       }
-      if (key) {
+      if (!sup.separateAccount && key) {
         savedEntries.push({
           key,
           upperName: sup.name.trim().toUpperCase(),
@@ -1114,6 +1115,7 @@ export function SuppliersTab({
     }
     const savedKey = normalizeSupplierKey(saved.name);
     if (
+      !saved.separateAccount &&
       savedKey &&
       onDeletedSuppliersChange &&
       deletedSuppliers.some((k) => normalizeSupplierKey(k) === savedKey)
@@ -2766,6 +2768,9 @@ export function SuppliersTab({
         uid={uid}
         supplier={editingSupplier}
         lang={lang}
+        invoices={invoices}
+        savedSuppliers={savedSuppliers}
+        deletedSuppliers={deletedSuppliers}
         onClose={() => setEditingSupplier(null)}
         onSaved={handleSavedSupplier}
         onDeleted={handleDeletedSupplier}

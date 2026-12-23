@@ -231,6 +231,7 @@ export interface SupplierProfileRecord {
   notes: string;
   logoUrl?: string;
   colorCode?: string;
+  separateAccount?: boolean;
   aliases?: string[];
   skuAliases?: Record<string, string>;
 }
@@ -3306,6 +3307,7 @@ export function subscribeToStoreStats(
           notes: String(data.notes || ''),
           logoUrl: String(data.logoUrl || data.avatarUrl || ''),
           colorCode: String(data.colorCode || data.logoColor || ''),
+          ...(data.separateAccount ? { separateAccount: true } : {}),
           aliases: Array.isArray(data.aliases)
             ? Array.from(
               new Set(
@@ -3935,6 +3937,10 @@ export function subscribeToStoreStats(
     export async function saveSupplierProfile(
       uid: string,
       supplier: SupplierProfileRecord,
+      options?: {
+        unhide?: boolean;
+        linkInvoiceIds?: string[];
+      },
     ): Promise<SupplierProfileRecord> {
       const id = supplier.id || `sup-${Date.now()}`;
       const clean: SupplierProfileRecord = {
@@ -3948,6 +3954,9 @@ export function subscribeToStoreStats(
         notes: supplier.notes.trim(),
         logoUrl: String(supplier.logoUrl || '').trim(),
         colorCode: String(supplier.colorCode || '').trim(),
+        ...(supplier.separateAccount !== undefined
+          ? { separateAccount: Boolean(supplier.separateAccount) }
+          : {}),
       };
 
       await setDoc(
@@ -3964,11 +3973,14 @@ export function subscribeToStoreStats(
 
       const savedKey = normalizeSupplierLookupKey(clean.name);
       const targetKey = savedKey;
-      if (!targetKey) {
-        console.warn('[portalService] saveSupplierProfile skipped duplicate-doc scan: empty targetKey', {
-          docId: id,
-          name: clean.name,
-        });
+      const shouldUnhide = options?.unhide !== false && !clean.separateAccount;
+      if (!targetKey || clean.separateAccount) {
+        if (!targetKey) {
+          console.warn('[portalService] saveSupplierProfile skipped duplicate-doc scan: empty targetKey', {
+            docId: id,
+            name: clean.name,
+          });
+        }
       } else {
         const RESERVED_SUPPLIER_DOC_IDS = new Set([
           'deleted_suppliers',
@@ -4054,25 +4066,26 @@ export function subscribeToStoreStats(
           // Best-effort duplicate sync
         }
       }
-      if (savedKey) {
-        void setDoc(
-          doc(db, 'users', uid, 'suppliers', 'deleted_suppliers'),
-          {
-            keys: arrayRemove(savedKey),
-            deletedSuppliers: arrayRemove(savedKey),
-            hiddenSuppliers: arrayRemove(savedKey),
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true },
-        ).catch(() => undefined);
-        void setDoc(
-          doc(db, 'userSettings', uid),
-          {
-            deletedSuppliers: arrayRemove(savedKey),
-            hiddenSuppliers: arrayRemove(savedKey),
-          },
-          { merge: true },
-        ).catch(() => undefined);
+      if (savedKey && shouldUnhide) {
+        await Promise.all([
+          setDoc(
+            doc(db, 'users', uid, 'suppliers', 'deleted_suppliers'),
+            {
+              deletedSuppliers: arrayRemove(savedKey),
+              hiddenSuppliers: arrayRemove(savedKey),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          ),
+          setDoc(
+            doc(db, 'userSettings', uid),
+            {
+              deletedSuppliers: arrayRemove(savedKey),
+              hiddenSuppliers: arrayRemove(savedKey),
+            },
+            { merge: true },
+          ),
+        ]);
         try {
           const raw = localStorage.getItem('bim_deleted_suppliers_v1');
           if (raw) {
@@ -4090,6 +4103,48 @@ export function subscribeToStoreStats(
           }
         } catch {
           // Ignore storage errors
+        }
+      }
+
+      const uniqueInvoiceIds = Array.from(
+        new Set(
+          (Array.isArray(options?.linkInvoiceIds) ? options.linkInvoiceIds : [])
+            .map((rid) => (typeof rid === 'string' ? rid.trim() : String(rid || '').trim()))
+            .filter((rid) => Boolean(rid) && rid !== id && !rid.includes('/')),
+        ),
+      );
+      if (uniqueInvoiceIds.length > 0 && !clean.separateAccount) {
+        const CHUNK_SIZE = 400;
+        const totalChunks = Math.ceil(uniqueInvoiceIds.length / CHUNK_SIZE);
+        let linkedCount = 0;
+        for (let i = 0; i < uniqueInvoiceIds.length; i += CHUNK_SIZE) {
+          const chunk = uniqueInvoiceIds.slice(i, i + CHUNK_SIZE);
+          const chunkIndex = Math.floor(i / CHUNK_SIZE) + 1;
+          const batch = writeBatch(db);
+          chunk.forEach((rid) => {
+            batch.set(
+              doc(db, 'receipts', rid),
+              {
+                supplierId: id,
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true },
+            );
+          });
+          try {
+            await batch.commit();
+            linkedCount += chunk.length;
+          } catch (err: unknown) {
+            const fbErr = err as { code?: string; message?: string };
+            const detail = fbErr?.message || String(err || 'unknown error');
+            const wrapped = new Error(
+              `Linked ${linkedCount} of ${uniqueInvoiceIds.length} invoice(s) before batch ${chunkIndex}/${totalChunks} failed: ${detail}`,
+            ) as Error & { code?: string };
+            if (fbErr?.code) {
+              wrapped.code = fbErr.code;
+            }
+            throw wrapped;
+          }
         }
       }
 
@@ -6653,6 +6708,7 @@ export function subscribeToStoreSuppliers(
           notes: String(data.notes || ''),
           logoUrl: String(data.logoUrl || data.avatarUrl || ''),
           colorCode: String(data.colorCode || data.logoColor || ''),
+          ...(data.separateAccount ? { separateAccount: true } : {}),
           aliases: Array.isArray(data.aliases)
             ? Array.from(
               new Set(
