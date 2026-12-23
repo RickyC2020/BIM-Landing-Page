@@ -2188,11 +2188,13 @@ export function subscribeToStoreStats(
 
       localIdsToMark.forEach((id) => markInvoiceDeletedLocally(id));
 
-      console.log('[BIM Delete Invoice]', {
-        invoiceId: cleanId,
-        docPaths: effectiveDocPaths,
-        deletedPaths,
-      });
+      if (import.meta.env.DEV) {
+        console.log('[BIM Delete Invoice]', {
+          invoiceId: cleanId,
+          docPaths: effectiveDocPaths,
+          deletedPaths,
+        });
+      }
 
       const cleanUid = String(
         ownerUid ||

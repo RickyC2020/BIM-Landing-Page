@@ -13,3 +13,4 @@ dist
 firestore-debug.log
 firestore-debug.log
 .vercel
+*.tsbuildinfo
