@@ -219,6 +219,107 @@ export function isPackCaseUomTransition(
   return false;
 }
 
+export interface PackNormalizedComparison {
+  currPrice: number;
+  prevPrice: number;
+  packMultiplier: number | null;
+  wasNormalized: boolean;
+  isAmbiguous: boolean;
+  isUomTransition: boolean;
+}
+
+export function resolvePackNormalizedComparison({
+  unitPrice,
+  prevPrice,
+  description,
+  prevDescription,
+  packSizeHint,
+}: {
+  unitPrice: number;
+  prevPrice: number;
+  description?: string | null;
+  prevDescription?: string | null;
+  packSizeHint?: string | null;
+}): PackNormalizedComparison {
+  const safeCurr = Number.isFinite(unitPrice) && unitPrice > 0 ? unitPrice : 0;
+  const safePrev = Number.isFinite(prevPrice) && prevPrice > 0 ? prevPrice : 0;
+  if (safeCurr <= 0 || safePrev <= 0) {
+    return {
+      currPrice: safeCurr,
+      prevPrice: safePrev,
+      packMultiplier: null,
+      wasNormalized: false,
+      isAmbiguous: false,
+      isUomTransition: false,
+    };
+  }
+
+  const descMultipliers = Array.from(
+    new Set(
+      [
+        ...extractPackMultipliersFromDescription(String(description || '')),
+        ...extractPackMultipliersFromDescription(String(prevDescription || '')),
+        ...extractPackMultipliersFromDescription(String(packSizeHint || '')),
+      ].filter((m) => Number.isInteger(m) && m >= 2),
+    ),
+  );
+
+  // When explicit pack count N is missing or conflicting (e.g. 12x vs 24x), do not
+  // guess via STANDARD_PACK_CASE_MULTIPLIERS for variance math; fall back cleanly
+  // to isPackCaseUomTransition suppression.
+  if (descMultipliers.length !== 1) {
+    return {
+      currPrice: safeCurr,
+      prevPrice: safePrev,
+      packMultiplier: null,
+      wasNormalized: false,
+      isAmbiguous: true,
+      isUomTransition: isPackCaseUomTransition(
+        safeCurr,
+        safePrev,
+        description,
+        prevDescription,
+      ),
+    };
+  }
+
+  const n = descMultipliers[0];
+  const ratio =
+    safeCurr >= safePrev ? safeCurr / safePrev : safePrev / safeCurr;
+  const fitsScaleTransition =
+    Number.isFinite(ratio) && ratio >= n * 0.5 && ratio <= n * 2.0;
+
+  if (!fitsScaleTransition) {
+    return {
+      currPrice: safeCurr,
+      prevPrice: safePrev,
+      packMultiplier: n,
+      wasNormalized: false,
+      isAmbiguous: false,
+      isUomTransition: isPackCaseUomTransition(
+        safeCurr,
+        safePrev,
+        description,
+        prevDescription,
+      ),
+    };
+  }
+
+  const normCurr =
+    safeCurr >= safePrev ? Math.round((safeCurr / n) * 100) / 100 : safeCurr;
+  const normPrev =
+    safePrev > safeCurr ? Math.round((safePrev / n) * 100) / 100 : safePrev;
+
+  return {
+    currPrice: normCurr,
+    prevPrice: normPrev,
+    packMultiplier: n,
+    wasNormalized: true,
+    isAmbiguous: false,
+    isUomTransition: false,
+  };
+}
+
 function parseNum(v: unknown): number {
   return parseSafeNumber(v, 0);
 }
@@ -588,38 +689,73 @@ export function getLineItemCheckDetails({
   }
 
   const histMedian = historyEntry?.median ?? 0;
-  const prevPrice = historyEntry?.prevPrice ?? histMedian;
+  const rawPrevPrice = historyEntry?.prevPrice ?? histMedian;
   const prevDate = historyEntry?.prevDate ?? '';
 
+  const rawQtyMultipliedUnitError =
+    rawPrevPrice > 0 &&
+    unitPrice > 0 &&
+    Math.abs(unitPrice - rawPrevPrice) >= 0.01 &&
+    qty > 1 &&
+    Math.abs(unitPrice - rawPrevPrice * qty) <=
+      Math.max(1.0, rawPrevPrice * qty * 0.08);
+
+  const packCmp = !rawQtyMultipliedUnitError
+    ? resolvePackNormalizedComparison({
+        unitPrice,
+        prevPrice: rawPrevPrice,
+        description: rawName,
+        prevDescription: historyEntry?.nameNorm,
+        packSizeHint: historyEntry?.packSize,
+      })
+    : {
+        currPrice: unitPrice,
+        prevPrice: rawPrevPrice,
+        packMultiplier: null,
+        wasNormalized: false,
+        isAmbiguous: false,
+        isUomTransition: false,
+      };
+
+  const cmpUnitPrice = packCmp.currPrice;
+  const cmpPrevPrice = packCmp.prevPrice;
+  const cmpMedian =
+    packCmp.wasNormalized && packCmp.packMultiplier && histMedian > 0
+      ? rawPrevPrice > unitPrice &&
+        histMedian >= unitPrice * (packCmp.packMultiplier * 0.5)
+        ? Math.round((histMedian / packCmp.packMultiplier) * 100) / 100
+        : unitPrice > rawPrevPrice &&
+            histMedian <= unitPrice / (packCmp.packMultiplier * 0.5)
+          ? histMedian
+          : histMedian
+      : histMedian;
+
   const rawPctChange =
-    prevPrice > 0 && unitPrice > 0
-      ? ((unitPrice - prevPrice) / prevPrice) * 100
+    cmpPrevPrice > 0 && cmpUnitPrice > 0
+      ? ((cmpUnitPrice - cmpPrevPrice) / cmpPrevPrice) * 100
       : 0;
   const hasMaterialPriceDelta =
-    prevPrice > 0 &&
-    unitPrice > 0 &&
-    Math.abs(unitPrice - prevPrice) >= 0.01 &&
+    cmpPrevPrice > 0 &&
+    cmpUnitPrice > 0 &&
+    Math.abs(cmpUnitPrice - cmpPrevPrice) >= 0.01 &&
     Math.round(rawPctChange) !== 0;
 
   const lowPriceAnomaly =
-    hasMaterialPriceDelta && histMedian > 0 && unitPrice < histMedian * 0.6;
+    hasMaterialPriceDelta && cmpMedian > 0 && cmpUnitPrice < cmpMedian * 0.6;
   const highOutlier =
     hasMaterialPriceDelta &&
     qty === 1 &&
-    histMedian > 0 &&
-    unitPrice >= histMedian * 2.5;
+    cmpMedian > 0 &&
+    cmpUnitPrice >= cmpMedian * 2.5;
   const extremeIncrease =
-    hasMaterialPriceDelta && (unitPrice - prevPrice) / prevPrice >= 0.5;
-  const significantDrop =
-    hasMaterialPriceDelta && (prevPrice - unitPrice) / prevPrice >= 0.25;
-  const qtyMultipliedUnitError =
     hasMaterialPriceDelta &&
-    qty > 1 &&
-    Math.abs(unitPrice - prevPrice * qty) <= Math.max(1.0, prevPrice * qty * 0.08);
+    (cmpUnitPrice - cmpPrevPrice) / cmpPrevPrice >= 0.5;
+  const significantDrop =
+    hasMaterialPriceDelta &&
+    (cmpPrevPrice - cmpUnitPrice) / cmpPrevPrice >= 0.25;
+  const qtyMultipliedUnitError = rawQtyMultipliedUnitError;
 
-  const isUomTransition =
-    !qtyMultipliedUnitError &&
-    isPackCaseUomTransition(unitPrice, prevPrice, rawName, historyEntry?.nameNorm);
+  const isUomTransition = !qtyMultipliedUnitError && packCmp.isUomTransition;
 
   const priceVariance =
     !isUomTransition &&
@@ -629,16 +765,18 @@ export function getLineItemCheckDetails({
       significantDrop ||
       qtyMultipliedUnitError);
 
-  if (priceVariance && prevPrice > 0) {
-    const pct = Math.round(((unitPrice - prevPrice) / prevPrice) * 100);
+  if (priceVariance && cmpPrevPrice > 0) {
+    const pct = Math.round(((cmpUnitPrice - cmpPrevPrice) / cmpPrevPrice) * 100);
     const pctStr = pct >= 0 ? `+${pct}%` : `${pct}%`;
+    const packNoteZh = packCmp.wasNormalized ? '，已按包折算' : '';
+    const packNoteEn = packCmp.wasNormalized ? ' (pack-basis)' : '';
     if (lang === 'zh') {
       reasons.push(
-        `单价变动：${curr}${fmtMoney(prevPrice)} → ${curr}${fmtMoney(unitPrice)}（${pctStr}${prevDate ? `，对比 ${prevDate}` : ''}）`,
+        `单价变动：${curr}${fmtMoney(cmpPrevPrice)} → ${curr}${fmtMoney(cmpUnitPrice)}（${pctStr}${prevDate ? `，对比 ${prevDate}` : ''}${packNoteZh}）`,
       );
     } else {
       reasons.push(
-        `Price change: ${curr}${fmtMoney(prevPrice)} → ${curr}${fmtMoney(unitPrice)} (${pctStr}${prevDate ? ` vs. ${prevDate}` : ''})`,
+        `Price change: ${curr}${fmtMoney(cmpPrevPrice)} → ${curr}${fmtMoney(cmpUnitPrice)} (${pctStr}${prevDate ? ` vs. ${prevDate}` : ''})${packNoteEn}`,
       );
     }
   }
@@ -839,21 +977,35 @@ export function getItemPriceHikePercent(
   historyEntry?: ItemPriceHistoryEntry,
 ): number {
   const { qty, unitPrice } = resolveLineValues(item);
-  const prevPrice = Number(historyEntry?.prevPrice) || 0;
+  const rawPrevPrice = Number(historyEntry?.prevPrice) || 0;
   if (
     isNonProductLine(item) ||
     !Number.isFinite(qty) ||
     !Number.isFinite(unitPrice) ||
-    !Number.isFinite(prevPrice) ||
+    !Number.isFinite(rawPrevPrice) ||
     qty <= 0 ||
     unitPrice <= 0 ||
-    prevPrice <= 0 ||
-    unitPrice <= prevPrice ||
-    Math.abs(unitPrice - prevPrice) < 0.01
+    rawPrevPrice <= 0
   ) {
     return 0;
   }
-  const rawPct = ((unitPrice - prevPrice) / prevPrice) * 100;
+  const packCmp = resolvePackNormalizedComparison({
+    unitPrice,
+    prevPrice: rawPrevPrice,
+    description: getRawItemName(item),
+    prevDescription: historyEntry?.nameNorm,
+    packSizeHint: historyEntry?.packSize,
+  });
+  if (packCmp.isUomTransition) return 0;
+  const cmpCurr = packCmp.currPrice;
+  const cmpPrev = packCmp.prevPrice;
+  if (
+    cmpCurr <= cmpPrev ||
+    Math.abs(cmpCurr - cmpPrev) < 0.01
+  ) {
+    return 0;
+  }
+  const rawPct = ((cmpCurr - cmpPrev) / cmpPrev) * 100;
   const rounded = Math.round(rawPct);
   if (
     rounded === 0 ||
@@ -1261,6 +1413,9 @@ export function buildAllInvoicesPriceAlertMap(
               prevPrice: latestOther?.price ?? median,
               prevDate: latestOther?.date ?? '',
               nameNorm: latestOther?.rawName,
+              packSize: latestOther?.rawName
+                ? extractPackSizeToken(latestOther.rawName)
+                : undefined,
             };
           }
         }
@@ -1285,8 +1440,17 @@ export function buildAllInvoicesPriceAlertMap(
         }
         if (!isItemAlertDismissed(inv, item, 'priceHike')) {
           const hikePct = getItemPriceHikePercent(item, historyEntry);
-          const { unitPrice: currPrice } = resolveLineValues(item);
-          const prevPrice = Number(historyEntry?.prevPrice) || 0;
+          const { unitPrice: rawCurrPrice } = resolveLineValues(item);
+          const rawPrevPrice = Number(historyEntry?.prevPrice) || 0;
+          const packCmp = resolvePackNormalizedComparison({
+            unitPrice: rawCurrPrice,
+            prevPrice: rawPrevPrice,
+            description: currName,
+            prevDescription: historyEntry?.nameNorm,
+            packSizeHint: historyEntry?.packSize,
+          });
+          const currPrice = packCmp.currPrice;
+          const prevPrice = packCmp.prevPrice;
           const prevDate = String(historyEntry?.prevDate || '').trim();
           const outlierCheck =
             hikePct > 0 && matchedPriorHist.length > 0
@@ -1648,33 +1812,46 @@ export function evaluatePreSavePriceChecks({
       );
     }
 
+    const packCmp = !lineTotalAsUnitPrice
+      ? resolvePackNormalizedComparison({
+          unitPrice,
+          prevPrice,
+          description: rawName,
+          prevDescription: historyEntry?.nameNorm,
+          packSizeHint: historyEntry?.packSize,
+        })
+      : {
+          currPrice: unitPrice,
+          prevPrice,
+          packMultiplier: null,
+          wasNormalized: false,
+          isAmbiguous: false,
+          isUomTransition: false,
+        };
+    const cmpUnitPrice = packCmp.currPrice;
+    const cmpPrevPrice = packCmp.prevPrice;
     const rawSpikePct =
-      prevPrice > 0 && unitPrice > 0
-        ? ((unitPrice - prevPrice) / prevPrice) * 100
+      cmpPrevPrice > 0 && cmpUnitPrice > 0
+        ? ((cmpUnitPrice - cmpPrevPrice) / cmpPrevPrice) * 100
         : 0;
-    const isUomTransition =
-      !lineTotalAsUnitPrice &&
-      isPackCaseUomTransition(
-        unitPrice,
-        prevPrice,
-        rawName,
-        historyEntry?.nameNorm,
-      );
+    const isUomTransition = !lineTotalAsUnitPrice && packCmp.isUomTransition;
     const priceSpike =
       !isUomTransition &&
-      prevPrice > 0 &&
-      unitPrice > 0 &&
-      Math.abs(unitPrice - prevPrice) >= 0.01 &&
-      ((unitPrice - prevPrice) / prevPrice >=
+      cmpPrevPrice > 0 &&
+      cmpUnitPrice > 0 &&
+      Math.abs(cmpUnitPrice - cmpPrevPrice) >= 0.01 &&
+      ((cmpUnitPrice - cmpPrevPrice) / cmpPrevPrice >=
         LEDGER_RULES.PRE_SAVE_PRICE_SPIKE_MIN_PCT ||
-        unitPrice >= prevPrice * 2);
+        cmpUnitPrice >= cmpPrevPrice * 2);
 
     if (priceSpike) {
       const pct = Math.round(rawSpikePct);
+      const packNoteZh = packCmp.wasNormalized ? '（按包折算）' : '';
+      const packNoteEn = packCmp.wasNormalized ? ' (pack-basis)' : '';
       reasons.push(
         lang === 'zh'
-          ? `单价大幅上涨 +${pct}%：上次 ${curr}${fmtMoney(prevPrice)} → 本次 ${curr}${fmtMoney(unitPrice)}`
-          : `Supplier price spike (+${pct}%): prev ${curr}${fmtMoney(prevPrice)} → ${curr}${fmtMoney(unitPrice)}`,
+          ? `单价大幅上涨 +${pct}%${packNoteZh}：上次 ${curr}${fmtMoney(cmpPrevPrice)} → 本次 ${curr}${fmtMoney(cmpUnitPrice)}`
+          : `Supplier price spike (+${pct}%)${packNoteEn}: prev ${curr}${fmtMoney(cmpPrevPrice)} → ${curr}${fmtMoney(cmpUnitPrice)}`,
       );
     }
 

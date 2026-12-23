@@ -79,9 +79,11 @@ export {
   normalizeSupplierItemKey,
   resolveItemHistoryMatch,
   resolveLineValues,
+  resolvePackNormalizedComparison,
   resolveSupplierLinePricing,
   tokenizeProductName,
 } from './priceCheck';
+export type { PackNormalizedComparison } from './priceCheck';
 export {
   findMatchingSavedSupplier,
   getSavedSupplierAccountNumber,
