@@ -6726,9 +6726,12 @@ export function subscribeToStoreSuppliers(
           _hasExplicitAcct: hasExplicitAcct,
         };
 
-        const existing = byNameKey.get(key);
+        const dedupeKey = mapped.separateAccount
+          ? (mapped.id || `${key}::separate`)
+          : key;
+        const existing = byNameKey.get(dedupeKey);
         if (!existing) {
-          byNameKey.set(key, mapped);
+          byNameKey.set(dedupeKey, mapped);
         } else {
           const preferNew =
             mapped._updatedMs > existing._updatedMs ||
@@ -6738,7 +6741,7 @@ export function subscribeToStoreSuppliers(
           const mergedAcct = primary._hasExplicitAcct
             ? primary.accountCode
             : primary.accountCode || secondary.accountCode || '';
-          byNameKey.set(key, {
+          byNameKey.set(dedupeKey, {
             ...secondary,
             ...primary,
             creditTerms: primary.creditTerms || secondary.creditTerms || '',
