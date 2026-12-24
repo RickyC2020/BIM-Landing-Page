@@ -188,8 +188,9 @@ export function InvoiceEditModal({
     const normInvNo = normalizeInvoiceNumberDisplay(invoice.invoiceNumber);
     setInvoiceNumber(normInvNo === '—' ? '' : normInvNo);
     setDate(invoice.date === '—' ? new Date().toISOString().slice(0, 10) : invoice.date);
-    setStatus(invoice.status);
     const rawT = String(invoice.creditTerms || '').trim().toUpperCase();
+    const isInitialImmediate = Boolean(rawT && isImmediatePaymentTerms(rawT));
+    setStatus(isInitialImmediate ? 'paid' : invoice.status);
     const presetDays = ['7', '14', '21', '30', '45', '60'];
     if (
       !rawT ||
@@ -751,8 +752,11 @@ export function InvoiceEditModal({
       });
       setDuplicateMatch(null);
       onClose();
-    } catch {
-      setError(l.saveError);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[InvoiceEditModal] Save to Cloud failed:', { code, message: msg });
+      setError(msg ? `${l.saveError} (${code ? `${code}: ` : ''}${msg})` : l.saveError);
     } finally {
       setSaving(false);
     }

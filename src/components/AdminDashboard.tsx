@@ -36,6 +36,7 @@ import { LedgerRow } from './LedgerRow';
 import {
   DEFAULT_REMINDER_SETTINGS,
   countActiveAdvancedLedgerFilters,
+  isImmediatePaymentTerms,
   isSettledOrNonPayable,
   matchesLedgerSearch,
   normalizeReminderSettings,
@@ -2923,7 +2924,9 @@ export function AdminDashboard({
 
   const openStatusModal = useCallback((inv: InvoiceRecord) => {
     setStatusModalInvoice(inv);
-    setStatusModalTarget(inv.status);
+    setStatusModalTarget(
+      isImmediatePaymentTerms(inv.creditTerms) ? 'paid' : inv.status,
+    );
     setStatusModalRef(normalizePaymentRef(inv.paymentConfirmationNumber) || '');
     setStatusModalError(null);
   }, []);
@@ -2932,7 +2935,17 @@ export function AdminDashboard({
     e.preventDefault();
     if (!statusModalInvoice || savingStatusModal) return;
     const target = statusModalInvoice;
-    const nextPaid = statusModalTarget === 'paid';
+    const isTargetImmediate = isImmediatePaymentTerms(target.creditTerms);
+    if (isTargetImmediate && statusModalTarget !== 'paid') {
+      const termLabel = String(target.creditTerms || 'COD').trim().toUpperCase();
+      setStatusModalError(
+        lang === 'zh'
+          ? `请先在“编辑发票”中将付款账期从 ${termLabel} 修改为其他账期，再标记为待付或逾期。`
+          : `Change Credit Terms from ${termLabel} to mark Due or Overdue.`,
+      );
+      return;
+    }
+    const nextPaid = isTargetImmediate || statusModalTarget === 'paid';
     const trimmedRef = normalizePaymentRef(statusModalRef) || '';
     if (nextPaid && !trimmedRef) {
       setStatusModalError(
@@ -2961,7 +2974,7 @@ export function AdminDashboard({
               item.id === target.id
                 ? {
                   ...item,
-                  status: statusModalTarget,
+                  status: isTargetImmediate ? 'paid' : statusModalTarget,
                   paymentConfirmationNumber: nextPaid ? trimmedRef : undefined,
                 }
                 : item,
@@ -2970,8 +2983,17 @@ export function AdminDashboard({
           : prev,
       );
       setStatusModalInvoice(null);
-    } catch {
-      setStatusModalError(l.statusUpdateError);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[AdminDashboard] Update Payment Status failed:', {
+        invoiceId: target.id,
+        code,
+        message: msg,
+      });
+      setStatusModalError(
+        msg ? `${l.statusUpdateError} (${code ? `${code}: ` : ''}${msg})` : l.statusUpdateError,
+      );
     } finally {
       setSavingStatusModal(false);
     }
@@ -5866,28 +5888,54 @@ export function AdminDashboard({
                 <label className="block text-xs font-bold text-[#0F172A]">
                   {lang === 'zh' ? '状态' : 'Status'}
                 </label>
-                <div className="mt-1.5 grid grid-cols-3 gap-2">
-                  {(['paid', 'due', 'overdue'] as const).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => {
-                        setStatusModalTarget(opt);
-                        if (statusModalError) setStatusModalError(null);
-                      }}
-                      className={`rounded-xl border px-3 py-2 text-xs font-bold capitalize transition cursor-pointer ${statusModalTarget === opt
-                        ? opt === 'paid'
-                          ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                          : opt === 'due'
-                            ? 'border-amber-500 bg-amber-50 text-amber-700'
-                            : 'border-rose-500 bg-rose-50 text-rose-700'
-                        : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A]'
-                        }`}
-                    >
-                      {c.statusLabels[opt]}
-                    </button>
-                  ))}
-                </div>
+                {(() => {
+                  const isImmediateTermsModal = isImmediatePaymentTerms(
+                    statusModalInvoice.creditTerms,
+                  );
+                  const termLabel =
+                    String(statusModalInvoice.creditTerms || 'COD').trim().toUpperCase() || 'COD';
+                  return (
+                    <>
+                      <div className="mt-1.5 grid grid-cols-3 gap-2">
+                        {(['paid', 'due', 'overdue'] as const).map((opt) => {
+                          const isDisabled = isImmediateTermsModal && opt !== 'paid';
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              disabled={isDisabled}
+                              onClick={() => {
+                                if (isDisabled) return;
+                                setStatusModalTarget(opt);
+                                if (statusModalError) setStatusModalError(null);
+                              }}
+                              className={`rounded-xl border px-3 py-2 text-xs font-bold capitalize transition ${
+                                isDisabled
+                                  ? 'border-[#E2E8F0] bg-[#F1F5F9] text-[#94A3B8] cursor-not-allowed opacity-60'
+                                  : statusModalTarget === opt
+                                    ? opt === 'paid'
+                                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700 cursor-pointer'
+                                      : opt === 'due'
+                                        ? 'border-amber-500 bg-amber-50 text-amber-700 cursor-pointer'
+                                        : 'border-rose-500 bg-rose-50 text-rose-700 cursor-pointer'
+                                    : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A] cursor-pointer'
+                              }`}
+                            >
+                              {c.statusLabels[opt]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {isImmediateTermsModal && (
+                        <p className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-medium text-sky-800">
+                          {lang === 'zh'
+                            ? `请先在“编辑发票”中将付款账期从 ${termLabel} 修改为其他账期，再标记为待付或逾期。`
+                            : `Change Credit Terms from ${termLabel} to mark Due or Overdue.`}
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               {statusModalTarget === 'paid' ? (
