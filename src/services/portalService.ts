@@ -7188,7 +7188,15 @@ export async function updateInvoiceRecord(
   );
 
   const receiptRef = doc(db, 'receipts', invoiceId);
-  const existingSnap = await getDoc(receiptRef).catch(() => null);
+  const existingSnap = await getDoc(receiptRef).catch((err: unknown) => {
+    const fbErr = err as { code?: string; message?: string };
+    console.error('[portalService] Failed to prefetch existing receipt before update:', {
+      code: fbErr?.code || '',
+      message: fbErr?.message || String(err),
+      invoiceId,
+    });
+    return null;
+  });
   const prevRaw = existingSnap?.exists()
     ? (existingSnap.data() as Record<string, unknown>)
     : null;

@@ -15,11 +15,25 @@ import {
   formatDisplayDate,
   normalizeInvoiceNumberDisplay,
   normalizePaymentRef,
+  normalizeSupplierLookupKey,
   resolveEffectiveDueDateMs,
   resolveInvoiceScannedByDisplay,
   type InvoiceRecord,
   type SupplierProfileRecord,
 } from './portalService';
+
+function hasImmediatePaymentTerms(
+  inv: Pick<InvoiceRecord, 'creditTerms' | 'supplier' | 'supplierId'>,
+  supplierTermsMap?: Map<string, string>,
+): boolean {
+  const supKey = normalizeSupplierLookupKey(inv.supplier);
+  const supTerms =
+    (inv.supplierId ? supplierTermsMap?.get(String(inv.supplierId).trim()) : '') ||
+    (supKey ? supplierTermsMap?.get(supKey) : '') ||
+    '';
+  const effectiveTerms = String(inv.creditTerms || supTerms || '').trim();
+  return Boolean(effectiveTerms && coreIsImmediatePaymentTerms(effectiveTerms));
+}
 
 function resolveCreditDays(terms?: string): number | null {
   if (!terms) return null;
@@ -41,7 +55,7 @@ export function exportInvoicesCsv(invoices: InvoiceRecord[], storeName: string) 
     escapeCsvCell(inv.supplier),
     escapeCsvCell(inv.invoiceNumber),
     escapeCsvCell(inv.dueDate),
-    escapeCsvCell(inv.status.toUpperCase()),
+    escapeCsvCell(hasImmediatePaymentTerms(inv) ? 'PAID' : inv.status.toUpperCase()),
     formatCsvNumericCell(inv.taxAmount),
     formatCsvNumericCell(inv.total),
     escapeCsvCell(inv.currency),
@@ -129,7 +143,7 @@ export function exportQuickBooksCsv(
       formatCsvNumericCell(inv.subtotal),
       formatCsvNumericCell(inv.taxAmount),
       formatCsvNumericCell(inv.total),
-      csvCell(inv.status.toUpperCase()),
+      csvCell(hasImmediatePaymentTerms(inv) ? 'PAID' : inv.status.toUpperCase()),
       csvCell(memoParts.join(' · ')),
     ];
   });
@@ -193,7 +207,10 @@ export function downloadPdfStatement(
     const amt = convertAmt(Number(inv.total) || 0, inv.currency);
     const taxAmt = convertAmt(Number(inv.taxAmount) || 0, inv.currency);
 
-    const isSettled = inv.status === 'paid' || isSettledOrNonPayable(inv);
+    const isSettled =
+      inv.status === 'paid' ||
+      hasImmediatePaymentTerms(inv, options?.supplierTermsMap) ||
+      isSettledOrNonPayable(inv);
     const canonicalStatus = isSettled
       ? 'paid'
       : resolveInvoicePaymentStatus(inv, {

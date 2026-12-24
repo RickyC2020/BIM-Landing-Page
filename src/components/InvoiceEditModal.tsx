@@ -725,7 +725,14 @@ export function InvoiceEditModal({
           originalSupplier: invoice.supplier,
           correctedSupplier: cleanSupplier,
           itemPairs,
-        }).catch(() => {});
+        }).catch((err: unknown) => {
+          const fbErr = err as { code?: string; message?: string };
+          console.error('[InvoiceEditModal] Failed to record extraction corrections:', {
+            code: fbErr?.code || '',
+            message: fbErr?.message || String(err),
+            ownerUid,
+          });
+        });
       }
 
       onSaved({

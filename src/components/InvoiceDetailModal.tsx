@@ -17,6 +17,7 @@ import {
 import {
   normalizeInvoiceNumberDisplay,
   normalizePaymentRef,
+  normalizeSupplierLookupKey,
   updateInvoiceImageRotation,
   type InvoiceRecord,
 } from '../services/portalService';
@@ -30,6 +31,7 @@ import { CheckPriceBadge } from './CheckPriceBadge';
 import { buildStandaloneScanViewerUrl } from './StandaloneImageViewer';
 import {
   formatExtractionValidationReasonMessage,
+  isImmediatePaymentTerms,
   isSettledOrNonPayable,
   resolveEffectiveDueDateMs,
   resolveInvoicePaymentStatus,
@@ -735,8 +737,20 @@ export function InvoiceDetailModal({
                   <dt className="text-[#64748B]">{c.status}</dt>
                   <dd className="mt-0.5">
                     {(() => {
+                      const supKey = normalizeSupplierLookupKey(invoice.supplier);
+                      const supTerms =
+                        (invoice.supplierId
+                          ? supplierTermsMap?.get(String(invoice.supplierId).trim())
+                          : '') ||
+                        (supKey ? supplierTermsMap?.get(supKey) : '') ||
+                        '';
+                      const effectiveTerms = String(
+                        invoice.creditTerms || supTerms || '',
+                      ).trim();
                       const isNonPayableOrPaid =
-                        invoice.status === 'paid' || isSettledOrNonPayable(invoice);
+                        invoice.status === 'paid' ||
+                        isImmediatePaymentTerms(effectiveTerms) ||
+                        isSettledOrNonPayable(invoice);
                       const resolvedPaymentStatus = isNonPayableOrPaid
                         ? 'paid'
                         : resolveInvoicePaymentStatus(invoice, {
