@@ -6,10 +6,12 @@ import {
   formatDisplayDate,
   normalizeInvoiceNumberDisplay,
   normalizePaymentRef,
+  normalizeSupplierLookupKey,
   type InvoiceRecord,
 } from '../services/portalService';
 import type { InvoicePriceAlertSummary } from '../utils/priceCheck';
 import {
+  isImmediatePaymentTerms,
   isSettledOrNonPayable,
   resolveEffectiveDueDateMs,
   resolveInvoicePaymentStatus,
@@ -88,8 +90,16 @@ export const LedgerRow = memo(function LedgerRow({
   onRemoveDuplicate,
   onToggleSelect,
 }: LedgerRowProps) {
+  const supKey = normalizeSupplierLookupKey(inv.supplier);
+  const supTerms =
+    (inv.supplierId ? supplierTermsMap?.get(String(inv.supplierId).trim()) : '') ||
+    (supKey ? supplierTermsMap?.get(supKey) : '') ||
+    '';
+  const effectiveTerms = String(inv.creditTerms || supTerms || '').trim();
   const isNonPayableOrPaid =
-    inv.status === 'paid' || isSettledOrNonPayable(inv);
+    inv.status === 'paid' ||
+    isImmediatePaymentTerms(effectiveTerms) ||
+    isSettledOrNonPayable(inv);
   const resolvedPaymentStatus = isNonPayableOrPaid
     ? 'paid'
     : resolveInvoicePaymentStatus(inv, {

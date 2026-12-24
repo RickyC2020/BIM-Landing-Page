@@ -84,6 +84,7 @@ import {
   normalizePaymentRef,
   normalizePlanTier,
   normalizeStaffCodesForTier,
+  normalizeSupplierLookupKey,
   recalculateStoreStats,
   resolveEffectiveInvoiceStatus,
   resolveInvoiceScannedByDisplay,
@@ -1769,6 +1770,21 @@ export function AdminDashboard({
     [data?.suppliers],
   );
 
+  const resolveEffectiveTermsForInvoice = useCallback(
+    (
+      inv: Pick<InvoiceRecord, 'creditTerms' | 'supplier' | 'supplierId'>,
+      termsMap?: Map<string, string>,
+    ): string => {
+      const supKey = normalizeSupplierLookupKey(inv.supplier);
+      const supTerms =
+        (inv.supplierId ? termsMap?.get(String(inv.supplierId).trim()) : '') ||
+        (supKey ? termsMap?.get(supKey) : '') ||
+        '';
+      return String(inv.creditTerms || supTerms || '').trim();
+    },
+    [],
+  );
+
   const resolvedInvoices = useMemo(() => {
     const now = new Date();
     const todayStartMs = new Date(
@@ -1781,9 +1797,13 @@ export function AdminDashboard({
       .map((inv) => ({
         ...inv,
         scannedByActor: resolveInvoiceScannedByDisplay(inv, staffCodeLabels),
-        status: resolveEffectiveInvoiceStatus(inv, supplierTermsByKey, todayStartMs),
+        status: isImmediatePaymentTerms(
+          resolveEffectiveTermsForInvoice(inv, supplierTermsByKey),
+        )
+          ? 'paid'
+          : resolveEffectiveInvoiceStatus(inv, supplierTermsByKey, todayStartMs),
       }));
-  }, [data?.invoices, supplierTermsByKey, staffCodeLabels]);
+  }, [data?.invoices, supplierTermsByKey, staffCodeLabels, resolveEffectiveTermsForInvoice]);
 
   const duplicateInvoiceIds = useMemo(
     () => getDuplicateInvoiceIds(resolvedInvoices),
@@ -2188,7 +2208,11 @@ export function AdminDashboard({
       byId.set(inv.id, {
         ...inv,
         scannedByActor: resolveInvoiceScannedByDisplay(inv, staffCodeLabels),
-        status: resolveEffectiveInvoiceStatus(inv, supplierTermsByKey, todayStartMs),
+        status: isImmediatePaymentTerms(
+          resolveEffectiveTermsForInvoice(inv, supplierTermsByKey),
+        )
+          ? 'paid'
+          : resolveEffectiveInvoiceStatus(inv, supplierTermsByKey, todayStartMs),
       });
     }
     for (const inv of resolvedInvoices) {
@@ -2260,14 +2284,18 @@ export function AdminDashboard({
     ).filter((inv) => !isInvoiceDeleted(inv.id));
 
     const filtered = sourceList.filter((inv) => {
-      const normalizedStatus = getNormalizedInvoiceStatus(inv);
+      const isImmediate = isImmediatePaymentTerms(
+        resolveEffectiveTermsForInvoice(inv, supplierTermsByKey),
+      );
+      const normalizedStatus = isImmediate ? 'paid' : getNormalizedInvoiceStatus(inv);
       const alertSummary = priceAlertsByInvoiceId.get(inv.id);
-      const paymentStatus = isSettledOrNonPayable(inv)
-        ? 'paid'
-        : resolveInvoicePaymentStatus(inv, {
-          supplierTermsMap: supplierTermsByKey,
-          dueSoonDays: 7,
-        });
+      const paymentStatus =
+        isImmediate || isSettledOrNonPayable(inv)
+          ? 'paid'
+          : resolveInvoicePaymentStatus(inv, {
+              supplierTermsMap: supplierTermsByKey,
+              dueSoonDays: 7,
+            });
       const hasPriceCheck = (alertSummary?.priceCheckCount ?? 0) > 0;
       const needsReview = inv.extractionValidation?.needsReview === true;
       const matchesStatus =
@@ -2763,7 +2791,14 @@ export function AdminDashboard({
     };
 
     for (const inv of allInvoices) {
-      if (isSettledOrNonPayable(inv)) continue;
+      if (
+        isImmediatePaymentTerms(
+          resolveEffectiveTermsForInvoice(inv, supplierTermsByKey),
+        ) ||
+        isSettledOrNonPayable(inv)
+      ) {
+        continue;
+      }
       const paymentStatus = resolveInvoicePaymentStatus(inv, {
         supplierTermsMap: supplierTermsByKey,
         todayStartMs,
@@ -2925,19 +2960,24 @@ export function AdminDashboard({
   const openStatusModal = useCallback((inv: InvoiceRecord) => {
     setStatusModalInvoice(inv);
     setStatusModalTarget(
-      isImmediatePaymentTerms(inv.creditTerms) ? 'paid' : inv.status,
+      isImmediatePaymentTerms(
+        resolveEffectiveTermsForInvoice(inv, supplierTermsByKey),
+      )
+        ? 'paid'
+        : inv.status,
     );
     setStatusModalRef(normalizePaymentRef(inv.paymentConfirmationNumber) || '');
     setStatusModalError(null);
-  }, []);
+  }, [resolveEffectiveTermsForInvoice, supplierTermsByKey]);
 
   const handleStatusModalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!statusModalInvoice || savingStatusModal) return;
     const target = statusModalInvoice;
-    const isTargetImmediate = isImmediatePaymentTerms(target.creditTerms);
+    const effectiveTerms = resolveEffectiveTermsForInvoice(target, supplierTermsByKey);
+    const isTargetImmediate = isImmediatePaymentTerms(effectiveTerms);
     if (isTargetImmediate && statusModalTarget !== 'paid') {
-      const termLabel = String(target.creditTerms || 'COD').trim().toUpperCase();
+      const termLabel = String(effectiveTerms || 'COD').trim().toUpperCase();
       setStatusModalError(
         lang === 'zh'
           ? `请先在“编辑发票”中将付款账期从 ${termLabel} 修改为其他账期，再标记为待付或逾期。`
@@ -5889,11 +5929,15 @@ export function AdminDashboard({
                   {lang === 'zh' ? '状态' : 'Status'}
                 </label>
                 {(() => {
+                  const modalEffectiveTerms = resolveEffectiveTermsForInvoice(
+                    statusModalInvoice,
+                    supplierTermsByKey,
+                  );
                   const isImmediateTermsModal = isImmediatePaymentTerms(
-                    statusModalInvoice.creditTerms,
+                    modalEffectiveTerms,
                   );
                   const termLabel =
-                    String(statusModalInvoice.creditTerms || 'COD').trim().toUpperCase() || 'COD';
+                    String(modalEffectiveTerms || 'COD').trim().toUpperCase() || 'COD';
                   return (
                     <>
                       <div className="mt-1.5 grid grid-cols-3 gap-2">
