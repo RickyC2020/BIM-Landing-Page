@@ -645,13 +645,15 @@ export function InvoiceEditModal({
           invoiceNumber: cleanInvoiceNo,
           date: cleanDate,
           dueDate:
-            invoice.dueDate && invoice.dueDate !== '—'
-              ? invoice.dueDate
-              : isImmediatePaymentTerms(invoice.creditTerms)
-                ? ''
-                : cleanDate,
-          status,
-          paymentConfirmationNumber: status === 'paid' ? trimmedConfirmation : null,
+            isImmediateTerms
+              ? ''
+              : computedDueDate ??
+                (invoice.dueDate && invoice.dueDate !== '—'
+                  ? invoice.dueDate
+                  : cleanDate),
+          status: effectiveStatus,
+          paymentConfirmationNumber:
+            effectiveStatus === 'paid' ? trimmedConfirmation : null,
           items: cleanItems,
           subtotal: computedSubtotal,
           taxAmount: parsedTax,
@@ -675,7 +677,7 @@ export function InvoiceEditModal({
             invoice.imageUrl || invoice.imageUrls?.length || invoice.storagePath,
           ),
           duplicatedFromInvoiceId: invoice.id,
-          creditTerms: invoice.creditTerms,
+          creditTerms: effectiveCreditTerms || invoice.creditTerms,
           scannedByActor: invoice.scannedByActor || 'Admin',
           isDuplicate: allowDuplicate,
         });
@@ -969,120 +971,144 @@ export function InvoiceEditModal({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#475569]">
-                  {l.editStatusLabel}
-                </label>
-                <select
-                  value={status}
-                  onChange={(e) => {
-                    setStatus(e.target.value as 'paid' | 'due' | 'overdue');
-                    if (error) setError(null);
-                  }}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
-                >
-                  <option value="paid">{cStatus.paid}</option>
-                  <option value="due">{cStatus.due}</option>
-                  <option value="overdue">{cStatus.overdue}</option>
-                </select>
-              </div>
+              {(() => {
+                const currentEffectiveTerms =
+                  creditTerms === 'Custom'
+                    ? customCreditDays.trim()
+                      ? customCreditDays.trim() === '0'
+                        ? 'COD'
+                        : `${customCreditDays.trim()} Days`
+                      : ''
+                    : creditTerms;
+                const isImmediateTermsSelected = Boolean(
+                  currentEffectiveTerms &&
+                    isImmediatePaymentTerms(currentEffectiveTerms),
+                );
+                return (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#475569]">
+                        {l.editStatusLabel}
+                      </label>
+                      <select
+                        value={isImmediateTermsSelected ? 'paid' : status}
+                        disabled={isImmediateTermsSelected}
+                        onChange={(e) => {
+                          setStatus(e.target.value as 'paid' | 'due' | 'overdue');
+                          if (error) setError(null);
+                        }}
+                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-[#64748B]"
+                      >
+                        <option value="paid">{cStatus.paid}</option>
+                        <option value="due">{cStatus.due}</option>
+                        <option value="overdue">{cStatus.overdue}</option>
+                      </select>
+                      {isImmediateTermsSelected && (
+                        <p className="mt-1 text-[11px] font-medium text-[#64748B]">
+                          {lang === 'zh'
+                            ? `将付款账期从 ${currentEffectiveTerms} 更改为其他账期后，才能标记为未付或逾期。`
+                            : `Change Credit Terms from ${currentEffectiveTerms} to mark Due or Overdue.`}
+                        </p>
+                      )}
+                    </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#475569]">
-                  {lang === 'zh' ? '付款账期' : 'Credit Terms'}
-                </label>
-                <select
-                  value={creditTerms}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setCreditTerms(nextVal);
-                    if (nextVal !== 'Custom') setCustomCreditDays('');
-                    if (isImmediatePaymentTerms(nextVal)) {
-                      setStatus('paid');
-                    }
-                  }}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
-                >
-                  <option value="">{lang === 'zh' ? '选择账期' : 'Select Credit Terms'}</option>
-                  <option value="COD">COD</option>
-                  <option value="CBD">CBD</option>
-                  <option value="7 Days">{lang === 'zh' ? '7天' : '7 Days'}</option>
-                  <option value="14 Days">{lang === 'zh' ? '14天' : '14 Days'}</option>
-                  <option value="21 Days">{lang === 'zh' ? '21天' : '21 Days'}</option>
-                  <option value="30 Days">{lang === 'zh' ? '30天' : '30 Days'}</option>
-                  <option value="45 Days">{lang === 'zh' ? '45天' : '45 Days'}</option>
-                  <option value="60 Days">{lang === 'zh' ? '60天' : '60 Days'}</option>
-                  <option value="Custom">{lang === 'zh' ? '自定义天数' : 'Custom'}</option>
-                </select>
-                {creditTerms === 'Custom' && (
-                  <input
-                    type="number"
-                    min="0"
-                    max="3650"
-                    value={customCreditDays}
-                    onChange={(e) => setCustomCreditDays(e.target.value.replace(/[^0-9]/g, ''))}
-                    placeholder={lang === 'zh' ? '输入天数 (例如 90)' : 'Days (e.g. 90)'}
-                    className="mt-2 h-9 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
-                  />
-                )}
-              </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#475569]">
+                        {lang === 'zh' ? '付款账期' : 'Credit Terms'}
+                      </label>
+                      <select
+                        value={creditTerms}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setCreditTerms(nextVal);
+                          if (nextVal !== 'Custom') setCustomCreditDays('');
+                          if (isImmediatePaymentTerms(nextVal)) {
+                            setStatus('paid');
+                          }
+                        }}
+                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                      >
+                        <option value="">{lang === 'zh' ? '选择账期' : 'Select Credit Terms'}</option>
+                        <option value="COD">COD</option>
+                        <option value="CBD">CBD</option>
+                        <option value="7 Days">{lang === 'zh' ? '7天' : '7 Days'}</option>
+                        <option value="14 Days">{lang === 'zh' ? '14天' : '14 Days'}</option>
+                        <option value="21 Days">{lang === 'zh' ? '21天' : '21 Days'}</option>
+                        <option value="30 Days">{lang === 'zh' ? '30天' : '30 Days'}</option>
+                        <option value="45 Days">{lang === 'zh' ? '45天' : '45 Days'}</option>
+                        <option value="60 Days">{lang === 'zh' ? '60天' : '60 Days'}</option>
+                        <option value="Custom">{lang === 'zh' ? '自定义天数' : 'Custom'}</option>
+                      </select>
+                      {creditTerms === 'Custom' && (
+                        <input
+                          type="number"
+                          min="0"
+                          max="3650"
+                          value={customCreditDays}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/[^0-9]/g, '');
+                            setCustomCreditDays(cleaned);
+                            if (cleaned === '0') {
+                              setStatus('paid');
+                            }
+                          }}
+                          placeholder={lang === 'zh' ? '输入天数 (例如 90)' : 'Days (e.g. 90)'}
+                          className="mt-2 h-9 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                        />
+                      )}
+                    </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#475569]">
-                  {lang === 'zh' ? '到期日 (自动计算)' : 'Due Date (Auto-calculated)'}
-                </label>
-                <input
-                  type="text"
-                  readOnly
-                  value={(() => {
-                    const eff =
-                      creditTerms === 'Custom'
-                        ? customCreditDays.trim()
-                          ? customCreditDays.trim() === '0'
-                            ? 'COD'
-                            : `${customCreditDays.trim()} Days`
-                          : ''
-                        : creditTerms;
-                    if (!eff) return '—';
-                    if (isImmediatePaymentTerms(eff)) {
-                      return lang === 'zh'
-                        ? `无到期日 (${eff} · 已标记付款)`
-                        : `No due date (${eff} · Marked Paid)`;
-                    }
-                    const days = resolveCreditDays(eff);
-                    const baseMs = Date.parse(date);
-                    if (!days || !Number.isFinite(baseMs)) return '—';
-                    const dt = new Date(baseMs);
-                    dt.setDate(dt.getDate() + days);
-                    return formatDisplayDate(dt.toISOString().slice(0, 10));
-                  })()}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] px-3.5 text-sm text-[#64748B] focus:outline-none"
-                />
-              </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#475569]">
+                        {lang === 'zh' ? '到期日 (自动计算)' : 'Due Date (Auto-calculated)'}
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={(() => {
+                          if (!currentEffectiveTerms) return '—';
+                          if (isImmediateTermsSelected) {
+                            return lang === 'zh'
+                              ? `无到期日 (${currentEffectiveTerms} · 已标记付款)`
+                              : `No due date (${currentEffectiveTerms} · Marked Paid)`;
+                          }
+                          const days = resolveCreditDays(currentEffectiveTerms);
+                          const baseMs = Date.parse(date);
+                          if (!days || !Number.isFinite(baseMs)) return '—';
+                          const dt = new Date(baseMs);
+                          dt.setDate(dt.getDate() + days);
+                          return formatDisplayDate(dt.toISOString().slice(0, 10));
+                        })()}
+                        className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] px-3.5 text-sm text-[#64748B] focus:outline-none"
+                      />
+                    </div>
 
-              {status === 'paid' && (
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-[#475569]">
-                    {lang === 'zh' ? '付款确认号' : 'Confirmation #'}{' '}
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={paymentConfirmationNumber}
-                    onChange={(e) => {
-                      setPaymentConfirmationNumber(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder={
-                      lang === 'zh'
-                        ? '例如：收据号、支票号或转账流水号'
-                        : 'e.g. Receipt#, Check# or Transfer#'
-                    }
-                    className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
-                  />
-                </div>
-              )}
+                    {(isImmediateTermsSelected || status === 'paid') && (
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-[#475569]">
+                          {lang === 'zh' ? '付款确认号' : 'Confirmation #'}{' '}
+                          <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={paymentConfirmationNumber}
+                          onChange={(e) => {
+                            setPaymentConfirmationNumber(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          placeholder={
+                            lang === 'zh'
+                              ? '例如：收据号、支票号或转账流水号'
+                              : 'e.g. Receipt#, Check# or Transfer#'
+                          }
+                          className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 font-mono text-sm text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             {/* Line Items Editor */}
