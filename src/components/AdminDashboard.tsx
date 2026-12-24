@@ -2962,9 +2962,9 @@ export function AdminDashboard({
     setStatusModalTarget(
       isImmediatePaymentTerms(
         resolveEffectiveTermsForInvoice(inv, supplierTermsByKey),
-      )
+      ) || inv.status === 'paid'
         ? 'paid'
-        : inv.status,
+        : 'due',
     );
     setStatusModalRef(normalizePaymentRef(inv.paymentConfirmationNumber) || '');
     setStatusModalError(null);
@@ -2980,8 +2980,8 @@ export function AdminDashboard({
       const termLabel = String(effectiveTerms || 'COD').trim().toUpperCase();
       setStatusModalError(
         lang === 'zh'
-          ? `请先在“编辑发票”中将付款账期从 ${termLabel} 修改为其他账期，再标记为待付或逾期。`
-          : `Change Credit Terms from ${termLabel} to mark Due or Overdue.`,
+          ? `请先在“编辑发票”中将付款账期从 ${termLabel} 修改为其他账期，再标记为未付款。`
+          : `Change Credit Terms from ${termLabel} to mark Unpaid.`,
       );
       return;
     }
@@ -3006,6 +3006,12 @@ export function AdminDashboard({
         user.uid,
         target._docPaths,
       );
+      const now = new Date();
+      const todayStartMs = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+      ).getTime();
       setData((prev) =>
         prev
           ? {
@@ -3014,7 +3020,16 @@ export function AdminDashboard({
               item.id === target.id
                 ? {
                   ...item,
-                  status: isTargetImmediate ? 'paid' : statusModalTarget,
+                  status: nextPaid
+                    ? 'paid'
+                    : resolveEffectiveInvoiceStatus(
+                        {
+                          ...item,
+                          status: 'due',
+                        },
+                        supplierTermsByKey,
+                        todayStartMs,
+                      ),
                   paymentConfirmationNumber: nextPaid ? trimmedRef : undefined,
                 }
                 : item,
@@ -5940,9 +5955,19 @@ export function AdminDashboard({
                     String(modalEffectiveTerms || 'COD').trim().toUpperCase() || 'COD';
                   return (
                     <>
-                      <div className="mt-1.5 grid grid-cols-3 gap-2">
-                        {(['paid', 'due', 'overdue'] as const).map((opt) => {
+                      <div className="mt-1.5 grid grid-cols-2 gap-2">
+                        {(['paid', 'due'] as const).map((opt) => {
                           const isDisabled = isImmediateTermsModal && opt !== 'paid';
+                          const isActive =
+                            opt === 'paid'
+                              ? statusModalTarget === 'paid'
+                              : statusModalTarget !== 'paid';
+                          const optLabel =
+                            opt === 'paid'
+                              ? c.statusLabels.paid
+                              : lang === 'zh'
+                                ? '未付款'
+                                : 'Unpaid';
                           return (
                             <button
                               key={opt}
@@ -5953,28 +5978,32 @@ export function AdminDashboard({
                                 setStatusModalTarget(opt);
                                 if (statusModalError) setStatusModalError(null);
                               }}
-                              className={`rounded-xl border px-3 py-2 text-xs font-bold capitalize transition ${
+                              className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
                                 isDisabled
                                   ? 'border-[#E2E8F0] bg-[#F1F5F9] text-[#94A3B8] cursor-not-allowed opacity-60'
-                                  : statusModalTarget === opt
+                                  : isActive
                                     ? opt === 'paid'
                                       ? 'border-emerald-500 bg-emerald-50 text-emerald-700 cursor-pointer'
-                                      : opt === 'due'
-                                        ? 'border-amber-500 bg-amber-50 text-amber-700 cursor-pointer'
-                                        : 'border-rose-500 bg-rose-50 text-rose-700 cursor-pointer'
+                                      : 'border-amber-500 bg-amber-50 text-amber-700 cursor-pointer'
                                     : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A] cursor-pointer'
                               }`}
                             >
-                              {c.statusLabels[opt]}
+                              {optLabel}
                             </button>
                           );
                         })}
                       </div>
-                      {isImmediateTermsModal && (
+                      {isImmediateTermsModal ? (
                         <p className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-medium text-sky-800">
                           {lang === 'zh'
-                            ? `请先在“编辑发票”中将付款账期从 ${termLabel} 修改为其他账期，再标记为待付或逾期。`
-                            : `Change Credit Terms from ${termLabel} to mark Due or Overdue.`}
+                            ? `请先在“编辑发票”中将付款账期从 ${termLabel} 修改为其他账期，再标记为未付款。`
+                            : `Change Credit Terms from ${termLabel} to mark Unpaid.`}
+                        </p>
+                      ) : (
+                        <p className="mt-1.5 text-[11px] font-medium text-[#64748B]">
+                          {lang === 'zh'
+                            ? '“待付”或“已逾期”将根据到期日自动判定。'
+                            : 'Due vs. Overdue is determined automatically from the due date.'}
                         </p>
                       )}
                     </>
@@ -6007,11 +6036,11 @@ export function AdminDashboard({
                 <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   {lang === 'zh' ? (
                     <>
-                      切换为 <span className="font-bold">{c.statusLabels[statusModalTarget]}</span> 将清除付款参考号，并恢复该行的“标记已付”按钮。
+                      切换为 <span className="font-bold">未付款</span> 将清除付款参考号，并恢复该行的“标记已付”按钮。
                     </>
                   ) : (
                     <>
-                      Switching to <span className="font-bold">{c.statusLabels[statusModalTarget]}</span> will clear the Payment Ref# and restore the Mark Paid button on this row.
+                      Switching to <span className="font-bold">Unpaid</span> will clear the Payment Ref# and restore the Mark Paid button on this row.
                     </>
                   )}
                 </p>

@@ -190,7 +190,7 @@ export function InvoiceEditModal({
     setDate(invoice.date === '—' ? new Date().toISOString().slice(0, 10) : invoice.date);
     const rawT = String(invoice.creditTerms || '').trim().toUpperCase();
     const isInitialImmediate = Boolean(rawT && isImmediatePaymentTerms(rawT));
-    setStatus(isInitialImmediate ? 'paid' : invoice.status);
+    setStatus(isInitialImmediate || invoice.status === 'paid' ? 'paid' : 'due');
     const presetDays = ['7', '14', '21', '30', '45', '60'];
     if (
       !rawT ||
@@ -991,23 +991,28 @@ export function InvoiceEditModal({
                         {l.editStatusLabel}
                       </label>
                       <select
-                        value={isImmediateTermsSelected ? 'paid' : status}
+                        value={isImmediateTermsSelected ? 'paid' : status === 'paid' ? 'paid' : 'due'}
                         disabled={isImmediateTermsSelected}
                         onChange={(e) => {
-                          setStatus(e.target.value as 'paid' | 'due' | 'overdue');
+                          setStatus(e.target.value === 'paid' ? 'paid' : 'due');
                           if (error) setError(null);
                         }}
                         className="mt-1.5 h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#3B6E9C] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-[#64748B]"
                       >
                         <option value="paid">{cStatus.paid}</option>
-                        <option value="due">{cStatus.due}</option>
-                        <option value="overdue">{cStatus.overdue}</option>
+                        <option value="due">{lang === 'zh' ? '未付款' : 'Unpaid'}</option>
                       </select>
-                      {isImmediateTermsSelected && (
+                      {isImmediateTermsSelected ? (
                         <p className="mt-1 text-[11px] font-medium text-[#64748B]">
                           {lang === 'zh'
-                            ? `将付款账期从 ${currentEffectiveTerms} 更改为其他账期后，才能标记为未付或逾期。`
-                            : `Change Credit Terms from ${currentEffectiveTerms} to mark Due or Overdue.`}
+                            ? `将付款账期从 ${currentEffectiveTerms} 更改为其他账期后，才能标记为未付款。`
+                            : `Change Credit Terms from ${currentEffectiveTerms} to mark Unpaid.`}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[11px] font-medium text-[#64748B]">
+                          {lang === 'zh'
+                            ? '“待付”或“已逾期”将根据到期日自动判定。'
+                            : 'Due vs. Overdue is determined automatically from the due date.'}
                         </p>
                       )}
                     </div>
