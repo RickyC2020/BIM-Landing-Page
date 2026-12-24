@@ -3359,10 +3359,13 @@ export function subscribeToStoreStats(
       for (const rawSup of suppliers) {
         const sup = rawSup as SupplierProfileRecord & { _updatedMs?: number };
         const key = normalizeSupplierLookupKey(sup.name);
-        if (!key || deletedSuppliersSet.has(key)) continue;
-        const existing = filteredSuppliersMap.get(key);
+        if (!key || (!sup.separateAccount && deletedSuppliersSet.has(key))) continue;
+        const dedupeKey = sup.separateAccount
+          ? (sup.id || `${key}::separate`)
+          : key;
+        const existing = filteredSuppliersMap.get(dedupeKey);
         if (!existing) {
-          filteredSuppliersMap.set(key, sup);
+          filteredSuppliersMap.set(dedupeKey, sup);
         } else {
           const preferNew =
             (sup._updatedMs || 0) > (existing._updatedMs || 0) ||
@@ -3375,7 +3378,7 @@ export function subscribeToStoreStats(
             secondary.accountNumber ||
             secondary.accountCode ||
             '';
-          filteredSuppliersMap.set(key, {
+          filteredSuppliersMap.set(dedupeKey, {
             ...secondary,
             ...primary,
             creditTerms: primary.creditTerms || secondary.creditTerms || '',
@@ -6786,7 +6789,7 @@ export function subscribeToStoreSuppliers(
       const suppliers = Array.from(byNameKey.values())
         .filter((sup) => {
           const key = normalizeSupplierLookupKey(sup.name);
-          return key && !deletedSet.has(key);
+          return key && (sup.separateAccount || !deletedSet.has(key));
         })
         .map(({ _updatedMs: _ignored, _hasExplicitAcct: _ignoredAcct, ...rest }) => rest);
 
