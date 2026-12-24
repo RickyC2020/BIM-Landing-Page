@@ -29,6 +29,7 @@ import {
   evaluateSupplierItemPriceHike,
   getDuplicateInvoiceIds,
   getInvoiceChronoSortMeta,
+  isImmediatePaymentTerms,
   normalizeSupplierItemKey,
   resolveSupplierLinePricing,
 } from '@bim/ledger-core';
@@ -377,7 +378,15 @@ export function SuppliersTab({
         usdRates,
       );
       entry.totalInvoiced += amt;
-      if (inv.status === 'paid') {
+      if (!entry.creditTerms) {
+        const inferred = inferTermsFromInvoice(inv);
+        if (inferred) entry.creditTerms = inferred;
+      }
+      const effectiveTerms = String(inv.creditTerms || entry.creditTerms || '').trim();
+      const isPaidOrImmediate =
+        inv.status === 'paid' ||
+        Boolean(effectiveTerms && isImmediatePaymentTerms(effectiveTerms));
+      if (isPaidOrImmediate) {
         entry.paidCount += 1;
         entry.paidTotal += amt;
       } else {
@@ -386,10 +395,6 @@ export function SuppliersTab({
         if (inv.status === 'overdue') {
           entry.overdueCount += 1;
         }
-      }
-      if (!entry.creditTerms) {
-        const inferred = inferTermsFromInvoice(inv);
-        if (inferred) entry.creditTerms = inferred;
       }
       if (
         inv.date &&
